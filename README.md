@@ -41,6 +41,8 @@ Abra http://localhost:3000, crie sua conta em **Criar conta** e:
    Números com DDD sem o código do país recebem `55` automaticamente.
 4. Clique em **Enviar para o próximo pendente** a cada envio. O status muda para *Enviado* quando o WhatsApp confirma a saída da mensagem (sai o reloginho).
 
+Antes de enviar, a aplicação consulta o próprio WhatsApp para validar e corrigir o identificador do número (inclusive a variação brasileira com nono dígito). Texto e imagem são enviados pela API interna da sessão, sem depender de abrir visualmente a conversa ou localizar a caixa de digitação.
+
 Qualquer erro durante o envio (número inválido, sem WhatsApp, tempo esgotado...) marca o número como **Falhou** com o motivo e o tira da fila — o próximo clique segue para o número seguinte. O botão **Marcar falha** tira um pendente da fila manualmente; na aba *Falhas* dá para voltá-los para pendente.
 
 Na aba **Enviados**, marque um ou mais contatos e use **Selecionados → pendentes**, ou use **Todos os enviados → pendentes** para preparar um reenvio em lote com uma nova mensagem. Essa ação apenas reorganiza a fila e não dispara mensagens automaticamente.

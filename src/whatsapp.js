@@ -375,6 +375,39 @@ class WhatsAppClient {
     }, { rootSelector, source });
   }
 
+  async resolveWhatsAppNumber(phone) {
+    await this.ensureWppInjected();
+    return this.page.evaluate(async (phone) => {
+      const result = await WPP.contact.queryExists(`${phone}@c.us`);
+      if (!result?.wid) return null;
+      return result.wid._serialized || result.wid.toString?.() || null;
+    }, phone);
+  }
+
+  async sendTextWithWpp(chatId, text) {
+    await this.page.evaluate(async ({ chatId, text }) => {
+      await WPP.chat.sendTextMessage(chatId, text, { waitForAck: true });
+    }, { chatId, text });
+  }
+
+  async sendImageWithWpp(chatId, imagePath) {
+    const ext = path.extname(imagePath).toLowerCase();
+    const payload = {
+      chatId,
+      dataUrl: `data:${MIME[ext] || 'image/jpeg'};base64,${fs.readFileSync(imagePath).toString('base64')}`,
+      filename: path.basename(imagePath),
+      mimetype: MIME[ext] || 'image/jpeg',
+    };
+    await this.page.evaluate(async ({ chatId, dataUrl, filename, mimetype }) => {
+      await WPP.chat.sendFileMessage(chatId, dataUrl, {
+        type: 'image',
+        filename,
+        mimetype,
+        waitForAck: true,
+      });
+    }, payload);
+  }
+
   async ensureWppInjected() {
     const ready = await this.page.evaluate(() => !!window.WPP?.isReady).catch(() => false);
     if (!ready) {
@@ -731,16 +764,15 @@ class WhatsAppClient {
     this.busy = true;
     this.lastSeen = Date.now();
     try {
-      await this.openChat(phone);
-      await sleep(800);
+      const chatId = await this.resolveWhatsAppNumber(phone);
+      if (!chatId) throw new Error('Número inválido ou sem WhatsApp');
       const text = renderText(template, listName);
       const steps = [];
-      if (text) steps.push(() => this.sendText(text));
-      if (imagePath) steps.push(() => this.sendImage(imagePath));
+      if (text) steps.push(() => this.sendTextWithWpp(chatId, text));
+      if (imagePath) steps.push(() => this.sendImageWithWpp(chatId, imagePath));
       if (imageFirst) steps.reverse();
       for (const step of steps) {
         await step();
-        await this.waitDelivered();
         await sleep(800);
       }
       return { text };

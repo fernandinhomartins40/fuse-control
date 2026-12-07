@@ -152,7 +152,7 @@ app.get('/api/message', (req, res) => {
 });
 
 app.put('/api/message', (req, res) => {
-  db.setSetting(req.user.id, 'text', String(req.body.text || ''));
+  if (typeof req.body.text === 'string') db.setSetting(req.user.id, 'text', req.body.text);
   if (req.body.order) db.setSetting(req.user.id, 'order', req.body.order === 'image_first' ? 'image_first' : 'text_first');
   res.json({ ok: true });
 });
@@ -184,8 +184,8 @@ app.get('/api/contacts', (req, res) =>
 
 app.post('/api/contacts', (req, res) => {
   const { valid, invalid } = parseList(req.body.text);
-  const { added, existing } = db.addContacts(req.user.id, valid);
-  res.json({ added, existing, invalid });
+  const { added, existing, requeued } = db.addContacts(req.user.id, valid, { requeue: req.body.requeue !== false });
+  res.json({ added, existing, requeued, invalid });
 });
 
 // Extrai pelo modelo interno do WhatsApp e inclui os novos números como pendentes.
@@ -221,13 +221,14 @@ app.post('/api/contacts/reset-sent', (req, res) => {
 app.delete('/api/contacts/:id', (req, res) => { db.deleteContact(req.user.id, req.params.id); res.json({ ok: true }); });
 app.delete('/api/contacts', (req, res) => { const r = db.deleteNotSent(req.user.id); res.json({ removed: r.changes }); });
 
-async function sendTo(userId, contact) {
+// resend: clique explícito numa linha já enviada/com falha; o "próximo pendente" nunca reenvia.
+async function sendTo(userId, contact, { resend = false } = {}) {
   if (!contact) throw new Error('Contato não encontrado');
   // Reconsulta imediatamente antes do envio para não confiar em estado antigo da tela.
   // Somente registros pendentes podem chegar à automação do WhatsApp.
   contact = db.getContact(userId, contact.id);
   if (!contact) throw new Error('Contato não encontrado');
-  if (contact.status !== 'pending') {
+  if (contact.status !== 'pending' && !resend) {
     const error = new Error(contact.status === 'sent'
       ? 'Esse número já foi enviado. Mova-o para pendentes antes de reenviar.'
       : 'Esse número não está pendente. Volte-o para pendentes antes de enviar.');
@@ -259,11 +260,7 @@ async function sendTo(userId, contact) {
 
 app.post('/api/contacts/:id/send', wrap(async (req, res) => {
   const contact = db.getContact(req.user.id, req.params.id);
-  if (!contact) throw new Error('Contato não encontrado');
-  if (contact.status !== 'pending') throw new Error(contact.status === 'sent'
-    ? 'Esse número já foi enviado. Mova-o para pendentes antes de reenviar.'
-    : 'Esse número não está pendente. Volte-o para pendentes antes de enviar.');
-  res.json(await sendTo(req.user.id, contact));
+  res.json(await sendTo(req.user.id, contact, { resend: req.body?.resend === true }));
 }));
 
 app.post('/api/send-next', wrap(async (req, res) => {

@@ -65,7 +65,7 @@ async function refreshStatus() {
     } else {
       qr.hidden = true;
       msg.textContent =
-        s.state === 'ready' ? '✅ WhatsApp conectado. Pode enviar.' :
+        s.state === 'ready' ? 'WhatsApp conectado. Pode enviar.' :
         s.state === 'error' ? '❌ ' + (s.error || 'Erro ao iniciar') + ' — clique em Reconectar.' :
         s.state === 'waiting' ? '⏳ ' + s.error :
         STATE_LABEL[s.state] || s.state;
@@ -111,15 +111,37 @@ function showImage(url) {
 }
 
 $('order').onchange = async () => {
-  await api('/api/message', { method: 'PUT', body: JSON.stringify({ text: $('text').value, order: $('order').value }) });
+  await api('/api/message', { method: 'PUT', body: JSON.stringify({ order: $('order').value }) });
   toast('Ordem de envio salva');
 };
 
-$('btn-save-text').onclick = async () => {
-  await api('/api/message', { method: 'PUT', body: JSON.stringify({ text: $('text').value }) });
-  $('text-saved').textContent = 'Salvo ✓';
-  loadPreview();
-  setTimeout(() => ($('text-saved').textContent = ''), 2000);
+// O texto é salvo sozinho; saveText() também é chamado antes de cada envio para nunca mandar texto antigo.
+let saveTimer = null;
+async function saveText() {
+  if (!saveTimer) return;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  try {
+    await api('/api/message', { method: 'PUT', body: JSON.stringify({ text: $('text').value }) });
+    $('text-saved').textContent = 'Salvo ✓';
+    loadPreview();
+  } catch (err) {
+    $('text-saved').textContent = 'Não salvou';
+    toast(err.message, true);
+  }
+}
+$('text').oninput = () => {
+  $('text-saved').textContent = 'Salvando...';
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveText, 700);
+};
+$('var-chips').onclick = (e) => {
+  const chip = e.target.closest('[data-var]');
+  if (!chip) return;
+  const t = $('text');
+  t.setRangeText(chip.dataset.var, t.selectionStart, t.selectionEnd, 'end');
+  t.focus();
+  t.oninput();
 };
 
 $('btn-pick-image').onclick = () => $('image-input').click();
@@ -146,14 +168,27 @@ $('btn-remove-image').onclick = async () => {
 $('btn-add').onclick = async () => {
   const text = $('numbers').value;
   if (!text.trim()) return;
-  const r = await api('/api/contacts', { method: 'POST', body: JSON.stringify({ text }) });
-  let msg = `${r.added} adicionado(s)`;
-  if (r.existing) msg += `, ${r.existing} já estava(m) na lista (não duplicados)`;
-  if (r.invalid.length) msg += `, ${r.invalid.length} inválido(s): ${r.invalid.join(' | ')}`;
-  $('add-result').textContent = msg;
-  $('numbers').value = r.invalid.join('\n');
-  loadContacts();
+  try {
+    const r = await api('/api/contacts', { method: 'POST', body: JSON.stringify({ text, requeue: $('requeue').checked }) });
+    let msg = `${r.added} novo(s)`;
+    if (r.requeued) msg += `, ${r.requeued} já recebera(m) e voltou(aram) para a fila`;
+    const kept = r.existing - (r.requeued || 0);
+    if (kept) msg += `, ${kept} já estava(m) na fila`;
+    if (r.invalid.length) msg += `, ${r.invalid.length} inválido(s): ${r.invalid.join(' | ')}`;
+    $('add-result').textContent = msg;
+    $('numbers').value = r.invalid.join('\n');
+    setFilter('pending');
+  } catch (err) {
+    toast(err.message, true);
+  }
 };
+
+function setFilter(status) {
+  filter = status;
+  document.querySelectorAll('#tabs button[data-status]').forEach((button) =>
+    button.classList.toggle('active', button.dataset.status === status));
+  return loadContacts();
+}
 
 async function extractContacts(source, groupIds = []) {
   const buttons = [$('btn-extract-chats'), $('btn-extract-contacts'), $('btn-load-groups'), $('btn-extract-groups')];
@@ -165,12 +200,7 @@ async function extractContacts(source, groupIds = []) {
       body: JSON.stringify({ source, groupIds }),
     });
     $('numbers').value = r.text;
-    if (r.added) {
-      filter = 'pending';
-      document.querySelectorAll('#tabs button[data-status]').forEach((button) =>
-        button.classList.toggle('active', button.dataset.status === 'pending'));
-    }
-    await loadContacts();
+    await (r.added ? setFilter('pending') : loadContacts());
     const detail = r.existing ? ` ${r.existing} já estava(m) na lista e não foi(ram) duplicado(s).` : '';
     const unresolved = r.unresolved ? ` ${r.unresolved} contato(s) usa(m) identificador privado e não expõe(m) o telefone.` : '';
     if (r.total) {
@@ -244,21 +274,24 @@ async function loadContacts() {
   $('rows').innerHTML = contacts
     .map((c) => {
       const actions = [];
-      if (c.status === 'pending') actions.push(`<button class="small btn-send" data-send="${c.id}">Enviar</button>`);
-      if (c.status === 'pending') actions.push(`<button class="small secondary" data-fail="${c.id}" title="Tirar da fila de pendentes">Marcar falha</button>`);
-      if (c.status !== 'pending') actions.push(`<button class="small secondary" data-reset="${c.id}">Voltar p/ pendente</button>`);
-      actions.push(`<button class="small danger" data-del="${c.id}" title="Remover">✕</button>`);
+      if (c.status === 'pending') {
+        actions.push(`<button class="small btn-send" data-send="${c.id}">Enviar</button>`);
+        actions.push(`<button class="small secondary" data-fail="${c.id}" title="Tirar da fila de pendentes">Pular</button>`);
+      } else {
+        actions.push(`<button class="small btn-send" data-resend="${c.id}" title="Enviar a mensagem atual de novo agora">Reenviar</button>`);
+        actions.push(`<button class="small secondary" data-reset="${c.id}" title="Voltar para a fila de pendentes">↺ Fila</button>`);
+      }
+      actions.push(`<button class="small danger" data-del="${c.id}" title="Remover" aria-label="Remover">✕</button>`);
       return `<tr id="row-${c.id}">
-        <td class="select-col">${c.status === 'sent' ? `<input type="checkbox" class="sent-select" value="${c.id}" aria-label="Selecionar ${esc(c.name || formatPhone(c.phone))}">` : ''}</td>
-        <td>${esc(formatPhone(c.phone))}</td>
-        <td>${esc(c.name || '')}</td>
+        <td class="select-col">${c.status !== 'pending' ? `<input type="checkbox" class="sent-select" value="${c.id}" aria-label="Selecionar ${esc(c.name || formatPhone(c.phone))}">` : ''}</td>
+        <td class="contact"><b>${esc(c.name || 'Sem nome')}</b><span>${esc(formatPhone(c.phone))}</span></td>
         <td><span class="st ${c.status}">${STATUS_LABEL[c.status]}</span>${c.error ? `<span class="err">${esc(c.error)}</span>` : ''}</td>
         <td>${esc(c.sent_at || '')}</td>
         <td class="actions">${actions.join('')}</td>
       </tr>`;
     })
     .join('');
-  $('sent-batch').hidden = counts.sent === 0 || !['sent', 'all'].includes(filter);
+  $('sent-batch').hidden = counts.sent + counts.failed === 0 || filter === 'pending';
   $('sent-select-all').checked = false;
   $('sent-select-all').indeterminate = false;
   updateSentSelection();
@@ -286,7 +319,7 @@ $('rows').onchange = (e) => {
 };
 
 async function resetSent(ids, all = false) {
-  const amount = all ? 'todos os contatos enviados' : `${ids.length} contato(s) selecionado(s)`;
+  const amount = all ? 'todos os contatos já enviados e com falha' : `${ids.length} contato(s) selecionado(s)`;
   if (!confirm(`Colocar ${amount} novamente como pendente(s) para reenvio?`)) return;
   try {
     const r = await api('/api/contacts/reset-sent', {
@@ -294,10 +327,7 @@ async function resetSent(ids, all = false) {
       body: JSON.stringify({ ids, all }),
     });
     toast(`${r.changed} contato(s) movido(s) para pendentes`);
-    filter = 'pending';
-    document.querySelectorAll('#tabs button[data-status]').forEach((button) =>
-      button.classList.toggle('active', button.dataset.status === 'pending'));
-    await loadContacts();
+    await setFilter('pending');
   } catch (err) {
     toast(err.message, true);
   }
@@ -309,13 +339,14 @@ $('btn-reset-selected').onclick = () => {
 };
 $('btn-reset-all-sent').onclick = () => resetSent([], true);
 
-async function doSend(url, rowId) {
+async function doSend(url, rowId, body = {}) {
   if (sending) return;
   sending = true;
   updateNextButton();
   if (rowId) $('row-' + rowId)?.classList.add('sending');
   try {
-    const r = await api(url, { method: 'POST', body: JSON.stringify({}) });
+    await saveText();
+    const r = await api(url, { method: 'POST', body: JSON.stringify(body) });
     toast(`✅ Enviado para ${formatPhone(r.contact.phone)}${r.contact.name ? ' (' + r.contact.name + ')' : ''}`);
   } catch (err) {
     toast(err.message, true);
@@ -332,6 +363,10 @@ $('rows').onclick = async (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   if (b.dataset.send) return doSend(`/api/contacts/${b.dataset.send}/send`, b.dataset.send);
+  if (b.dataset.resend) {
+    if (!confirm('Enviar a mensagem atual de novo para este contato agora?')) return;
+    return doSend(`/api/contacts/${b.dataset.resend}/send`, b.dataset.resend, { resend: true });
+  }
   if (b.dataset.fail) {
     await api(`/api/contacts/${b.dataset.fail}/fail`, { method: 'POST' });
     toast('Marcado como falha');
@@ -349,10 +384,7 @@ $('rows').onclick = async (e) => {
 
 $('tabs').onclick = (e) => {
   const b = e.target.closest('button[data-status]');
-  if (!b) return;
-  filter = b.dataset.status;
-  document.querySelectorAll('#tabs button[data-status]').forEach((x) => x.classList.toggle('active', x === b));
-  loadContacts();
+  if (b) setFilter(b.dataset.status);
 };
 
 $('btn-clear').onclick = async () => {

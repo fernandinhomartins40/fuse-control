@@ -3,55 +3,65 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Envio Manual WhatsApp</title>
+  <meta name="theme-color" content="#0b3d2e">
+  <title>ZapFuse · Envio para amigos</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header>
-    <h1>Envio Manual WhatsApp</h1>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">Z</span>
+      <span class="brand-name">ZapFuse</span>
+    </div>
     <div class="header-right">
       <span id="badge" class="badge">...</span>
       <span id="user" class="user"><img id="user-pic" alt="" hidden><span id="user-name"></span></span>
-      <button id="btn-password" class="secondary small">Alterar senha</button>
-      <button id="btn-logout-app" class="secondary small">Sair</button>
+      <button id="btn-password" class="ghost small">Alterar senha</button>
+      <button id="btn-logout-app" class="ghost small">Sair</button>
     </div>
   </header>
 
   <main>
     <section class="col">
       <div class="card" id="card-conn">
-        <h2>Conexão</h2>
+        <div class="card-head">
+          <h2><span class="step">1</span> Conexão</h2>
+        </div>
         <div id="conn-body">
           <p id="conn-msg">Carregando...</p>
           <img id="qr" alt="QR Code do WhatsApp" hidden>
         </div>
         <div class="row">
-          <button id="btn-restart" class="secondary">Reconectar</button>
-          <button id="btn-logout" class="danger">Desconectar / trocar número</button>
+          <button id="btn-restart" class="secondary small">Reconectar</button>
+          <button id="btn-logout" class="danger small">Trocar número</button>
         </div>
       </div>
 
       <div class="card">
-        <h2>Mensagem</h2>
-        <label for="text">Variáveis: <code>{periodo}</code> vira "Bom dia", "Boa tarde" ou "Boa noite" (horário do envio) · <code>{nome}</code> vira o <b>primeiro nome</b> da lista · <code>{nome_completo}</code> o nome inteiro</label>
-        <textarea id="text" rows="7" placeholder="{periodo}, {nome}! Tudo bem?"></textarea>
-        <div class="row">
-          <button id="btn-save-text">Salvar texto</button>
-          <span id="text-saved" class="muted"></span>
+        <div class="card-head">
+          <h2><span class="step">2</span> Mensagem</h2>
+          <span id="text-saved" class="muted saved" aria-live="polite"></span>
         </div>
+        <textarea id="text" rows="7" placeholder="{periodo}, {nome}! Tudo bem?"></textarea>
+        <div class="chips" id="var-chips">
+          <button type="button" class="chip" data-var="{periodo}" title="Bom dia / Boa tarde / Boa noite">{periodo}</button>
+          <button type="button" class="chip" data-var="{nome}" title="Primeiro nome da lista">{nome}</button>
+          <button type="button" class="chip" data-var="{nome_completo}" title="Nome inteiro da lista">{nome_completo}</button>
+        </div>
+        <p class="muted hint">O texto é salvo sozinho enquanto você digita.</p>
 
-        <label>Imagem (enviada como mensagem separada do texto)</label>
+        <label>Imagem (opcional, vai numa mensagem separada)</label>
         <div id="image-box">
           <img id="image-preview" alt="Imagem" hidden>
-          <p id="no-image" class="muted">Nenhuma imagem selecionada</p>
+          <p id="no-image" class="muted">Nenhuma imagem</p>
         </div>
         <div class="row">
           <input type="file" id="image-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
-          <button id="btn-pick-image" class="secondary">Escolher imagem</button>
-          <button id="btn-remove-image" class="danger" hidden>Remover imagem</button>
+          <button id="btn-pick-image" class="secondary small">Escolher imagem</button>
+          <button id="btn-remove-image" class="danger small" hidden>Remover</button>
         </div>
 
-        <label for="order">Ordem de envio (texto e imagem vão em duas mensagens)</label>
+        <label for="order">Ordem de envio</label>
         <select id="order">
           <option value="text_first">1º texto, 2º imagem</option>
           <option value="image_first">1º imagem, 2º texto</option>
@@ -60,37 +70,9 @@
     </section>
 
     <section class="col wide">
-      <div class="card">
-        <h2>Adicionar números</h2>
-        <label for="numbers">Um por linha: <b>nome e número</b>, em qualquer ordem (ex.: <code>Maria Silva 11999999999</code> ou <code>11999999999;Maria</code>)</label>
-        <textarea id="numbers" rows="5" placeholder="Maria Silva 11999998888&#10;João Pereira (21) 98888-7777"></textarea>
-        <div class="row">
-          <button id="btn-add">Adicionar à lista</button>
-          <span id="add-result" class="muted"></span>
-        </div>
-        <div class="extract-box">
-          <h3>Extrair do WhatsApp</h3>
-          <p class="muted">Os contatos encontrados são formatados como <code>nome;número</code> e adicionados automaticamente como pendentes.</p>
-          <div class="row">
-            <button id="btn-extract-chats" class="secondary">Das conversas</button>
-            <button id="btn-extract-contacts" class="secondary">Dos meus contatos</button>
-            <button id="btn-load-groups" class="secondary">Selecionar grupos</button>
-          </div>
-          <div id="extract-result" class="extract-feedback" role="status" aria-live="polite" hidden></div>
-          <div id="group-picker" hidden>
-            <div class="group-picker-head">
-              <b>Grupos encontrados</b>
-              <label><input type="checkbox" id="groups-all"> Selecionar todos</label>
-            </div>
-            <div id="group-options" class="group-options"></div>
-            <button id="btn-extract-groups">Extrair dos grupos selecionados</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="card">
+      <div class="card send-card">
         <div class="list-head">
-          <h2>Lista</h2>
+          <h2><span class="step">3</span> Enviar</h2>
           <div class="counts">
             <span class="pill pending">Pendentes <b id="c-pending">0</b></span>
             <span class="pill sent">Enviados <b id="c-sent">0</b></span>
@@ -99,13 +81,13 @@
         </div>
 
         <div class="next-box">
-          <button id="btn-next" class="big">Enviar para o próximo pendente</button>
-          <p id="next-info" class="muted"></p>
           <div id="preview" class="preview" hidden>
-            <div class="preview-head">Prévia para <b id="preview-to"></b></div>
+            <div class="preview-head">Próxima mensagem para <b id="preview-to"></b></div>
             <div id="preview-text" class="preview-bubble"></div>
             <p id="preview-warn" class="err" hidden>Este número está sem nome na lista: a mensagem vai sem o nome.</p>
           </div>
+          <button id="btn-next" class="big">Enviar para o próximo pendente</button>
+          <p id="next-info" class="muted"></p>
         </div>
 
         <div class="tabs" id="tabs">
@@ -117,18 +99,50 @@
         </div>
 
         <div id="sent-batch" class="batch-bar" hidden>
-          <span><b id="sent-selected-count">0</b> enviado(s) selecionado(s)</span>
+          <span><b id="sent-selected-count">0</b> selecionado(s)</span>
           <button id="btn-reset-selected" class="secondary small" disabled>Selecionados → pendentes</button>
-          <button id="btn-reset-all-sent" class="secondary small">Todos os enviados → pendentes</button>
+          <button id="btn-reset-all-sent" class="small">Nova rodada: todos → pendentes</button>
         </div>
 
         <div class="table-wrap">
           <table>
-            <thead><tr><th class="select-col"><input type="checkbox" id="sent-select-all" aria-label="Selecionar todos os enviados visíveis"></th><th>Número</th><th>Nome</th><th>Status</th><th>Enviado em</th><th></th></tr></thead>
+            <thead><tr><th class="select-col"><input type="checkbox" id="sent-select-all" aria-label="Selecionar todos visíveis"></th><th>Contato</th><th>Status</th><th>Enviado em</th><th></th></tr></thead>
             <tbody id="rows"></tbody>
           </table>
-          <p id="empty" class="muted center" hidden>Nenhum número aqui.</p>
+          <p id="empty" class="muted center empty" hidden>Nenhum número aqui.</p>
         </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Adicionar números</h2>
+        </div>
+        <label for="numbers">Um por linha, nome e número em qualquer ordem (ex.: <code>Maria Silva 11999999999</code>)</label>
+        <textarea id="numbers" rows="5" placeholder="Maria Silva 11999998888&#10;João Pereira (21) 98888-7777"></textarea>
+        <label class="check"><input type="checkbox" id="requeue" checked> Se já recebeu antes, colocar de novo na fila para receber esta mensagem</label>
+        <div class="row">
+          <button id="btn-add">Adicionar à lista</button>
+          <span id="add-result" class="muted"></span>
+        </div>
+
+        <details class="extract-box">
+          <summary>Extrair contatos do WhatsApp</summary>
+          <p class="muted">Os contatos encontrados entram como pendentes (quem já está na lista não é duplicado).</p>
+          <div class="row">
+            <button id="btn-extract-chats" class="secondary small">Das conversas</button>
+            <button id="btn-extract-contacts" class="secondary small">Dos meus contatos</button>
+            <button id="btn-load-groups" class="secondary small">Selecionar grupos</button>
+          </div>
+          <div id="extract-result" class="extract-feedback" role="status" aria-live="polite" hidden></div>
+          <div id="group-picker" hidden>
+            <div class="group-picker-head">
+              <b>Grupos encontrados</b>
+              <label><input type="checkbox" id="groups-all"> Selecionar todos</label>
+            </div>
+            <div id="group-options" class="group-options"></div>
+            <button id="btn-extract-groups" class="small">Extrair dos grupos selecionados</button>
+          </div>
+        </details>
       </div>
     </section>
   </main>

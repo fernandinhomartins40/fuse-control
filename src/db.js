@@ -129,8 +129,9 @@ const stmts = {
   markSent: db.prepare("UPDATE contacts SET status = 'sent', error = NULL, sent_at = datetime('now', 'localtime') WHERE id = ? AND user_id = ?"),
   markFailed: db.prepare("UPDATE contacts SET status = 'failed', error = ? WHERE id = ? AND user_id = ?"),
   resetContact: db.prepare("UPDATE contacts SET status = 'pending', error = NULL, sent_at = NULL WHERE id = ? AND user_id = ?"),
-  resetSentContact: db.prepare("UPDATE contacts SET status = 'pending', error = NULL, sent_at = NULL WHERE id = ? AND user_id = ? AND status = 'sent'"),
-  resetAllSent: db.prepare("UPDATE contacts SET status = 'pending', error = NULL, sent_at = NULL WHERE user_id = ? AND status = 'sent'"),
+  requeueByPhone: db.prepare("UPDATE contacts SET status = 'pending', error = NULL, sent_at = NULL WHERE user_id = ? AND phone = ? AND status != 'pending'"),
+  resetSentContact: db.prepare("UPDATE contacts SET status = 'pending', error = NULL, sent_at = NULL WHERE id = ? AND user_id = ? AND status != 'pending'"),
+  resetAllSent: db.prepare("UPDATE contacts SET status = 'pending', error = NULL, sent_at = NULL WHERE user_id = ? AND status != 'pending'"),
   deleteContact: db.prepare('DELETE FROM contacts WHERE id = ? AND user_id = ?'),
   deleteNotSent: db.prepare("DELETE FROM contacts WHERE user_id = ? AND status != 'sent'"),
   counts: db.prepare('SELECT status, COUNT(*) AS n FROM contacts WHERE user_id = ? GROUP BY status'),
@@ -195,18 +196,22 @@ const claimLegacy = db.transaction((userId) => {
   return true;
 });
 
-const addContacts = db.transaction((userId, items) => {
+// requeue: quem já estava na lista (enviado ou falhou) volta para pendente — para mandar uma nova mensagem
+// à mesma lista. O histórico de envios (send_log) é mantido.
+const addContacts = db.transaction((userId, items, { requeue = false } = {}) => {
   let added = 0;
   let existing = 0;
+  let requeued = 0;
   for (const { phone, name } of items) {
     const r = stmts.insertContact.run(userId, phone, name || null);
     if (r.changes) added++;
     else {
       existing++;
       if (name) stmts.updateName.run(name, userId, phone);
+      if (requeue) requeued += stmts.requeueByPhone.run(userId, phone).changes;
     }
   }
-  return { added, existing };
+  return { added, existing, requeued };
 });
 
 const resetSentContacts = db.transaction((userId, ids, all = false) => {

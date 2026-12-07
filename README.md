@@ -5,7 +5,7 @@ Aplicação web **multiusuário com cadastro próprio (e-mail e senha)** para en
 - **Cadastro e login com e-mail e senha** (senhas com hash scrypt; 10 tentativas erradas bloqueiam por 15 min). Cada usuário tem **seu próprio WhatsApp, mensagem, imagem, lista de números e histórico** — um não vê nada do outro.
 - Conecta ao WhatsApp Web com **Playwright** (um Chromium por usuário conectado) e mostra o **QR Code** na própria página.
 - Você cola a lista de números, e clica em **"Enviar para o próximo pendente"** (ou em "Enviar" numa linha específica).
-- **Banco SQLite** guarda para quem já foi enviado (data/hora), falhas e histórico. A combinação usuário + número é única: importar novamente nunca duplica nem altera o status atual. O servidor só envia contatos com status **Pendente**; para reenviar, primeiro mova o contato enviado de volta para pendentes.
+- **Banco SQLite** guarda para quem já foi enviado (data/hora), falhas e histórico. A combinação usuário + número é única: importar novamente nunca duplica nem altera o status atual. O botão "próximo pendente" só envia contatos com status **Pendente**; para mandar de novo a quem já recebeu, veja *Reenviar para a mesma lista*.
 - A sessão do WhatsApp fica salva: depois de ler o QR uma vez, não precisa ler de novo ao reiniciar.
 
 ## Requisitos
@@ -28,7 +28,7 @@ npm start
 Abra http://localhost:3000, crie sua conta em **Criar conta** e:
 
 1. **Conexão**: leia o QR Code com o celular (WhatsApp → Aparelhos conectados → Conectar aparelho).
-2. **Mensagem**: escreva o texto e clique em *Salvar texto*. Escolha a imagem (opcional). Texto e imagem vão em **duas mensagens separadas**, na ordem escolhida em *Ordem de envio* (padrão: texto primeiro, depois a imagem).
+2. **Mensagem**: escreva o texto (é salvo sozinho enquanto você digita). Escolha a imagem (opcional). Texto e imagem vão em **duas mensagens separadas**, na ordem escolhida em *Ordem de envio* (padrão: texto primeiro, depois a imagem).
    - `{periodo}` vira **"Bom dia"** (5h–11h59), **"Boa tarde"** (12h–17h59) ou **"Boa noite"** (18h–4h59), conforme o horário de Brasília no momento do envio. Ex.: `{periodo}, {nome}! Tudo bem?` → "Boa tarde, Maria! Tudo bem?".
    - `{nome}` (ou `{primeiro_nome}`) vira o **primeiro nome da lista**, com a primeira letra maiúscula ("MARIA SILVA" → "Maria"); `{nome_completo}` vira o nome inteiro. O nome vem só da lista — coloque nome e número em cada linha. Abaixo do botão de envio aparece a **prévia** exata da próxima mensagem.
 3. **Adicionar números**: um por linha, com ou sem nome, em qualquer ordem e separador:
@@ -45,7 +45,13 @@ Antes de enviar, a aplicação consulta o próprio WhatsApp para validar e corri
 
 Qualquer erro durante o envio (número inválido, sem WhatsApp, tempo esgotado...) marca o número como **Falhou** com o motivo e o tira da fila — o próximo clique segue para o número seguinte. O botão **Marcar falha** tira um pendente da fila manualmente; na aba *Falhas* dá para voltá-los para pendente.
 
-Na aba **Enviados**, marque um ou mais contatos e use **Selecionados → pendentes**, ou use **Todos os enviados → pendentes** para preparar um reenvio em lote com uma nova mensagem. Essa ação apenas reorganiza a fila e não dispara mensagens automaticamente.
+### Reenviar para a mesma lista
+
+- **Colar a lista de novo**: com a opção *"Se já recebeu antes, colocar de novo na fila"* marcada (padrão), quem já recebeu ou falhou volta para pendente. O histórico de envios anteriores é mantido.
+- **Nova rodada: todos → pendentes** (abas Enviados, Falhas ou Todos): coloca todo mundo de volta na fila de uma vez. Ou marque alguns e use **Selecionados → pendentes**.
+- **Reenviar** numa linha: manda a mensagem atual na hora para aquele contato, depois de confirmar.
+
+Nada disso dispara envios em lote: cada envio continua sendo um clique.
 
 ### Extração de contatos
 

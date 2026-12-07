@@ -1,7 +1,7 @@
-name: Diagnóstico do proxy da VPS (somente leitura)
+name: Diagnóstico do app na VPS (somente leitura)
 
-# Lista, SEM ALTERAR NADA, qual proxy atende as portas 80/443 da VPS e como os sites estão
-# configurados — para configurar o subdomínio zap.fuselink.com.br sem afetar as outras aplicações.
+# Mostra, SEM ALTERAR NADA, o estado do container e os motivos das últimas falhas de envio.
+# O repositório é público: telefones e textos das mensagens NÃO são impressos (números longos são mascarados).
 
 "on":
   workflow_dispatch:
@@ -29,27 +29,22 @@ jobs:
         env:
           SSHPASS: ${{ secrets.VPS_PASSWORD }}
         run: |
-          sshpass -e ssh $SSH_OPTS "${VPS_USER}@${VPS_HOST}" 'bash -s' <<'EOF'
-          echo "=== Quem escuta nas portas 80/443 ==="
-          (ss -ltnp 2>/dev/null || netstat -ltnp 2>/dev/null) | grep -E ':(80|443)\s' || true
-          echo; echo "=== Containers publicando 80/443 ==="
-          docker ps --format '{{.Names}}\t{{.Image}}\t{{.Ports}}' | grep -E '(:80->|:443->)' || echo "nenhum"
-          echo; echo "=== Binários disponíveis ==="
-          for b in nginx caddy traefik certbot apache2 httpd haproxy; do command -v $b >/dev/null && echo "$b: $(command -v $b)"; done
-          systemctl is-active nginx caddy apache2 traefik 2>/dev/null | paste -sd' ' || true
-          echo; echo "=== nginx (host) ==="
-          ls -la /etc/nginx/sites-enabled /etc/nginx/conf.d 2>/dev/null || echo "sem /etc/nginx"
-          echo; echo "=== Onde aparece velomail / fuselink ==="
-          grep -rils 'velomail\|fuselink' /etc/nginx /etc/caddy /etc/traefik /opt/*/docker-compose*.yml /opt/*/*/docker-compose*.yml 2>/dev/null | head -20 || true
-          echo; echo "=== Trecho das configs encontradas ==="
-          for f in $(grep -rils 'velomail' /etc/nginx /etc/caddy /etc/traefik 2>/dev/null | head -3); do echo "--- $f"; grep -nE 'server_name|listen|proxy_pass|ssl_certificate|reverse_proxy|Host\(|default_server' "$f" | head -30; done
-          echo; echo "=== Certificados Let's Encrypt (só nomes) ==="
-          ls /etc/letsencrypt/live 2>/dev/null || echo "sem /etc/letsencrypt"
-          echo; echo "=== Labels de proxy em containers (traefik/caddy/nginx-proxy) ==="
-          docker ps -q | xargs -r docker inspect --format '{{.Name}} {{json .Config.Labels}}' | grep -iE 'traefik|caddy|virtual_host' | cut -c1-400 | head -20 || true
-          docker ps --format '{{.Names}}\t{{.Image}}' | grep -Ei 'nginx|traefik|caddy|proxy|velomail' || true
-          echo; echo "=== Teste HTTPS do subdomínio do app ==="
-          curl -sS --max-time 10 --resolve zap.fuselink.com.br:443:127.0.0.1 https://zap.fuselink.com.br/health; echo
-          echo | openssl s_client -connect 127.0.0.1:443 -servername zap.fuselink.com.br 2>/dev/null | openssl x509 -noout -subject -enddate || true
-          ls -l /etc/nginx/sites-enabled/para2026 2>/dev/null || true
+          sshpass -e ssh $SSH_OPTS "${VPS_USER}@${VPS_HOST}" 'bash -s' <<'EOF' | sed -E 's/[0-9]{8,}/<num>/g'
+          C=para2026-whatsapp
+          echo "=== Container ==="
+          docker ps -a --filter "name=^${C}$" --format '{{.Names}} {{.Image}} {{.Status}}'
+          docker stats --no-stream --format '{{.Name}} mem={{.MemUsage}} cpu={{.CPUPerc}}' "$C" || true
+          echo; echo "=== Versões ==="
+          docker exec "$C" node -e "console.log('node', process.version, 'wa-js', require('@wppconnect/wa-js/package.json').version, 'playwright', require('playwright/package.json').version)"
+          echo; echo "=== Últimas falhas e envios (sem telefone nem texto) ==="
+          docker exec -i "$C" node - <<'JS'
+          const db = new (require('better-sqlite3'))('/app/data/envios.db', { readonly: true });
+          console.log('por status:', JSON.stringify(db.prepare('SELECT status, COUNT(*) n FROM send_log GROUP BY status').all()));
+          console.log('erros mais comuns:');
+          for (const r of db.prepare("SELECT error, COUNT(*) n, MAX(created_at) ultimo FROM send_log WHERE status='failed' GROUP BY error ORDER BY ultimo DESC LIMIT 15").all()) console.log(' ', r.n, 'x', r.ultimo, '|', r.error);
+          console.log('últimos 20 registros:');
+          for (const r of db.prepare('SELECT created_at, status, error FROM send_log ORDER BY id DESC LIMIT 20').all()) console.log(' ', r.created_at, r.status, r.error || '');
+          JS
+          echo; echo "=== Logs do container (últimas 150 linhas) ==="
+          docker logs --tail 150 "$C" 2>&1
           EOF

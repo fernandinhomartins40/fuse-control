@@ -188,7 +188,13 @@ class WhatsAppClient {
     return this.page.evaluate(async (phone) => {
       const result = await WPP.contact.queryExists(`${phone}@c.us`);
       if (!result?.wid) return null;
-      return result.wid._serialized || result.wid.toString?.() || null;
+      const id = result.wid._serialized || result.wid.toString?.() || null;
+      // Envio para endereço @lid falhou com ERROR_UNKNOWN; prefere o endereço pelo telefone (@c.us),
+      // com o número já corrigido pelo WhatsApp (ex.: 9º dígito) tirado do mapa LID↔telefone.
+      if (!id?.endsWith('@lid')) return id;
+      const entry = await WPP.contact.getPnLidEntry(id).catch(() => null);
+      const pn = entry?.phoneNumber?._serialized || entry?.phoneNumber?.toString?.();
+      return pn && pn.endsWith('@c.us') ? pn : `${phone}@c.us`;
     }, phone);
   }
 
@@ -196,7 +202,9 @@ class WhatsAppClient {
   checkSent(r, kind) {
     const result = r?.result || 'sem resposta';
     console.log(`[envio ${this.userId}] ${kind} ack=${r?.ack} resultado=${result} destino=${r?.server}`);
-    if (r?.result && r.result !== 'OK') throw new Error(`O WhatsApp recusou a mensagem (${result})`);
+    if (r?.result && r.result !== 'OK') {
+      throw new Error(`O WhatsApp recusou a mensagem (${result}). Se continuar com outros contatos, o número pode estar restrito pelo WhatsApp`);
+    }
     if (r?.result !== 'OK' && !(r?.ack >= 1)) throw new Error(`A mensagem não saiu do celular (ficou no reloginho, ack=${r?.ack})`);
   }
 

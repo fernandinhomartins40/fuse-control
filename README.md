@@ -45,6 +45,10 @@ Antes de enviar, a aplicação consulta o próprio WhatsApp para validar e corri
 
 Qualquer erro durante o envio (número inválido, sem WhatsApp, tempo esgotado...) marca o número como **Falhou** com o motivo e o tira da fila — o próximo clique segue para o número seguinte. O botão **Marcar falha** tira um pendente da fila manualmente; na aba *Falhas* dá para voltá-los para pendente.
 
+### Envio automático
+
+Em **Enviar toda a fila sozinho**, o servidor envia um contato por vez e sorteia a espera entre um envio e outro dentro do intervalo escolhido (padrão: 15 a 60 segundos), com uma pausa maior (1,5 a 4 minutos) a cada 8 a 15 envios. Continua mesmo com a página fechada e para sozinho quando a fila acaba, quando o WhatsApp desconecta ou depois de 3 falhas seguidas. Para interromper, use **Parar envio automático**.
+
 ### Reenviar para a mesma lista
 
 - **Colar a lista de novo**: com a opção *"Se já recebeu antes, colocar de novo na fila"* marcada (padrão), quem já recebeu ou falhou volta para pendente. O histórico de envios anteriores é mantido.

@@ -124,7 +124,7 @@ function currentImagePath(userId) {
 // Abrir a página já liga o WhatsApp do usuário; ele é fechado sozinho após um tempo sem uso.
 app.get('/api/status', wrap(async (req, res) => {
   const c = await wa.ensureStarted(req.user.id);
-  res.json({ ...c.getStatus(), counts: db.counts(req.user.id) });
+  res.json({ ...c.getStatus(), counts: db.counts(req.user.id), auto: autoStatus(req.user.id) });
 }));
 
 app.post('/api/whatsapp/restart', wrap(async (req, res) => {
@@ -148,6 +148,8 @@ app.get('/api/message', (req, res) => {
     text: db.getSetting(uid, 'text', ''),
     image: currentImagePath(uid) ? '/api/message/image' : null,
     order: db.getSetting(uid, 'order', 'text_first'),
+    autoMin: Number(db.getSetting(uid, 'auto_min', 15)),
+    autoMax: Number(db.getSetting(uid, 'auto_max', 60)),
   });
 });
 
@@ -188,14 +190,21 @@ app.post('/api/contacts', (req, res) => {
   res.json({ added, existing, requeued, invalid });
 });
 
-// Extrai pelo modelo interno do WhatsApp e inclui os novos números como pendentes.
+// Extrai pelo modelo interno do WhatsApp (dados já carregados, sem consultar números um a um) em segundo plano;
+// a página acompanha por GET. Os novos números entram como pendentes; quem já está na lista não muda de situação.
 app.post('/api/contacts/extract', wrap(async (req, res) => {
-  const extraction = await wa.get(req.user.id).extractContacts({ source: req.body?.source, groupIds: req.body?.groupIds });
-  const { contacts, unresolved, examined } = extraction;
-  const text = contacts.map((c) => `${c.name ? c.name + ';' : ''}${c.phone}`).join('\n');
-  const { added, existing } = db.addContacts(req.user.id, contacts);
-  res.json({ contacts, text, total: contacts.length, added, existing, unresolved, examined, counts: db.counts(req.user.id) });
+  const uid = req.user.id;
+  const job = wa.get(uid).startExtraction({ source: req.body?.source, groupIds: req.body?.groupIds }, (contacts) => {
+    const { added, existing } = db.addContacts(uid, contacts);
+    return { added, existing, total: contacts.length, text: contacts.map((c) => `${c.name ? c.name + ';' : ''}${c.phone}`).join('\n') };
+  });
+  res.json(job);
 }));
+
+app.get('/api/contacts/extract', (req, res) => {
+  const job = wa.get(req.user.id).getExtraction();
+  res.json(job ? { ...job, result: job.result && { ...job.result, contacts: undefined } } : null);
+});
 
 // Reimporta como pendentes todos que já receberam com sucesso: desta conta ou de outra conta
 // do mesmo dono — essa exige e-mail e senha da outra conta (cadastro é aberto, não dá para confiar só no pedido).
@@ -275,6 +284,76 @@ app.post('/api/contacts/:id/send', wrap(async (req, res) => {
   const contact = db.getContact(req.user.id, req.params.id);
   res.json(await sendTo(req.user.id, contact, { resend: req.body?.resend === true }));
 }));
+
+// ---- Envio automático ----
+// Envia um pendente por vez, esperando um tempo aleatório entre um e outro (padrão 15–60 s) e, de vez em
+// quando, uma pausa maior — ritmo de quem manda à mão. Roda no servidor: continua com a página fechada.
+// Para sozinho quando a fila acaba, o WhatsApp desconecta ou 3 envios seguidos falham.
+const autoRuns = new Map();
+const randInt = (min, max) => min + Math.floor(Math.random() * (max - min + 1));
+
+function autoStatus(userId) {
+  const r = autoRuns.get(userId);
+  return r ? { running: r.running, nextAt: r.nextAt, sent: r.sent, failed: r.failed, stopReason: r.stopReason, min: r.min, max: r.max } : null;
+}
+
+function stopAuto(userId, reason) {
+  const r = autoRuns.get(userId);
+  if (!r || !r.running) return;
+  r.running = false;
+  r.nextAt = null;
+  r.stopReason = reason;
+  clearTimeout(r.timer);
+  r.wake?.();
+}
+
+async function autoLoop(userId, r) {
+  let untilBreak = randInt(8, 15);
+  while (r.running) {
+    const contact = db.nextPending(userId);
+    if (!contact) return stopAuto(userId, 'Todos da fila receberam.');
+    r.nextAt = null;
+    try {
+      await sendTo(userId, contact);
+      r.sent++;
+      r.failStreak = 0;
+    } catch (err) {
+      if (err.precheck) return stopAuto(userId, err.message);
+      r.failed++;
+      if (++r.failStreak >= 3) return stopAuto(userId, '3 envios seguidos falharam. Pausado para proteger seu número: confira a conexão e a aba Falhas.');
+    }
+    if (!r.running || !db.nextPending(userId)) continue;
+    let wait = randInt(r.min, r.max) * 1000;
+    if (--untilBreak <= 0) {
+      wait += randInt(90, 240) * 1000; // pausa maior de vez em quando
+      untilBreak = randInt(8, 15);
+    }
+    r.nextAt = Date.now() + wait;
+    // Marca o WhatsApp como em uso até o próximo envio, para o fechamento por inatividade não derrubá-lo na espera.
+    wa.get(userId).lastSeen = r.nextAt;
+    await new Promise((resolve) => { r.wake = resolve; r.timer = setTimeout(resolve, wait); });
+  }
+}
+
+app.post('/api/auto/start', (req, res) => {
+  const uid = req.user.id;
+  if (autoRuns.get(uid)?.running) return res.json(autoStatus(uid));
+  const min = Math.max(5, Math.min(600, Math.round(Number(req.body?.min) || 15)));
+  const max = Math.max(min, Math.min(900, Math.round(Number(req.body?.max) || 60)));
+  if (!db.nextPending(uid)) return res.status(400).json({ error: 'A fila está vazia' });
+  if (wa.get(uid).state !== 'ready') return res.status(400).json({ error: 'Conecte o WhatsApp antes de iniciar' });
+  db.setSetting(uid, 'auto_min', String(min));
+  db.setSetting(uid, 'auto_max', String(max));
+  const r = { running: true, sent: 0, failed: 0, failStreak: 0, min, max, nextAt: null, stopReason: null };
+  autoRuns.set(uid, r);
+  autoLoop(uid, r).catch((err) => stopAuto(uid, err.message));
+  res.json(autoStatus(uid));
+});
+
+app.post('/api/auto/stop', (req, res) => {
+  stopAuto(req.user.id, 'Parado por você.');
+  res.json(autoStatus(req.user.id));
+});
 
 app.post('/api/send-next', wrap(async (req, res) => {
   const contact = db.nextPending(req.user.id);

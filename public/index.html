@@ -56,26 +56,58 @@
     </section>
 
     <section class="stage" id="stage" aria-labelledby="stage-label">
-      <div class="stage-top">
-        <p id="stage-label" class="stage-label">Próximo da fila</p>
-        <p id="next-info" class="stage-count"></p>
+      <div class="stage-info">
+        <div class="stage-top">
+          <p id="stage-label" class="stage-label">Próximo da fila</p>
+          <p id="next-info" class="stage-count"></p>
+        </div>
+        <div id="preview" class="stage-body" hidden>
+          <p id="stage-name" class="stage-name"></p>
+          <p id="preview-to" class="stage-phone"></p>
+          <p id="preview-warn" class="stage-warn" hidden>Este número está sem nome: a mensagem vai sem o nome.</p>
+        </div>
+        <p id="stage-empty" class="stage-empty" hidden>Fila vazia. Adicione contatos ou comece uma nova rodada com quem já recebeu.</p>
+
+        <div class="stage-actions">
+          <button id="btn-next" class="send" type="button">Enviar</button>
+          <button id="btn-skip-next" class="skip-btn" type="button">Pular</button>
+        </div>
+
+        <div class="auto" id="auto-box">
+          <div class="auto-row">
+            <button id="btn-auto" class="auto-btn" type="button" aria-pressed="false">Enviar toda a fila sozinho</button>
+            <span class="auto-range">
+              espera de
+              <label class="sr-only" for="auto-min">Espera mínima em segundos</label>
+              <input id="auto-min" type="number" min="5" max="600" value="15" inputmode="numeric">
+              a
+              <label class="sr-only" for="auto-max">Espera máxima em segundos</label>
+              <input id="auto-max" type="number" min="5" max="900" value="60" inputmode="numeric">
+              s
+            </span>
+          </div>
+          <p id="auto-info" class="auto-info" aria-live="polite">Cada espera é sorteada nesse intervalo, com uma pausa maior de vez em quando.</p>
+        </div>
+
+        <div class="progress" aria-hidden="true"><span id="progress-bar"></span></div>
+        <div class="counts">
+          <span><b id="c-sent">0</b> enviados</span>
+          <span><b id="c-pending">0</b> na fila</span>
+          <span><b id="c-failed">0</b> com falha</span>
+        </div>
       </div>
-      <div id="preview" class="stage-body" hidden>
-        <p id="stage-name" class="stage-name"></p>
-        <p id="preview-to" class="stage-phone"></p>
-        <div id="preview-text" class="bubble"></div>
-        <p id="preview-warn" class="stage-warn" hidden>Este número está sem nome: a mensagem vai sem o nome.</p>
-      </div>
-      <p id="stage-empty" class="stage-empty" hidden>Fila vazia. Adicione contatos ou comece uma nova rodada com quem já recebeu.</p>
-      <div class="stage-actions">
-        <button id="btn-next" class="send" type="button">Enviar</button>
-        <button id="btn-skip-next" class="skip-btn" type="button">Pular</button>
-      </div>
-      <div class="progress" aria-hidden="true"><span id="progress-bar"></span></div>
-      <div class="counts">
-        <span><b id="c-sent">0</b> enviados</span>
-        <span><b id="c-pending">0</b> na fila</span>
-        <span><b id="c-failed">0</b> com falha</span>
+
+      <div class="phone" role="img" aria-label="Como a conversa vai aparecer no WhatsApp">
+        <div class="phone-screen">
+          <div class="wa-status"><span id="wa-clock">9:41</span><span class="wa-island"></span><span class="wa-icons"></span></div>
+          <div class="wa-head">
+            <span class="wa-back" aria-hidden="true"></span>
+            <span class="wa-avatar" id="wa-avatar">?</span>
+            <span class="wa-who"><b id="wa-name">Próximo contato</b><small>online</small></span>
+          </div>
+          <div class="wa-chat" id="wa-chat"></div>
+          <div class="wa-input"><span>Mensagem</span><i aria-hidden="true"></i></div>
+        </div>
       </div>
     </section>
 

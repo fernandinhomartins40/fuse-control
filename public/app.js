@@ -4,6 +4,10 @@ let sending = false;
 let waState = 'loading';
 let nextContact = null;
 let connAutoOpened = false;
+let currentImage = null;
+let previewText = '';
+let auto = null;
+let autoSentSeen = null;
 
 const STATE_LABEL = {
   ready: 'WhatsApp conectado',
@@ -80,6 +84,7 @@ async function refreshStatus() {
     if (s.state === 'ready' && dlg.open && connAutoOpened) { connAutoOpened = false; dlg.close(); toast('WhatsApp conectado'); }
     renderCounts(s.counts);
     updateNextButton();
+    renderAuto(s.auto);
   } catch {
     $('badge').textContent = 'Sem conexão com o servidor';
     $('badge').className = 'status-chip error';
@@ -109,10 +114,14 @@ async function loadMessage() {
   const m = await api('/api/message');
   $('text').value = m.text || '';
   $('order').value = m.order || 'text_first';
+  $('auto-min').value = m.autoMin || 15;
+  $('auto-max').value = m.autoMax || 60;
   showImage(m.image);
 }
 
 function showImage(url) {
+  currentImage = url ? url + '?t=' + Date.now() : null;
+  renderPhone();
   $('image-preview').hidden = !url;
   $('no-image').hidden = !!url;
   $('btn-remove-image').hidden = !url;
@@ -121,6 +130,7 @@ function showImage(url) {
 
 $('order').onchange = async () => {
   await api('/api/message', { method: 'PUT', body: JSON.stringify({ order: $('order').value }) });
+  renderPhone();
   toast('Ordem de envio salva');
 };
 
@@ -140,6 +150,7 @@ async function saveText() {
   }
 }
 $('text').oninput = () => {
+  if (!nextContact) { previewText = $('text').value; renderPhone(); }
   $('text-saved').textContent = 'Salvando...';
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveText, 700);
@@ -223,25 +234,29 @@ function setFilter(status) {
 async function extractContacts(source, groupIds = []) {
   const buttons = [$('btn-extract-chats'), $('btn-extract-contacts'), $('btn-load-groups'), $('btn-extract-groups')];
   buttons.forEach((button) => (button.disabled = true));
-  showExtractFeedback('busy', '⏳ Extraindo nomes e números do WhatsApp... Isso pode levar alguns instantes.');
+  showExtractFeedback('busy', 'Lendo os contatos do seu WhatsApp...');
   try {
-    const r = await api('/api/contacts/extract', {
-      method: 'POST',
-      body: JSON.stringify({ source, groupIds }),
-    });
-    $('numbers').value = r.text;
+    let job = await api('/api/contacts/extract', { method: 'POST', body: JSON.stringify({ source, groupIds }) });
+    while (job?.state === 'running') {
+      await new Promise((r) => setTimeout(r, 1000));
+      job = await api('/api/contacts/extract');
+      if (job?.total) showExtractFeedback('busy', `Lendo os contatos do seu WhatsApp: ${job.done} de ${job.total}...`);
+    }
+    if (!job || job.state === 'error') throw new Error(job?.error || 'A leitura foi interrompida');
+    const r = job.result;
     await (r.added ? setFilter('pending') : loadContacts());
-    const detail = r.existing ? ` ${r.existing} já estava(m) na lista e não foi(ram) duplicado(s).` : '';
-    const unresolved = r.unresolved ? ` ${r.unresolved} contato(s) usa(m) identificador privado e não expõe(m) o telefone.` : '';
+    const parts = [`${r.total} contato(s) com número`, `${r.added} novo(s) na fila`];
+    if (r.existing) parts.push(`${r.existing} já estava(m) na lista`);
+    if (r.unresolved) parts.push(`${r.unresolved} sem número visível (privacidade do WhatsApp)`);
     if (r.total) {
-      showExtractFeedback('success', `✅ Extração concluída: ${r.examined} analisado(s), ${r.total} com número, ${r.added} adicionado(s) como pendente(s).${detail}${unresolved}`);
-      toast(`${r.added} novo(s) contato(s) adicionado(s) como pendente(s)`);
+      showExtractFeedback('success', `Pronto: ${parts.join(', ')}.`);
+      toast(`${r.added} novo(s) contato(s) na fila`);
     } else {
-      showExtractFeedback('warning', `⚠️ A extração analisou ${r.examined || 0} contato(s), mas nenhum telefone pôde ser recuperado.${unresolved}`);
-      toast('Nenhum número foi encontrado', true);
+      showExtractFeedback('warning', `Li ${r.examined || 0} contato(s), mas nenhum mostrou o número.`);
+      toast('Nenhum número encontrado', true);
     }
   } catch (err) {
-    showExtractFeedback('error', `❌ Não foi possível concluir a extração: ${err.message}`);
+    showExtractFeedback('error', `Não deu para ler os contatos: ${err.message}`);
     toast(err.message, true);
   } finally {
     buttons.forEach((button) => (button.disabled = false));
@@ -259,19 +274,19 @@ $('btn-extract-chats').onclick = () => extractContacts('chats');
 $('btn-extract-contacts').onclick = () => extractContacts('contacts');
 $('btn-load-groups').onclick = async () => {
   $('btn-load-groups').disabled = true;
-  showExtractFeedback('busy', '⏳ Procurando grupos no WhatsApp...');
+  showExtractFeedback('busy', 'Procurando seus grupos...');
   try {
     const { groups } = await api('/api/whatsapp/groups');
     $('group-options').innerHTML = groups.map((group) => `
-      <label><input type="checkbox" value="${esc(group.id)}"> <span>${esc(group.name)}</span></label>
+      <label><input type="checkbox" value="${esc(group.id)}"> <span>${esc(group.name)}</span>${group.size ? `<small>${group.size} pessoas</small>` : ''}</label>
     `).join('');
     $('group-picker').hidden = false;
     showExtractFeedback(groups.length ? 'success' : 'warning', groups.length
-      ? `✅ ${groups.length} grupo(s) encontrado(s). Marque os desejados abaixo.`
-      : '⚠️ Nenhum grupo foi encontrado nas conversas carregadas.');
+      ? `${groups.length} grupo(s). Marque os que quiser e toque em Buscar.`
+      : 'Nenhum grupo encontrado neste WhatsApp.');
     $('groups-all').checked = false;
   } catch (err) {
-    showExtractFeedback('error', `❌ Não foi possível carregar os grupos: ${err.message}`);
+    showExtractFeedback('error', `Não deu para listar os grupos: ${err.message}`);
     toast(err.message, true);
   } finally {
     $('btn-load-groups').disabled = false;
@@ -286,6 +301,22 @@ $('btn-extract-groups').onclick = () => {
   extractContacts('groups', ids);
 };
 
+// Celular de prévia: a conversa como vai ficar, na ordem escolhida (texto/imagem).
+function renderPhone() {
+  const name = nextContact ? nextContact.name || formatPhone(nextContact.phone) : 'Próximo contato';
+  $('wa-name').textContent = name;
+  $('wa-avatar').textContent = (nextContact?.name || '?').trim().charAt(0).toUpperCase() || '?';
+  const now = new Date();
+  const time = now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  $('wa-clock').textContent = time;
+  const meta = `<span class="wa-meta">${time}<i class="wa-ticks" aria-hidden="true"></i></span>`;
+  const parts = [];
+  if (previewText.trim()) parts.push(`<div class="wa-msg"><span class="wa-text">${esc(previewText)}</span>${meta}</div>`);
+  if (currentImage) parts.push(`<div class="wa-msg wa-img"><img src="${esc(currentImage)}" alt="">${meta}</div>`);
+  if ($('order').value === 'image_first') parts.reverse();
+  $('wa-chat').innerHTML = '<span class="wa-day">Hoje</span>' + (parts.join('') || '<p class="wa-hint">Escreva a mensagem ao lado para ver a prévia aqui.</p>');
+}
+
 async function loadPreview() {
   try {
     const p = await api('/api/preview');
@@ -294,12 +325,13 @@ async function loadPreview() {
     $('preview').hidden = !p.contact;
     $('stage-empty').hidden = !!p.contact;
     updateNextButton();
-    if (!p.contact) return;
+    if (!p.contact) { previewText = $('text').value; renderPhone(); return; }
     const name = $('stage-name');
     name.textContent = p.contact.name || formatPhone(p.contact.phone);
     if (changed) { name.classList.remove('enter'); void name.offsetWidth; name.classList.add('enter'); }
     $('preview-to').textContent = p.contact.name ? formatPhone(p.contact.phone) : 'Sem nome na lista';
-    $('preview-text').textContent = p.text || '(só a imagem, sem texto)';
+    previewText = p.text || '';
+    renderPhone();
     $('preview-warn').hidden = !!p.contact.name || !/[{\[]\s*(primeiro|nome)/i.test($('text').value);
   } catch {}
 }
@@ -336,6 +368,56 @@ async function loadContacts() {
   updateNextButton();
   loadPreview();
 }
+
+// ---- Envio automático (roda no servidor) ----
+function renderAuto(a) {
+  auto = a;
+  const running = !!a?.running;
+  const btn = $('btn-auto');
+  btn.textContent = running ? 'Parar envio automático' : 'Enviar toda a fila sozinho';
+  btn.setAttribute('aria-pressed', String(running));
+  btn.classList.toggle('on', running);
+  btn.disabled = !running && (waState !== 'ready' || !nextContact);
+  $('auto-min').disabled = $('auto-max').disabled = running;
+  $('btn-next').hidden = $('btn-skip-next').hidden = running;
+  if (a && autoSentSeen !== null && a.sent + a.failed !== autoSentSeen) loadContacts();
+  autoSentSeen = a ? a.sent + a.failed : null;
+  tickAuto();
+}
+function tickAuto() {
+  const a = auto;
+  const info = $('auto-info');
+  if (a?.running) {
+    const secs = a.nextAt ? Math.max(0, Math.ceil((a.nextAt - Date.now()) / 1000)) : 0;
+    const done = `${a.sent} enviado(s)${a.failed ? `, ${a.failed} falha(s)` : ''} nesta rodada.`;
+    info.textContent = a.nextAt ? `Próximo envio em ${secs} s. ${done}` : `Enviando agora... ${done}`;
+  } else if (a?.stopReason) {
+    info.textContent = `Automático parado: ${a.stopReason} (${a.sent} enviado(s) nesta rodada)`;
+  } else {
+    info.textContent = 'Cada espera é sorteada nesse intervalo, com uma pausa maior de vez em quando.';
+  }
+}
+setInterval(tickAuto, 1000);
+$('btn-auto').onclick = async () => {
+  const btn = $('btn-auto');
+  btn.disabled = true;
+  try {
+    if (auto?.running) {
+      renderAuto(await api('/api/auto/stop', { method: 'POST' }));
+    } else {
+      await saveText();
+      const min = Number($('auto-min').value);
+      const max = Number($('auto-max').value);
+      if (!(min >= 5) || !(max >= min)) throw new Error('Use uma espera mínima de pelo menos 5 s e uma máxima maior ou igual à mínima');
+      renderAuto(await api('/api/auto/start', { method: 'POST', body: JSON.stringify({ min, max }) }));
+      toast('Envio automático ligado. Pode fechar a página: ele continua.');
+    }
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+};
 
 // Busca só esconde linhas já carregadas (a lista inteira vem do servidor).
 function filterRows() {

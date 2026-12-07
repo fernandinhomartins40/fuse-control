@@ -196,81 +196,125 @@ class WhatsAppClient {
     }
   }
 
-  async listGroupsWithWpp() {
+  async listGroups() {
+    if (this.state !== 'ready' || !this.page) throw precheckError('WhatsApp não está conectado');
     await this.ensureWppInjected();
     return this.page.evaluate(async () => {
-      const groups = await WPP.group.getAllGroups();
       const value = (wid) => wid?._serialized || wid?.id?._serialized || (typeof wid === 'string' ? wid : null);
-      return (groups || []).filter(Boolean).map((group) => ({
-        id: value(group.id),
-        name: group.formattedTitle || group.name || group.contact?.name || group.contact?.pushname || 'Grupo sem nome',
-      })).filter((group) => group.id?.endsWith('@g.us'));
+      const groups = (await WPP.group.getAllGroups()) || [];
+      return groups.filter(Boolean).map((g) => ({
+        id: value(g.id),
+        name: g.formattedTitle || g.name || g.contact?.name || 'Grupo sem nome',
+        size: g.groupMetadata?.participants?.length || 0,
+      })).filter((g) => g.id?.endsWith('@g.us')).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
     });
+  }
+
+  getExtraction() {
+    return this.extraction || null;
+  }
+
+  // Roda em segundo plano (a página acompanha por getExtraction): com milhares de contatos a extração
+  // passaria do tempo limite do proxy se fosse feita dentro de uma única requisição.
+  startExtraction({ source = 'chats', groupIds = [] } = {}, onDone) {
+    if (this.state !== 'ready' || !this.page) throw precheckError('WhatsApp não está conectado');
+    if (this.busy) throw precheckError('Já existe uma operação em andamento, aguarde');
+    if (!['chats', 'contacts', 'groups'].includes(source)) throw precheckError('Fonte de extração inválida');
+    groupIds = Array.isArray(groupIds) ? [...new Set(groupIds.map(String))] : [];
+    if (source === 'groups' && !groupIds.length) throw precheckError('Selecione pelo menos um grupo');
+    if (source === 'groups' && groupIds.length > 50) throw precheckError('Selecione no máximo 50 grupos por vez');
+    this.busy = true;
+    const job = { state: 'running', source, done: 0, total: 0, startedAt: Date.now() };
+    this.extraction = job;
+    const progress = setInterval(async () => {
+      const p = await this.page?.evaluate(() => window.__zfProgress).catch(() => null);
+      if (p) Object.assign(job, p);
+    }, 1000);
+    (async () => {
+      try {
+        const result = await this.extractWithWpp(source, groupIds);
+        job.result = { ...result, ...(await onDone(result.contacts)) };
+        job.state = 'done';
+      } catch (err) {
+        job.state = 'error';
+        job.error = `Falha ao ler os contatos do WhatsApp: ${cleanError(err)}`;
+        console.error('[extração]', job.error);
+      } finally {
+        clearInterval(progress);
+        this.busy = false;
+        this.lastSeen = Date.now();
+      }
+    })();
+    return job;
   }
 
   async extractWithWpp(source, groupIds) {
     await this.ensureWppInjected();
     return this.page.evaluate(async ({ source, groupIds }) => {
-      const widValue = (value) => value?._serialized || value?.id?._serialized || (typeof value === 'string' ? value : null);
-      const digitsFromWid = (value) => {
-        const wid = widValue(value) || '';
-        const match = wid.match(/^(\d{7,15})(?::\d+)?@(?:c\.us|s\.whatsapp\.net)$/);
-        return match ? match[1] : null;
-      };
+      const widValue = (v) => v?._serialized || v?.id?._serialized || (typeof v === 'string' ? v : null);
+      const digitsFromWid = (v) => (widValue(v) || '').match(/^(\d{7,15})(?::\d+)?@(?:c\.us|s\.whatsapp\.net)$/)?.[1] || null;
+      // Celular brasileiro antigo sem o 9 (55 + DDD + 8 dígitos começando em 6-9): põe o 9, igual à lista.
+      const normalize = (phone) => (/^55\d{2}[6-9]\d{7}$/.test(phone) ? phone.slice(0, 4) + '9' + phone.slice(4) : phone);
       const cleanName = (...values) => {
-        for (const value of values) {
-          const name = String(value || '').replace(/\s+/g, ' ').trim();
-          if (name && name.length <= 120 && !/^\+?[\d\s().-]+$/.test(name)) {
-            return name.split(' ')[0].replace(/^[^\p{L}]+|[^\p{L}'’-]+$/gu, '') || null;
-          }
+        for (const v of values) {
+          const name = String(v || '').replace(/[‎‏‪-‮]/g, '').replace(/\s+/g, ' ').trim();
+          if (name && name.length <= 80 && /\p{L}/u.test(name) && !/^[~+]?[\d\s().-]+$/.test(name)) return name;
         }
         return null;
       };
-      const isUserWid = (model) => {
-        const id = widValue(model?.id || model) || '';
-        return /@(?:c\.us|s\.whatsapp\.net|lid)$/.test(id) && !id.endsWith('@g.us');
-      };
-      const resolveContact = async (model, sourceName) => {
+      const me = digitsFromWid(WPP.conn.getMyUserId?.());
+      window.__zfProgress = { done: 0, total: 0 };
+
+      // Junta os modelos a examinar: [modelo, origem]
+      const items = [];
+      if (source === 'contacts') {
+        for (const c of (await WPP.contact.list({ onlyMyContacts: true })) || []) items.push([c, 'agenda']);
+      } else if (source === 'chats') {
+        for (const chat of (await WPP.chat.list({ onlyUsers: true })) || []) items.push([chat.contact || chat, 'conversa']);
+      } else {
+        const groups = new Map(((await WPP.group.getAllGroups()) || []).filter(Boolean).map((g) => [widValue(g.id), g]));
+        for (const id of groupIds) {
+          const g = groups.get(id);
+          const participants = await WPP.group.getParticipants(id).catch(() => []);
+          for (const p of participants || []) items.push([p.contact || p, g?.formattedTitle || g?.name || 'grupo']);
+        }
+      }
+      window.__zfProgress.total = items.length;
+
+      const resolveOne = async ([model, origin]) => {
         const id = widValue(model?.id || model);
-        let entry = null;
-        if (id) entry = await WPP.contact.getPnLidEntry(id).catch(() => null);
-        const phone = digitsFromWid(entry?.phoneNumber) || digitsFromWid(model?.phoneNumber) || digitsFromWid(id);
-        const info = entry?.contact || {};
+        if (!id || /@(g\.us|broadcast|newsletter)$/.test(id)) return null;
+        // Caminho rápido: o id já é o telefone. Só consulta o mapa LID↔telefone (dados locais) quando precisa.
+        let phone = digitsFromWid(id) || digitsFromWid(model?.phoneNumber);
+        let info = {};
+        if (!phone || !model?.name) {
+          const entry = await WPP.contact.getPnLidEntry(id).catch(() => null);
+          phone = phone || digitsFromWid(entry?.phoneNumber);
+          info = entry?.contact || {};
+        }
+        if (!phone) return { unresolved: true };
         return {
-          phone,
-          name: cleanName(model?.name, model?.formattedName, model?.pushname, model?.shortName,
-            info.name, info.verifiedName, info.pushname, info.shortName),
-          source: sourceName,
-          unresolved: !phone,
+          phone: normalize(phone),
+          // Nome salvo na agenda primeiro; depois o nome que a pessoa usa no WhatsApp.
+          name: cleanName(model?.name, info.name, model?.shortName, info.shortName, model?.pushname, info.pushname, model?.verifiedName, info.verifiedName),
+          source: origin,
         };
       };
 
-      const resolved = [];
-      if (source === 'contacts') {
-        const contacts = await WPP.contact.list({ onlyMyContacts: true });
-        for (const contact of (contacts || []).filter(isUserWid)) {
-          resolved.push(await resolveContact(contact, 'contato salvo'));
-        }
-      } else if (source === 'chats') {
-        const chats = await WPP.chat.list({ onlyUsers: true });
-        for (const chat of (chats || []).filter((item) => isUserWid(item.contact || item))) {
-          resolved.push(await resolveContact(chat.contact || chat, 'conversa'));
-        }
-      } else {
-        const groups = await WPP.group.getAllGroups();
-        const groupsById = new Map((groups || []).filter(Boolean).map((group) => [widValue(group.id), group]));
-        for (const groupId of groupIds) {
-          const group = groupsById.get(groupId);
-          const groupName = group?.formattedTitle || group?.name || 'grupo selecionado';
-          const participants = await WPP.group.getParticipants(groupId);
-          for (const participant of participants || []) {
-            resolved.push(await resolveContact(participant.contact || participant, groupName));
-          }
-        }
+      const out = [];
+      for (let i = 0; i < items.length; i += 40) {
+        out.push(...await Promise.all(items.slice(i, i + 40).map((it) => resolveOne(it).catch(() => ({ unresolved: true })))));
+        window.__zfProgress.done = Math.min(i + 40, items.length);
       }
 
-      const contacts = resolved.filter((item) => item.phone).map(({ unresolved, ...item }) => item);
-      return { contacts, unresolved: resolved.filter((item) => item.unresolved).length, examined: resolved.length };
+      const byPhone = new Map();
+      for (const c of out) {
+        if (!c || c.unresolved || c.phone === normalize(me || '')) continue;
+        const cur = byPhone.get(c.phone);
+        if (!cur || (!cur.name && c.name)) byPhone.set(c.phone, c);
+      }
+      const contacts = [...byPhone.values()].sort((a, b) => (a.name || '~').localeCompare(b.name || '~', 'pt-BR'));
+      return { contacts, examined: items.length, unresolved: out.filter((c) => c?.unresolved).length };
     }, { source, groupIds });
   }
 

@@ -35,7 +35,7 @@ jobs:
           docker ps -a --filter "name=^${C}$" --format '{{.Names}} {{.Image}} {{.Status}}'
           docker stats --no-stream --format '{{.Name}} mem={{.MemUsage}} cpu={{.CPUPerc}}' "$C" || true
           echo; echo "=== Versões ==="
-          docker exec "$C" node -e "console.log('node', process.version, 'wa-js', require('@wppconnect/wa-js/package.json').version, 'playwright', require('playwright/package.json').version)"
+          docker exec "$C" node -e "const v=(p)=>JSON.parse(require('fs').readFileSync('node_modules/'+p+'/package.json')).version; console.log('node', process.version, 'wa-js', v('@wppconnect/wa-js'), 'playwright', v('playwright'))"
           echo; echo "=== Últimas falhas e envios (sem telefone nem texto) ==="
           docker exec -i "$C" node - <<'JS'
           const db = new (require('better-sqlite3'))('/app/data/envios.db', { readonly: true });

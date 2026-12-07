@@ -43,7 +43,8 @@ class WhatsAppClient {
   }
 
   getStatus() {
-    return { state: this.state, qr: this.state === 'qr' ? this.qrDataUrl : null, error: this.lastError, busy: this.busy };
+    return { state: this.state, qr: this.state === 'qr' ? this.qrDataUrl : null, error: this.lastError, busy: this.busy,
+      me: this.state === 'ready' ? this.me || null : null };
   }
 
   // resetting: durante Reconectar/Trocar número ninguém pode reabrir o navegador no meio da troca.
@@ -148,14 +149,18 @@ class WhatsAppClient {
       // Clica em "recarregar QR code" quando ele expira.
       const refresh = document.querySelector('[data-icon*="refresh"]');
       if (!logged && refresh) (refresh.closest('button') || refresh).click();
+      // O WhatsApp Web guarda o número conectado no localStorage (ex.: "5511999998888:12@c.us").
+      const wid = String(localStorage.getItem('last-wid-md') || localStorage.getItem('last-wid') || '').replace(/"/g, '');
       return {
         logged,
+        me: wid.match(/^(\d{7,15})/)?.[1] || null,
         ref: refEl ? refEl.getAttribute('data-ref') : null,
         hasCanvas: !!document.querySelector('canvas'),
       };
     }, LOGGED_SEL);
 
     if (info.logged) {
+      this.me = info.me;
       this.state = 'ready';
       this.qrDataUrl = null;
       this.lastError = null;
@@ -187,10 +192,21 @@ class WhatsAppClient {
     }, phone);
   }
 
+  // O WPP resolve mesmo quando a mensagem fica no reloginho ou é recusada: confere o retorno.
+  checkSent(r, kind) {
+    const result = r?.result || 'sem resposta';
+    console.log(`[envio ${this.userId}] ${kind} ack=${r?.ack} resultado=${result} destino=${r?.server}`);
+    if (r?.result && r.result !== 'OK') throw new Error(`O WhatsApp recusou a mensagem (${result})`);
+    if (r?.result !== 'OK' && !(r?.ack >= 1)) throw new Error(`A mensagem não saiu do celular (ficou no reloginho, ack=${r?.ack})`);
+  }
+
   async sendTextWithWpp(chatId, text) {
-    await this.page.evaluate(async ({ chatId, text }) => {
-      await WPP.chat.sendTextMessage(chatId, text, { createChat: true, waitForAck: true });
+    const r = await this.page.evaluate(async ({ chatId, text }) => {
+      const s = await WPP.chat.sendTextMessage(chatId, text, { createChat: true, waitForAck: true });
+      const res = s?.sendMsgResult;
+      return { ack: s?.ack, result: res?.messageSendResult ?? (typeof res === 'string' ? res : null), server: chatId.split('@')[1] };
     }, { chatId, text });
+    this.checkSent(r, 'texto');
   }
 
   async sendImageWithWpp(chatId, imagePath) {
@@ -201,15 +217,18 @@ class WhatsAppClient {
       filename: path.basename(imagePath),
       mimetype: MIME[ext] || 'image/jpeg',
     };
-    await this.page.evaluate(async ({ chatId, dataUrl, filename, mimetype }) => {
-      await WPP.chat.sendFileMessage(chatId, dataUrl, {
+    const r = await this.page.evaluate(async ({ chatId, dataUrl, filename, mimetype }) => {
+      const s = await WPP.chat.sendFileMessage(chatId, dataUrl, {
         type: 'image',
         createChat: true,
         filename,
         mimetype,
         waitForAck: true,
       });
+      const res = s?.sendMsgResult;
+      return { ack: s?.ack, result: res?.messageSendResult ?? (typeof res === 'string' ? res : null), server: chatId.split('@')[1] };
     }, payload);
+    this.checkSent(r, 'imagem');
   }
 
   async ensureWppInjected() {

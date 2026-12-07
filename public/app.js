@@ -62,6 +62,7 @@ async function refreshStatus() {
     const badge = $('badge');
     badge.textContent = STATE_LABEL[s.state] || s.state;
     badge.className = 'status-chip ' + s.state;
+    badge.title = s.me ? 'Conectado no número ' + formatPhone(s.me) : 'Conexão com o WhatsApp';
 
     const qr = $('qr');
     const msg = $('conn-msg');
@@ -72,7 +73,7 @@ async function refreshStatus() {
     } else {
       qr.hidden = true;
       msg.textContent =
-        s.state === 'ready' ? 'WhatsApp conectado. Pode enviar.' :
+        s.state === 'ready' ? (s.me ? `Conectado no número ${formatPhone(s.me)}. Pode enviar.` : 'WhatsApp conectado. Pode enviar.') :
         s.state === 'error' ? (s.error || 'Erro ao abrir o WhatsApp') + '. Toque em Reconectar.' :
         s.state === 'waiting' ? s.error :
         STATE_LABEL[s.state] || s.state;

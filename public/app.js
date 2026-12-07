@@ -2,17 +2,20 @@ const $ = (id) => document.getElementById(id);
 let filter = 'pending';
 let sending = false;
 let waState = 'loading';
+let nextContact = null;
+let connAutoOpened = false;
 
 const STATE_LABEL = {
-  ready: 'Conectado',
-  qr: 'Aguardando leitura do QR Code',
-  loading: 'Carregando WhatsApp...',
-  starting: 'Abrindo navegador...',
-  stopped: 'Desconectado',
-  waiting: 'Na fila',
-  error: 'Erro',
+  ready: 'WhatsApp conectado',
+  qr: 'Conectar WhatsApp',
+  loading: 'Carregando WhatsApp',
+  starting: 'Abrindo WhatsApp',
+  stopped: 'WhatsApp desconectado',
+  waiting: 'Aguardando vaga',
+  error: 'Erro na conexão',
 };
-const STATUS_LABEL = { pending: 'Pendente', sent: 'Enviado', failed: 'Falhou' };
+const STATUS_LABEL = { pending: 'Na fila', sent: 'Enviado', failed: 'Falhou' };
+const firstName = (name) => String(name || '').trim().split(/\s+/)[0];
 
 async function api(url, opts = {}) {
   const res = await fetch(url, {
@@ -54,28 +57,32 @@ async function refreshStatus() {
     waState = s.state;
     const badge = $('badge');
     badge.textContent = STATE_LABEL[s.state] || s.state;
-    badge.className = 'badge ' + s.state;
+    badge.className = 'status-chip ' + s.state;
 
     const qr = $('qr');
     const msg = $('conn-msg');
     if (s.state === 'qr' && s.qr) {
       qr.src = s.qr;
       qr.hidden = false;
-      msg.textContent = 'Abra o WhatsApp no celular → Aparelhos conectados → Conectar aparelho, e leia o QR Code:';
+      msg.textContent = 'No celular, abra o WhatsApp, toque em Aparelhos conectados, depois em Conectar aparelho, e aponte para o código:';
     } else {
       qr.hidden = true;
       msg.textContent =
         s.state === 'ready' ? 'WhatsApp conectado. Pode enviar.' :
-        s.state === 'error' ? '❌ ' + (s.error || 'Erro ao iniciar') + ' — clique em Reconectar.' :
-        s.state === 'waiting' ? '⏳ ' + s.error :
+        s.state === 'error' ? (s.error || 'Erro ao abrir o WhatsApp') + '. Toque em Reconectar.' :
+        s.state === 'waiting' ? s.error :
         STATE_LABEL[s.state] || s.state;
     }
     $('card-conn').dataset.state = s.state;
+    // Abre sozinho quando precisa ler o QR; fecha sozinho quando conecta.
+    const dlg = $('dlg-conn');
+    if (s.state === 'qr' && !dlg.open && !connAutoOpened) { connAutoOpened = true; dlg.showModal(); }
+    if (s.state === 'ready' && dlg.open && connAutoOpened) { connAutoOpened = false; dlg.close(); toast('WhatsApp conectado'); }
     renderCounts(s.counts);
     updateNextButton();
   } catch {
-    $('badge').textContent = 'Servidor offline';
-    $('badge').className = 'badge error';
+    $('badge').textContent = 'Sem conexão com o servidor';
+    $('badge').className = 'status-chip error';
   }
 }
 
@@ -83,15 +90,17 @@ function renderCounts(c) {
   $('c-pending').textContent = c.pending;
   $('c-sent').textContent = c.sent;
   $('c-failed').textContent = c.failed;
-  $('next-info').textContent = c.pending
-    ? `${c.pending} número(s) aguardando. Clique uma vez para cada envio.`
-    : 'Nenhum número pendente.';
+  $('next-info').textContent = c.pending ? `${c.pending} na fila` : '';
+  $('progress-bar').style.width = c.total ? `${Math.round((c.sent / c.total) * 100)}%` : '0';
 }
 
 function updateNextButton() {
   const btn = $('btn-next');
   btn.disabled = sending || waState !== 'ready';
-  btn.textContent = sending ? 'Enviando...' : waState === 'ready' ? 'Enviar para o próximo pendente' : 'Conecte o WhatsApp para enviar';
+  btn.disabled = btn.disabled || !nextContact;
+  $('btn-skip-next').disabled = sending || !nextContact;
+  const who = nextContact ? firstName(nextContact.name) || formatPhone(nextContact.phone) : '';
+  btn.textContent = sending ? 'Enviando...' : waState !== 'ready' ? 'Conecte o WhatsApp para enviar' : who ? `Enviar para ${who}` : 'Fila vazia';
   document.querySelectorAll('.btn-send').forEach((b) => (b.disabled = sending || waState !== 'ready'));
 }
 
@@ -280,10 +289,17 @@ $('btn-extract-groups').onclick = () => {
 async function loadPreview() {
   try {
     const p = await api('/api/preview');
+    const changed = p.contact?.id !== nextContact?.id;
+    nextContact = p.contact;
     $('preview').hidden = !p.contact;
+    $('stage-empty').hidden = !!p.contact;
+    updateNextButton();
     if (!p.contact) return;
-    $('preview-to').textContent = (p.contact.name ? p.contact.name + ' · ' : '') + formatPhone(p.contact.phone);
-    $('preview-text').textContent = p.text || '(sem texto — só a imagem)';
+    const name = $('stage-name');
+    name.textContent = p.contact.name || formatPhone(p.contact.phone);
+    if (changed) { name.classList.remove('enter'); void name.offsetWidth; name.classList.add('enter'); }
+    $('preview-to').textContent = p.contact.name ? formatPhone(p.contact.phone) : 'Sem nome na lista';
+    $('preview-text').textContent = p.text || '(só a imagem, sem texto)';
     $('preview-warn').hidden = !!p.contact.name || !/[{\[]\s*(primeiro|nome)/i.test($('text').value);
   } catch {}
 }
@@ -296,29 +312,56 @@ async function loadContacts() {
     .map((c) => {
       const actions = [];
       if (c.status === 'pending') {
-        actions.push(`<button class="small btn-send" data-send="${c.id}">Enviar</button>`);
-        actions.push(`<button class="small secondary" data-fail="${c.id}" title="Tirar da fila de pendentes">Pular</button>`);
+        actions.push(`<button class="soft btn-send" data-send="${c.id}">Enviar agora</button>`);
+        actions.push(`<button class="quiet" data-fail="${c.id}">Pular</button>`);
       } else {
-        actions.push(`<button class="small btn-send" data-resend="${c.id}" title="Enviar a mensagem atual de novo agora">Reenviar</button>`);
-        actions.push(`<button class="small secondary" data-reset="${c.id}" title="Voltar para a fila de pendentes">↺ Fila</button>`);
+        actions.push(`<button class="soft btn-send" data-resend="${c.id}">Reenviar</button>`);
+        actions.push(`<button class="quiet" data-reset="${c.id}">Voltar para a fila</button>`);
       }
-      actions.push(`<button class="small danger" data-del="${c.id}" title="Remover" aria-label="Remover">✕</button>`);
+      actions.push(`<button class="quiet danger" data-del="${c.id}" aria-label="Apagar ${esc(c.name || formatPhone(c.phone))}">Apagar</button>`);
       return `<tr id="row-${c.id}">
         <td class="select-col">${c.status !== 'pending' ? `<input type="checkbox" class="sent-select" value="${c.id}" aria-label="Selecionar ${esc(c.name || formatPhone(c.phone))}">` : ''}</td>
         <td class="contact"><b>${esc(c.name || 'Sem nome')}</b><span>${esc(formatPhone(c.phone))}</span></td>
         <td><span class="st ${c.status}">${STATUS_LABEL[c.status]}</span>${c.error ? `<span class="err">${esc(c.error)}</span>` : ''}</td>
-        <td>${esc(c.sent_at || '')}</td>
+        <td class="when">${esc(c.sent_at || '')}</td>
         <td class="actions">${actions.join('')}</td>
       </tr>`;
     })
     .join('');
   $('sent-batch').hidden = counts.sent + counts.failed === 0 || filter === 'pending';
+  filterRows();
   $('sent-select-all').checked = false;
   $('sent-select-all').indeterminate = false;
   updateSentSelection();
   updateNextButton();
   loadPreview();
 }
+
+// Busca só esconde linhas já carregadas (a lista inteira vem do servidor).
+function filterRows() {
+  const q = $('search').value.trim().toLowerCase();
+  const digits = q.replace(/\D/g, '');
+  let shown = 0;
+  for (const tr of $('rows').rows) {
+    const text = tr.cells[1].textContent.toLowerCase();
+    const hit = !q || text.includes(q) || (digits && text.replace(/\D/g, '').includes(digits));
+    tr.hidden = !hit;
+    if (hit) shown++;
+  }
+  $('empty').hidden = shown > 0;
+  $('empty').textContent = q ? 'Nenhum contato com essa busca.' : 'Ninguém aqui.';
+}
+$('search').oninput = filterRows;
+
+$('badge').onclick = () => { connAutoOpened = false; $('dlg-conn').showModal(); };
+$('btn-open-add').onclick = () => { $('dlg-add').showModal(); $('numbers').focus(); };
+document.querySelectorAll('[data-close]').forEach((b) => (b.onclick = () => b.closest('dialog').close()));
+$('btn-skip-next').onclick = async () => {
+  if (!nextContact) return;
+  await api(`/api/contacts/${nextContact.id}/fail`, { method: 'POST' });
+  toast('Pulado. Ele está em Falhas, se quiser voltar com ele.');
+  loadContacts();
+};
 
 function updateSentSelection() {
   const boxes = [...document.querySelectorAll('.sent-select')];

@@ -3,180 +3,191 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0b3d2e">
-  <title>ZapFuse · Envio para amigos</title>
+  <meta name="theme-color" content="#1c1f3d">
+  <title>ZapFuse</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&display=swap">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <a class="skip" href="#stage">Pular para o envio</a>
+
   <header class="topbar">
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true">Z</span>
-      <span class="brand-name">ZapFuse</span>
-    </div>
-    <div class="header-right">
-      <span id="badge" class="badge">...</span>
+    <span class="logo">zapfuse</span>
+    <div class="top-actions">
+      <button id="badge" class="status-chip" type="button" aria-haspopup="dialog" title="Conexão com o WhatsApp">...</button>
       <span id="user" class="user"><img id="user-pic" alt="" hidden><span id="user-name"></span></span>
-      <button id="btn-password" class="ghost small">Alterar senha</button>
-      <button id="btn-logout-app" class="ghost small">Sair</button>
+      <button id="btn-password" class="quiet" type="button">Senha</button>
+      <button id="btn-logout-app" class="quiet" type="button">Sair</button>
     </div>
   </header>
 
-  <main>
-    <section class="col">
-      <div class="card" id="card-conn">
-        <div class="card-head">
-          <h2><span class="step">1</span> Conexão</h2>
-        </div>
-        <div id="conn-body">
-          <p id="conn-msg">Carregando...</p>
-          <img id="qr" alt="QR Code do WhatsApp" hidden>
-        </div>
-        <div class="row">
-          <button id="btn-restart" class="secondary small">Reconectar</button>
-          <button id="btn-logout" class="danger small">Trocar número</button>
+  <main class="layout">
+    <section class="composer" aria-labelledby="h-msg">
+      <div class="section-head">
+        <h2 id="h-msg">Sua mensagem</h2>
+        <span id="text-saved" class="saved" aria-live="polite"></span>
+      </div>
+      <label for="text" class="sr-only">Texto da mensagem</label>
+      <textarea id="text" rows="8" placeholder="{periodo}, {nome}! Tudo bem?"></textarea>
+      <div class="chips" id="var-chips" role="group" aria-label="Inserir no texto">
+        <button type="button" class="chip" data-var="{periodo}">Bom dia / Boa tarde</button>
+        <button type="button" class="chip" data-var="{nome}">Primeiro nome</button>
+        <button type="button" class="chip" data-var="{nome_completo}">Nome completo</button>
+      </div>
+
+      <h3 class="sub">Imagem <span class="opt">opcional</span></h3>
+      <div id="image-box" class="image-box">
+        <img id="image-preview" alt="Imagem que vai junto com a mensagem" hidden>
+        <p id="no-image">Nenhuma imagem. A mensagem vai só com texto.</p>
+        <div class="image-actions">
+          <input type="file" id="image-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+          <button id="btn-pick-image" class="soft" type="button">Escolher imagem</button>
+          <button id="btn-remove-image" class="soft danger" type="button" hidden>Remover</button>
         </div>
       </div>
 
-      <div class="card">
-        <div class="card-head">
-          <h2><span class="step">2</span> Mensagem</h2>
-          <span id="text-saved" class="muted saved" aria-live="polite"></span>
-        </div>
-        <textarea id="text" rows="7" placeholder="{periodo}, {nome}! Tudo bem?"></textarea>
-        <div class="chips" id="var-chips">
-          <button type="button" class="chip" data-var="{periodo}" title="Bom dia / Boa tarde / Boa noite">{periodo}</button>
-          <button type="button" class="chip" data-var="{nome}" title="Primeiro nome da lista">{nome}</button>
-          <button type="button" class="chip" data-var="{nome_completo}" title="Nome inteiro da lista">{nome_completo}</button>
-        </div>
-        <p class="muted hint">O texto é salvo sozinho enquanto você digita.</p>
+      <label for="order" class="sub">O que vai primeiro</label>
+      <select id="order">
+        <option value="text_first">Texto, depois a imagem</option>
+        <option value="image_first">Imagem, depois o texto</option>
+      </select>
+    </section>
 
-        <label>Imagem (opcional, vai numa mensagem separada)</label>
-        <div id="image-box">
-          <img id="image-preview" alt="Imagem" hidden>
-          <p id="no-image" class="muted">Nenhuma imagem</p>
-        </div>
-        <div class="row">
-          <input type="file" id="image-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
-          <button id="btn-pick-image" class="secondary small">Escolher imagem</button>
-          <button id="btn-remove-image" class="danger small" hidden>Remover</button>
-        </div>
-
-        <label for="order">Ordem de envio</label>
-        <select id="order">
-          <option value="text_first">1º texto, 2º imagem</option>
-          <option value="image_first">1º imagem, 2º texto</option>
-        </select>
+    <section class="stage" id="stage" aria-labelledby="stage-label">
+      <div class="stage-top">
+        <p id="stage-label" class="stage-label">Próximo da fila</p>
+        <p id="next-info" class="stage-count"></p>
+      </div>
+      <div id="preview" class="stage-body" hidden>
+        <p id="stage-name" class="stage-name"></p>
+        <p id="preview-to" class="stage-phone"></p>
+        <div id="preview-text" class="bubble"></div>
+        <p id="preview-warn" class="stage-warn" hidden>Este número está sem nome: a mensagem vai sem o nome.</p>
+      </div>
+      <p id="stage-empty" class="stage-empty" hidden>Fila vazia. Adicione contatos ou comece uma nova rodada com quem já recebeu.</p>
+      <div class="stage-actions">
+        <button id="btn-next" class="send" type="button">Enviar</button>
+        <button id="btn-skip-next" class="skip-btn" type="button">Pular</button>
+      </div>
+      <div class="progress" aria-hidden="true"><span id="progress-bar"></span></div>
+      <div class="counts">
+        <span><b id="c-sent">0</b> enviados</span>
+        <span><b id="c-pending">0</b> na fila</span>
+        <span><b id="c-failed">0</b> com falha</span>
       </div>
     </section>
 
-    <section class="col wide">
-      <div class="card send-card">
-        <div class="list-head">
-          <h2><span class="step">3</span> Enviar</h2>
-          <div class="counts">
-            <span class="pill pending">Pendentes <b id="c-pending">0</b></span>
-            <span class="pill sent">Enviados <b id="c-sent">0</b></span>
-            <span class="pill failed">Falhas <b id="c-failed">0</b></span>
-          </div>
+    <section class="list" aria-labelledby="h-list">
+      <div class="section-head">
+        <h2 id="h-list">Contatos</h2>
+        <button id="btn-open-add" class="primary" type="button">Adicionar contatos</button>
+      </div>
+      <div class="list-tools">
+        <div class="tabs" id="tabs" role="tablist" aria-label="Filtrar contatos">
+          <button data-status="pending" class="active" role="tab">Na fila</button>
+          <button data-status="sent" role="tab">Enviados</button>
+          <button data-status="failed" role="tab">Falhas</button>
+          <button data-status="all" role="tab">Todos</button>
         </div>
-
-        <div class="next-box">
-          <div id="preview" class="preview" hidden>
-            <div class="preview-head">Próxima mensagem para <b id="preview-to"></b></div>
-            <div id="preview-text" class="preview-bubble"></div>
-            <p id="preview-warn" class="err" hidden>Este número está sem nome na lista: a mensagem vai sem o nome.</p>
-          </div>
-          <button id="btn-next" class="big">Enviar para o próximo pendente</button>
-          <p id="next-info" class="muted"></p>
-        </div>
-
-        <div class="tabs" id="tabs">
-          <button data-status="pending" class="active">Pendentes</button>
-          <button data-status="sent">Enviados</button>
-          <button data-status="failed">Falhas</button>
-          <button data-status="all">Todos</button>
-          <button id="btn-clear" class="link danger-text">Limpar não enviados</button>
-        </div>
-
-        <div id="sent-batch" class="batch-bar" hidden>
-          <span><b id="sent-selected-count">0</b> selecionado(s)</span>
-          <button id="btn-reset-selected" class="secondary small" disabled>Selecionados → pendentes</button>
-          <button id="btn-reset-all-sent" class="small">Nova rodada: todos → pendentes</button>
-        </div>
-
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th class="select-col"><input type="checkbox" id="sent-select-all" aria-label="Selecionar todos visíveis"></th><th>Contato</th><th>Status</th><th>Enviado em</th><th></th></tr></thead>
-            <tbody id="rows"></tbody>
-          </table>
-          <p id="empty" class="muted center empty" hidden>Nenhum número aqui.</p>
-        </div>
+        <label for="search" class="sr-only">Buscar contato</label>
+        <input id="search" type="search" placeholder="Buscar por nome ou número" autocomplete="off">
       </div>
 
-      <div class="card">
-        <div class="card-head">
-          <h2>Adicionar números</h2>
-        </div>
-        <label for="numbers">Um por linha, nome e número em qualquer ordem (ex.: <code>Maria Silva 11999999999</code>)</label>
-        <textarea id="numbers" rows="5" placeholder="Maria Silva 11999998888&#10;João Pereira (21) 98888-7777"></textarea>
-        <label class="check"><input type="checkbox" id="requeue" checked> Se já recebeu antes, colocar de novo na fila para receber esta mensagem</label>
-        <div class="row">
-          <button id="btn-add">Adicionar à lista</button>
-          <span id="add-result" class="muted"></span>
-        </div>
-
-        <details class="extract-box">
-          <summary>Reimportar quem já recebeu</summary>
-          <p class="muted">Coloca na fila de novo todos que já receberam com sucesso (inclusive os que estão em outra conta sua). Ninguém é duplicado.</p>
-          <div class="row">
-            <button id="btn-import-mine" class="secondary small">Desta conta</button>
-          </div>
-          <form id="form-import-other" class="import-other">
-            <b>De outra conta minha</b>
-            <input type="email" name="email" placeholder="E-mail da outra conta" autocomplete="off" required>
-            <input type="password" name="password" placeholder="Senha da outra conta" autocomplete="off" required>
-            <button type="submit" class="secondary small">Importar dessa conta</button>
-          </form>
-          <p id="import-result" class="muted" aria-live="polite"></p>
-        </details>
-
-        <details class="extract-box">
-          <summary>Extrair contatos do WhatsApp</summary>
-          <p class="muted">Os contatos encontrados entram como pendentes (quem já está na lista não é duplicado).</p>
-          <div class="row">
-            <button id="btn-extract-chats" class="secondary small">Das conversas</button>
-            <button id="btn-extract-contacts" class="secondary small">Dos meus contatos</button>
-            <button id="btn-load-groups" class="secondary small">Selecionar grupos</button>
-          </div>
-          <div id="extract-result" class="extract-feedback" role="status" aria-live="polite" hidden></div>
-          <div id="group-picker" hidden>
-            <div class="group-picker-head">
-              <b>Grupos encontrados</b>
-              <label><input type="checkbox" id="groups-all"> Selecionar todos</label>
-            </div>
-            <div id="group-options" class="group-options"></div>
-            <button id="btn-extract-groups" class="small">Extrair dos grupos selecionados</button>
-          </div>
-        </details>
+      <div id="sent-batch" class="batch-bar" hidden>
+        <span><b id="sent-selected-count">0</b> selecionado(s)</span>
+        <button id="btn-reset-selected" class="soft" type="button" disabled>Voltar selecionados para a fila</button>
+        <button id="btn-reset-all-sent" class="primary" type="button">Nova rodada com todos</button>
       </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th class="select-col"><input type="checkbox" id="sent-select-all" aria-label="Selecionar todos visíveis"></th><th>Contato</th><th>Situação</th><th>Enviado em</th><th><span class="sr-only">Ações</span></th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <p id="empty" class="empty" hidden>Ninguém aqui.</p>
+      </div>
+      <button id="btn-clear" class="quiet danger" type="button">Apagar quem ainda não recebeu</button>
     </section>
   </main>
 
-  <dialog id="dlg-password">
-    <form id="form-password" class="auth-form">
-      <h2>Alterar senha</h2>
-      <input type="password" name="current" id="pw-current" placeholder="Senha atual" autocomplete="current-password">
-      <input type="password" name="password" placeholder="Nova senha (mínimo 6 caracteres)" autocomplete="new-password" minlength="6" required>
-      <input type="password" name="password2" placeholder="Repita a nova senha" autocomplete="new-password" minlength="6" required>
-      <p id="pw-error" class="err"></p>
-      <div class="row">
-        <button type="submit">Salvar</button>
-        <button type="button" class="secondary" id="pw-cancel">Cancelar</button>
+  <dialog id="dlg-conn" aria-labelledby="h-conn">
+    <div class="dlg-head">
+      <h2 id="h-conn">Conexão com o WhatsApp</h2>
+      <button type="button" class="close" data-close aria-label="Fechar">✕</button>
+    </div>
+    <div id="card-conn">
+      <p id="conn-msg">Carregando...</p>
+      <img id="qr" alt="QR Code para conectar o WhatsApp" hidden>
+    </div>
+    <div class="dlg-actions">
+      <button id="btn-restart" class="soft" type="button">Reconectar</button>
+      <button id="btn-logout" class="soft danger" type="button">Trocar número</button>
+    </div>
+  </dialog>
+
+  <dialog id="dlg-add" class="wide" aria-labelledby="h-add">
+    <div class="dlg-head">
+      <h2 id="h-add">Adicionar contatos</h2>
+      <button type="button" class="close" data-close aria-label="Fechar">✕</button>
+    </div>
+    <label for="numbers">Cole um contato por linha, nome e número em qualquer ordem</label>
+    <textarea id="numbers" rows="6" placeholder="Maria Silva 11999998888&#10;João Pereira (21) 98888-7777"></textarea>
+    <label class="check"><input type="checkbox" id="requeue" checked> Quem já recebeu antes volta para a fila</label>
+    <div class="dlg-actions">
+      <button id="btn-add" class="primary" type="button">Adicionar à fila</button>
+      <span id="add-result" class="note"></span>
+    </div>
+
+    <details class="more">
+      <summary>Trazer de volta quem já recebeu</summary>
+      <p class="note">Coloca na fila todos que já receberam com sucesso. Ninguém é duplicado.</p>
+      <button id="btn-import-mine" class="soft" type="button">Trazer desta conta</button>
+      <form id="form-import-other" class="import-other">
+        <p class="note">De outra conta sua (precisa do e-mail e da senha dela):</p>
+        <input type="email" name="email" placeholder="E-mail da outra conta" aria-label="E-mail da outra conta" autocomplete="off" required>
+        <input type="password" name="password" placeholder="Senha da outra conta" aria-label="Senha da outra conta" autocomplete="off" required>
+        <button type="submit" class="soft">Trazer dessa conta</button>
+      </form>
+      <p id="import-result" class="note" aria-live="polite"></p>
+    </details>
+
+    <details class="more">
+      <summary>Buscar no seu WhatsApp</summary>
+      <p class="note">Os contatos encontrados entram na fila. Quem já está na lista não é duplicado.</p>
+      <div class="dlg-actions">
+        <button id="btn-extract-chats" class="soft" type="button">Das conversas</button>
+        <button id="btn-extract-contacts" class="soft" type="button">Da agenda</button>
+        <button id="btn-load-groups" class="soft" type="button">De grupos</button>
       </div>
+      <div id="extract-result" class="feedback" role="status" aria-live="polite" hidden></div>
+      <div id="group-picker" hidden>
+        <div class="group-picker-head">
+          <b>Grupos</b>
+          <label class="check"><input type="checkbox" id="groups-all"> Marcar todos</label>
+        </div>
+        <div id="group-options" class="group-options"></div>
+        <button id="btn-extract-groups" class="soft" type="button">Buscar nos grupos marcados</button>
+      </div>
+    </details>
+  </dialog>
+
+  <dialog id="dlg-password" aria-labelledby="h-pw">
+    <form id="form-password" class="auth-form">
+      <div class="dlg-head">
+        <h2 id="h-pw">Trocar senha</h2>
+        <button type="button" class="close" id="pw-cancel" aria-label="Fechar">✕</button>
+      </div>
+      <input type="password" name="current" id="pw-current" placeholder="Senha atual" aria-label="Senha atual" autocomplete="current-password">
+      <input type="password" name="password" placeholder="Nova senha (mínimo 6 caracteres)" aria-label="Nova senha" autocomplete="new-password" minlength="6" required>
+      <input type="password" name="password2" placeholder="Repita a nova senha" aria-label="Repita a nova senha" autocomplete="new-password" minlength="6" required>
+      <p id="pw-error" class="err" role="alert"></p>
+      <button type="submit" class="primary">Salvar nova senha</button>
     </form>
   </dialog>
 
-  <div id="toast" hidden></div>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
   <script src="app.js"></script>
 </body>
 </html>

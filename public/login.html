@@ -4,12 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Entrar · ZapFuse</title>
+  <meta name="theme-color" content="#1c1f3d">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&display=swap">
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="login-page">
   <div class="card login-card">
-    <h1>ZapFuse</h1>
-    <p class="muted">Cada conta tem seu próprio WhatsApp, lista de números e histórico.</p>
+    <h1>zapfuse</h1>
+    <p>Mande sua mensagem para cada amigo, um de cada vez.</p>
 
     <div class="tabs login-tabs" id="login-tabs">
       <button type="button" data-tab="login" class="active">Entrar</button>
@@ -17,17 +21,17 @@
     </div>
 
     <form id="form-login" class="auth-form">
-      <input type="email" name="email" placeholder="E-mail" autocomplete="email" required>
-      <input type="password" name="password" placeholder="Senha" autocomplete="current-password" required>
-      <button type="submit">Entrar</button>
+      <input type="email" name="email" placeholder="E-mail" aria-label="E-mail" autocomplete="email" required>
+      <input type="password" name="password" placeholder="Senha" aria-label="Senha" autocomplete="current-password" required>
+      <button type="submit" class="primary">Entrar</button>
     </form>
 
     <form id="form-register" class="auth-form" hidden>
-      <input type="text" name="name" placeholder="Seu nome" autocomplete="name" required>
-      <input type="email" name="email" placeholder="E-mail" autocomplete="email" required>
-      <input type="password" name="password" placeholder="Senha (mínimo 6 caracteres)" autocomplete="new-password" minlength="6" required>
-      <input type="password" name="password2" placeholder="Repita a senha" autocomplete="new-password" minlength="6" required>
-      <button type="submit">Criar conta</button>
+      <input type="text" name="name" placeholder="Seu nome" aria-label="Seu nome" autocomplete="name" required>
+      <input type="email" name="email" placeholder="E-mail" aria-label="E-mail" autocomplete="email" required>
+      <input type="password" name="password" placeholder="Senha (mínimo 6 caracteres)" aria-label="Senha" autocomplete="new-password" minlength="6" required>
+      <input type="password" name="password2" placeholder="Repita a senha" aria-label="Repita a senha" autocomplete="new-password" minlength="6" required>
+      <button type="submit" class="primary">Criar conta</button>
     </form>
 
     <div id="google-area" hidden>
@@ -35,7 +39,7 @@
       <div id="google-btn"></div>
     </div>
 
-    <p id="login-error" class="err"></p>
+    <p id="login-error" class="err" role="alert"></p>
   </div>
   <script src="login.js"></script>
 </body>

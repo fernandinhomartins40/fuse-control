@@ -52,9 +52,26 @@ jobs:
               FROM users u ORDER BY u.id`).all()) console.log(' ', r.id, mask(r.email), r.created_at, r.last_login, r.contatos, r.enviados_lista, r.enviados_hist);
           console.log('números distintos com envio ok (todas as contas):', db.prepare(`SELECT COUNT(*) n FROM (
               SELECT phone FROM send_log WHERE status = 'sent' UNION SELECT phone FROM contacts WHERE status = 'sent')`).get().n);
+          console.log('tabelas:');
+          for (const t of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all()) console.log(' ', t.name, db.prepare(`SELECT COUNT(*) n FROM "${t.name}"`).get().n);
+          console.log('histórico por dia/conta/status:');
+          for (const r of db.prepare("SELECT substr(created_at, 1, 10) dia, user_id, status, COUNT(*) n FROM send_log GROUP BY 1, 2, 3 ORDER BY 1, 2, 3").all()) console.log(' ', r.dia, 'conta', r.user_id, r.status, r.n);
+          console.log('lista por conta/status:', JSON.stringify(db.prepare('SELECT user_id, status, COUNT(*) n FROM contacts GROUP BY 1, 2').all()));
+          console.log('números distintos no histórico (qualquer status):', db.prepare('SELECT COUNT(DISTINCT phone) n FROM send_log').get().n);
+          console.log('números distintos em todas as listas:', db.prepare('SELECT COUNT(DISTINCT phone) n FROM contacts').get().n);
+          console.log('falhas por motivo e conta:');
+          for (const r of db.prepare("SELECT user_id, error, COUNT(*) n, MIN(created_at) de, MAX(created_at) ate FROM send_log WHERE status = 'failed' GROUP BY 1, 2 ORDER BY 3 DESC").all()) console.log(' ', 'conta', r.user_id, r.n, 'x', r.de, '→', r.ate, '|', r.error);
           console.log('últimos 20 registros:');
           for (const r of db.prepare('SELECT created_at, status, error FROM send_log ORDER BY id DESC LIMIT 20').all()) console.log(' ', r.created_at, r.status, r.error || '');
           JS
+          echo; echo "=== Arquivos de dados no container (sem as sessões do navegador) ==="
+          docker exec "$C" sh -c 'cd /app/data && find . -path ./wa-sessions -prune -o -type f -printf "%TY-%Tm-%Td %10s %p\n" | sort' | head -60
+          docker exec "$C" sh -c 'du -sh /app/data/wa-sessions/* 2>/dev/null'
+          echo; echo "=== Outros bancos .db na VPS e volumes Docker ==="
+          find / -xdev \( -name '*.db' -o -name '*.sqlite*' \) -size +10k -path '*para2026*' 2>/dev/null | head -20
+          find /opt /root /home -xdev -name 'envios*.db*' 2>/dev/null | head -20
+          docker volume ls --format '{{.Name}}' | grep -iE 'para|zap|whats|envio' || true
+          for v in $(docker volume ls --format '{{.Name}}' | grep -iE 'para|zap|whats|envio'); do echo "--- $v"; ls -la "$(docker volume inspect -f '{{.Mountpoint}}' "$v")" 2>/dev/null | head; done
           echo; echo "=== Logs do container (últimas 150 linhas) ==="
           docker logs --tail 150 "$C" 2>&1
           EOF

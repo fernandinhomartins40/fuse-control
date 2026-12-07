@@ -129,9 +129,7 @@ app.get('/api/status', wrap(async (req, res) => {
 
 app.post('/api/whatsapp/restart', wrap(async (req, res) => {
   const c = wa.get(req.user.id);
-  await c.stop();
-  c.state = 'stopped';
-  await wa.ensureStarted(req.user.id, { force: true });
+  await c.restart();
   res.json(c.getStatus());
 }));
 

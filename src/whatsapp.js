@@ -46,8 +46,9 @@ class WhatsAppClient {
     return { state: this.state, qr: this.state === 'qr' ? this.qrDataUrl : null, error: this.lastError, busy: this.busy };
   }
 
+  // resetting: durante Reconectar/Trocar número ninguém pode reabrir o navegador no meio da troca.
   get running() {
-    return !!this.context || this.state === 'starting';
+    return !!this.context || this.state === 'starting' || this.resetting;
   }
 
   async start() {
@@ -72,7 +73,9 @@ class WhatsAppClient {
         viewport: { width: 1280, height: 900 },
         args: ['--disable-blink-features=AutomationControlled'],
       });
-      this.context.on('close', () => {
+      const ctx = this.context;
+      ctx.on('close', () => {
+        if (this.context !== ctx) return; // fechamento de um navegador antigo, já substituído
         this.context = null;
         this.page = null;
         if (this.state !== 'error') this.state = 'stopped';
@@ -85,6 +88,7 @@ class WhatsAppClient {
       this.poll().catch(() => {});
     } catch (err) {
       this.lastError = cleanError(err);
+      console.error(`[wa ${this.userId}] falha ao abrir:`, this.lastError);
       await this.stop();
       this.state = 'error';
     }
@@ -99,19 +103,39 @@ class WhatsAppClient {
     if (this.state !== 'error') this.state = 'stopped';
   }
 
-  async restart() {
-    await this.stop();
-    this.state = 'stopped';
-    await this.start();
+  // Fecha o navegador e abre de novo; com wipe apaga a sessão (novo QR Code para outro número).
+  async reset({ wipe = false } = {}) {
+    if (this.resetting) return;
+    this.resetting = true;
+    try {
+      this.lastError = null;
+      await this.stop();
+      this.state = 'starting';
+      if (wipe) {
+        // Retentativas: o Chromium pode levar um instante para soltar os arquivos do perfil.
+        fs.rmSync(this.sessionDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+        this.qrDataUrl = null;
+        this.lastQrRef = null;
+      }
+      this.state = 'stopped';
+    } catch (err) {
+      this.lastError = 'Não consegui apagar a sessão antiga: ' + cleanError(err);
+      console.error(`[wa ${this.userId}]`, this.lastError);
+      this.state = 'error';
+      return;
+    } finally {
+      this.resetting = false;
+    }
+    this.lastSeen = Date.now();
+    this.start(); // em segundo plano; a página acompanha pelo status
   }
 
-  async logout() {
-    await this.stop();
-    fs.rmSync(this.sessionDir, { recursive: true, force: true });
-    this.qrDataUrl = null;
-    this.lastQrRef = null;
-    this.state = 'stopped';
-    await this.start();
+  restart() {
+    return this.reset();
+  }
+
+  logout() {
+    return this.reset({ wipe: true });
   }
 
   // Verifica periodicamente se está logado ou se há QR Code para exibir.

@@ -128,6 +128,9 @@ tr.sending { background: var(--green-soft) !important; }
 .extract-box { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
 .extract-box summary { cursor: pointer; font-weight: 600; font-size: 14px; color: var(--green-dark); }
 .extract-box p { margin: 8px 0 0; }
+.import-other { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; font-size: 14px; }
+.import-other input { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font: inherit; }
+.import-other button { align-self: flex-start; }
 #group-picker { margin-top: 12px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; }
 .group-picker-head { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
 .group-picker-head label { margin: 0; }

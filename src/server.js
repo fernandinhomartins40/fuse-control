@@ -197,6 +197,19 @@ app.post('/api/contacts/extract', wrap(async (req, res) => {
   res.json({ contacts, text, total: contacts.length, added, existing, unresolved, examined, counts: db.counts(req.user.id) });
 }));
 
+// Reimporta como pendentes todos que já receberam com sucesso: desta conta ou de outra conta
+// do mesmo dono — essa exige e-mail e senha da outra conta (cadastro é aberto, não dá para confiar só no pedido).
+app.post('/api/contacts/import-sent', (req, res) => {
+  try {
+    const source = req.body?.email ? auth.login(req.body, req.ip) : req.user;
+    const items = db.sentPhones(source.id);
+    const { added, requeued } = db.addContacts(req.user.id, items, { requeue: true });
+    res.json({ total: items.length, added, requeued, counts: db.counts(req.user.id) });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 app.get('/api/whatsapp/groups', wrap(async (req, res) => {
   const groups = await wa.get(req.user.id).listGroups();
   res.json({ groups });

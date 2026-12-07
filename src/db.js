@@ -139,6 +139,10 @@ const stmts = {
   listByStatus: db.prepare('SELECT * FROM contacts WHERE user_id = ? AND status = ? ORDER BY id'),
   log: db.prepare('INSERT INTO send_log (user_id, contact_id, phone, status, message, image, error) VALUES (?, ?, ?, ?, ?, ?, ?)'),
   history: db.prepare('SELECT * FROM send_log WHERE user_id = ? ORDER BY id DESC LIMIT ?'),
+  // Números que já receberam com sucesso: pelo histórico (mesmo se voltaram para pendente) ou pela lista.
+  sentPhones: db.prepare(`SELECT p.phone, (SELECT c.name FROM contacts c WHERE c.user_id = ? AND c.phone = p.phone) AS name
+    FROM (SELECT phone FROM send_log WHERE user_id = ? AND status = 'sent'
+          UNION SELECT phone FROM contacts WHERE user_id = ? AND status = 'sent') p`),
   getSetting: db.prepare('SELECT value FROM settings WHERE user_id = ? AND key = ?'),
   setSetting: db.prepare('INSERT INTO settings (user_id, key, value) VALUES (?, ?, ?) ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value'),
 };
@@ -265,6 +269,7 @@ module.exports = {
   log: (userId, c, status, message, image, error) =>
     stmts.log.run(userId, c.id, c.phone, status, message || null, image || null, error || null),
   history: (userId, limit = 200) => stmts.history.all(userId, limit),
+  sentPhones: (userId) => stmts.sentPhones.all(userId, userId, userId),
   getSetting,
   setSetting: (userId, key, value) => stmts.setSetting.run(userId, key, value),
 };

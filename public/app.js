@@ -183,6 +183,27 @@ $('btn-add').onclick = async () => {
   }
 };
 
+async function importSent(body, button) {
+  button.disabled = true;
+  try {
+    const r = await api('/api/contacts/import-sent', { method: 'POST', body: JSON.stringify(body) });
+    $('import-result').textContent = `${r.total} já tinham recebido: ${r.added} novo(s) na lista, ${r.requeued} voltaram para a fila.`;
+    await setFilter('pending');
+    return true;
+  } catch (err) {
+    $('import-result').textContent = err.message;
+    toast(err.message, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+$('btn-import-mine').onclick = (e) => importSent({}, e.target);
+$('form-import-other').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  if (await importSent({ email: f.get('email'), password: f.get('password') }, e.target.querySelector('button'))) e.target.reset();
+};
+
 function setFilter(status) {
   filter = status;
   document.querySelectorAll('#tabs button[data-status]').forEach((button) =>

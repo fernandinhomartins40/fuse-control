@@ -49,6 +49,7 @@ Qualquer erro durante o envio (número inválido, sem WhatsApp, tempo esgotado..
 
 - **Colar a lista de novo**: com a opção *"Se já recebeu antes, colocar de novo na fila"* marcada (padrão), quem já recebeu ou falhou volta para pendente. O histórico de envios anteriores é mantido.
 - **Nova rodada: todos → pendentes** (abas Enviados, Falhas ou Todos): coloca todo mundo de volta na fila de uma vez. Ou marque alguns e use **Selecionados → pendentes**.
+- **Reimportar quem já recebeu**: traz de volta para a fila todos que já receberam com sucesso (pelo histórico), desta conta ou de **outra conta sua** — para outra conta, informe o e-mail e a senha dela (o cadastro é aberto, então a senha prova que a conta é sua). Os nomes vêm junto e ninguém é duplicado.
 - **Reenviar** numa linha: manda a mensagem atual na hora para aquele contato, depois de confirmar.
 
 Nada disso dispara envios em lote: cada envio continua sendo um clique.

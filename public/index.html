@@ -126,6 +126,21 @@
         </div>
 
         <details class="extract-box">
+          <summary>Reimportar quem já recebeu</summary>
+          <p class="muted">Coloca na fila de novo todos que já receberam com sucesso (inclusive os que estão em outra conta sua). Ninguém é duplicado.</p>
+          <div class="row">
+            <button id="btn-import-mine" class="secondary small">Desta conta</button>
+          </div>
+          <form id="form-import-other" class="import-other">
+            <b>De outra conta minha</b>
+            <input type="email" name="email" placeholder="E-mail da outra conta" autocomplete="off" required>
+            <input type="password" name="password" placeholder="Senha da outra conta" autocomplete="off" required>
+            <button type="submit" class="secondary small">Importar dessa conta</button>
+          </form>
+          <p id="import-result" class="muted" aria-live="polite"></p>
+        </details>
+
+        <details class="extract-box">
           <summary>Extrair contatos do WhatsApp</summary>
           <p class="muted">Os contatos encontrados entram como pendentes (quem já está na lista não é duplicado).</p>
           <div class="row">

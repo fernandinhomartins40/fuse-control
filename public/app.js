@@ -214,9 +214,20 @@ async function loadVerify(full = true) {
   const nameOf = (i) => i.name || i.contact_name || i.wa_name;
   const line = (i, extra = '') => `<li data-vid="${i.id}">${extra}<span class="v-who"><b>${esc(nameOf(i) || 'Sem nome')}</b><span>${esc(formatPhone(i.phone))}</span></span>`;
   $('vc-pending').innerHTML = by.pending.map((i) => `${line(i)}<button class="quiet" data-v-del="${i.id}" aria-label="Tirar da fila">✕</button></li>`).join('') || '<li class="empty-line">Nada na fila.</li>';
-  const onlyNoName = $('vc-noname').checked;
-  $('vc-valid').innerHTML = by.valid.filter((i) => !onlyNoName || !nameOf(i)).map((i) => `${line(i, `<input type="checkbox" class="v-sel" value="${i.id}" aria-label="Marcar">`)}
-    <span class="v-tags">${i.wa_name && !i.name ? '<span class="st checked">nome do WhatsApp</span>' : ''}${!nameOf(i) ? `<button class="quiet" data-v-name="${i.id}">Pôr nome</button>` : ''}${i.contact_id ? '<span class="st sent">contato</span>' : ''}</span></li>`).join('') || '<li class="empty-line">Ninguém ainda.</li>';
+  // Não redesenha enquanto você digita um nome; mantém os marcados.
+  if (!$('vc-valid').contains(document.activeElement)) {
+    const onlyNoName = $('vc-noname').checked;
+    const checked = new Set([...document.querySelectorAll('#vc-valid .v-sel:checked')].map((b) => Number(b.value)));
+    const last = Number(localStorage.getItem('zf-last-open') || 0);
+    $('vc-valid').innerHTML = by.valid.filter((i) => !onlyNoName || !nameOf(i)).map((i) => `<li data-vid="${i.id}" class="${i.id === last ? 'last' : ''}">
+      <input type="checkbox" class="v-sel" value="${i.id}" ${checked.has(i.id) ? 'checked' : ''} aria-label="Marcar ${esc(formatPhone(i.phone))}">
+      <span class="v-who">
+        <input class="v-name" data-v-edit="${i.id}" value="${esc(nameOf(i) || '')}" placeholder="Sem nome: escreva aqui" maxlength="80" aria-label="Nome de ${esc(formatPhone(i.phone))}">
+        <span>${esc(formatPhone(i.phone))}${i.wa_name && !i.name ? ' · <span class="st checked">nome do WhatsApp</span>' : ''}${i.contact_id ? ' · <span class="st sent">contato</span>' : ''}</span>
+      </span>
+      <a class="wa-open" href="${esc(waLink(i.phone))}" target="zapfuse-wa" rel="noopener" data-v-open="${i.id}" aria-label="Abrir ${esc(formatPhone(i.phone))} no WhatsApp">WhatsApp</a>
+    </li>`).join('') || '<li class="empty-line">Ninguém ainda.</li>';
+  }
   $('vc-invalid').innerHTML = by.invalid.map((i) => `${line(i)}<button class="quiet" data-v-del="${i.id}" aria-label="Tirar da lista">✕</button></li>`).join('') || '<li class="empty-line">Ninguém.</li>';
   $('vc-pending-n').textContent = by.pending.length;
   $('vc-valid-n').textContent = by.valid.length;
@@ -245,6 +256,45 @@ $('btn-v-contacts').onclick = async () => {
   loadVerify();
 };
 $('vc-noname').onchange = () => loadVerify();
+
+// Abre a conversa (não envia nada): no celular o app; no computador o WhatsApp Web, sempre na mesma aba.
+const isMobile = () => matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+const waLink = (phone) => (isMobile() ? `https://wa.me/${phone}` : `https://web.whatsapp.com/send?phone=${phone}`);
+$('vc-valid').addEventListener('click', (e) => {
+  const a = e.target.closest('[data-v-open]');
+  if (!a) return;
+  localStorage.setItem('zf-last-open', a.dataset.vOpen);
+  localStorage.setItem('zf-last-open-at', String(Date.now()));
+  document.querySelectorAll('#vc-valid li.last').forEach((li) => li.classList.remove('last'));
+  a.closest('li').classList.add('last');
+});
+// Nome digitado na lista: salva sozinho (Enter ou ao sair do campo).
+$('vc-valid').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.matches('.v-name')) { e.preventDefault(); e.target.blur(); }
+});
+$('vc-valid').addEventListener('change', async (e) => {
+  const input = e.target.closest('[data-v-edit]');
+  if (!input) return;
+  const li = input.closest('li');
+  try {
+    await send('/api/verify/' + input.dataset.vEdit, 'PUT', { name: input.value });
+    const item = verifyItems.find((i) => i.id === Number(input.dataset.vEdit));
+    if (item) item.name = input.value.trim() || null;
+    li.classList.remove('saved');
+    void li.offsetWidth;
+    li.classList.add('saved');
+  } catch (err) { toast(err.message, true); }
+});
+// Voltou do WhatsApp: mostra o último aberto e deixa o campo do nome pronto para digitar.
+window.addEventListener('focus', () => {
+  if ($('view-verificar').hidden || Date.now() - Number(localStorage.getItem('zf-last-open-at') || 0) > 15 * 60000) return;
+  const li = document.querySelector('#vc-valid li.last');
+  if (!li) return;
+  li.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  const input = li.querySelector('.v-name');
+  // Já com o texto selecionado: é só digitar o nome por cima.
+  if (input) { input.focus({ preventScroll: true }); input.select(); }
+});
 $('vc-valid-all').onchange = (e) => document.querySelectorAll('#vc-valid .v-sel').forEach((b) => (b.checked = e.target.checked));
 $('btn-v-save').onclick = async () => {
   const ids = [...document.querySelectorAll('#vc-valid .v-sel:checked')].map((b) => Number(b.value));

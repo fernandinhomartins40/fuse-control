@@ -60,6 +60,18 @@ Mensagens que saem **sozinhas no horário marcado**, para um **grupo** ou uma **
 
 Para cadastrar vários de uma vez, separe cada conteúdo com uma linha só com `---`. Se o WhatsApp ou o servidor estiver fora no horário, o envio sai assim que voltar (até 2 h de atraso); depois disso fica para o próximo dia. Agendamentos não contam no limite das campanhas.
 
+### Programados por data, lote e biblioteca de mídia
+
+Em **Agendamentos → Programados por data**, cada envio tem dia e hora certos, para um grupo ou uma pessoa, com texto e mídias (foto, vídeo, áudio, documento — até 100 MB cada, guardados no volume de dados da VPS, na **Biblioteca de mídia**). Crie em lote com **Importar lote**: um arquivo `.json` (exemplo em `public/exemplo-lote.json`) junto com os vídeos e fotos. O lote é validado inteiro antes; com erro, nada é gravado. Formato completo, API e MCP em **/guia.html** (link "Guia" no menu).
+
+### API e IA (MCP)
+
+Em **Ajustes → Chaves de API**, gere uma chave (`Authorization: Bearer zf_...`). Ela vale para a API (`/api/posts/batch`, `/api/media`, `/api/dashboard`...) e para o servidor **MCP** em `POST /mcp`, que dá a uma IA ferramentas para listar grupos, subir mídias, simular e agendar lotes, listar e cancelar programados. A chave não troca senha nem gera outras chaves.
+
+### Verificar números
+
+Conecte um **WhatsApp verificador** (opcional, na janela de conexões): ele **nunca envia mensagens**, só confere devagar (2,5 a 6 s por número) se cada número existe no WhatsApp e traz o nome quando o WhatsApp mostra. Na aba **Verificar**: fila "A verificar", colunas "Têm WhatsApp" (salvar como contatos, com etiquetas; pôr nome nos que faltam) e "Sem WhatsApp". Contatos sem WhatsApp saem das filas de campanha.
+
 ### Contatos
 
 Lista única de contatos com **etiquetas** (clientes, interessados...), situação (já conversou, respondeu, pediu para sair, sem WhatsApp) e data do último envio. Em lote: pôr/tirar etiqueta, colocar numa campanha, apagar. Em **Adicionar contatos**: colar a lista (nome e número em qualquer ordem; números sem o 55 recebem o código), buscar no seu WhatsApp (conversas, agenda, grupos) ou trazer quem já recebeu mensagens (desta conta ou de outra conta sua, com e-mail e senha dela).
@@ -77,6 +89,12 @@ src/server.js     API Express + arquivos estáticos
 src/whatsapp.js   Automação do WhatsApp Web (Playwright), um cliente por usuário; escuta respostas
 src/engine.js     Motor de envio: agendamentos, ritmo das campanhas, aquecimento, pausas e respostas
 src/store.js      Campanhas, agendamentos, etiquetas, eventos e a migração da fila antiga para campanha
+src/posts.js      Envios programados por data e importação de lote (JSON)
+src/media.js      Biblioteca de mídia (upload, download por link com proteção SSRF)
+src/checker.js    WhatsApp verificador e fila da página Verificar
+src/apikeys.js    Chaves de API (hash SHA-256)
+src/mcp.js        Servidor MCP por HTTP para IA
+src/guide.js      Formato do lote para a IA
 src/db.js         SQLite (usuários, sessões, contatos, histórico e configurações por usuário)
 src/auth.js       Cadastro/login com e-mail e senha (scrypt), limite de tentativas, sessão por cookie e Google opcional
 src/phone.js      Normalização e leitura da lista de números

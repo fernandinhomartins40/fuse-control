@@ -11,6 +11,10 @@ const { renderText } = require('./template');
 const store = require('./store');
 const engine = require('./engine');
 const checker = require('./checker');
+const media = require('./media');
+const posts = require('./posts');
+const apikeys = require('./apikeys');
+const mcp = require('./mcp');
 
 const PORT = Number(process.env.PORT) || 3000;
 const UPLOAD_DIR = path.join(db.DATA_DIR, 'uploads');
@@ -37,9 +41,17 @@ app.set('trust proxy', 1);
 
 app.get('/health', (req, res) => res.json({ ok: true, browsers: wa.stats() }));
 
+// MCP aceita arquivos pequenos em base64; o resto da API fica com 2 MB.
+app.use('/mcp', express.json({ limit: '12mb' }));
 app.use(express.json({ limit: '2mb' }));
 app.use(cookieParser());
 app.use(auth.loadUser);
+app.use(apikeys.fromHeader); // "Authorization: Bearer zf_..." vale como login (automação/IA)
+
+// ---- MCP para IA (só com chave de API) ----
+app.post('/mcp', (req, res, next) => (req.viaKey ? next() : res.status(401).json({ error: 'Envie a chave de API no cabeçalho Authorization: Bearer zf_...' })),
+  (req, res) => mcp.handle(req, res).catch((err) => res.status(500).json({ jsonrpc: '2.0', id: null, error: { code: -32603, message: err.message } })));
+app.all('/mcp', (req, res) => res.status(405).set('Allow', 'POST').json({ error: 'Use POST' }));
 // no-cache: o navegador sempre confere se há versão nova (evita tela antiga após deploy).
 app.use(express.static(path.join(__dirname, '..', 'public'), { setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache') }));
 
@@ -108,7 +120,7 @@ app.get('/api/me', (req, res) => {
   res.json({ id, email, name, picture, hasPassword: !!password_hash });
 });
 
-app.post('/api/password', (req, res) => {
+app.post('/api/password', (req, res, next) => (req.viaKey ? res.status(403).json({ error: 'Troque a senha pela tela' }) : next()), (req, res) => {
   try {
     auth.changePassword(req.user, req.body.current, req.body.password);
     res.json({ ok: true });
@@ -158,20 +170,27 @@ app.post('/api/checker/restart', wrap(async (req, res) => {
   res.json(c.getStatus());
 }));
 app.post('/api/checker/disconnect', wrap(async (req, res) => {
-  checker.stopVerify(req.user.id);
+  checker.stop(req.user.id);
   db.setSetting(req.user.id, 'checker_on', '0');
   await wa.get(checker.checkerKey(req.user.id)).disconnect();
   res.json({ ok: true });
 }));
-app.post('/api/contacts/verify', (req, res) => {
-  try {
-    res.json(checker.startVerify(req.user.id, ids(req.body?.ids)));
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
+// ---- Página Verificar: fila própria de números ----
+app.get('/api/verify', (req, res) => res.json({ items: checker.list(req.user.id), job: checker.getJob(req.user.id) }));
+app.post('/api/verify/add', (req, res) => {
+  const uid = req.user.id;
+  if (req.body?.fromContacts) return res.json(checker.enqueueContacts(uid, ids(req.body.ids)));
+  const { valid, invalid } = parseList(req.body?.text);
+  res.json({ ...checker.enqueue(uid, valid.map((c) => ({ phone: c.phone, name: c.name })), { requeue: req.body?.requeue === true }), invalid });
 });
-app.get('/api/contacts/verify', (req, res) => res.json(checker.getJob(req.user.id)));
-app.post('/api/contacts/verify/stop', (req, res) => res.json(checker.stopVerify(req.user.id)));
+const verifyAction = (fn) => (req, res) => { try { res.json(fn(req)); } catch (err) { res.status(400).json({ error: err.message }); } };
+app.post('/api/verify/start', verifyAction((req) => checker.start(req.user.id)));
+app.post('/api/verify/stop', verifyAction((req) => checker.stop(req.user.id)));
+app.post('/api/verify/save', verifyAction((req) => checker.saveAsContacts(req.user.id, ids(req.body?.ids), req.body?.tags)));
+app.post('/api/verify/retry-names', verifyAction((req) => ({ requeued: checker.retryNames(req.user.id) })));
+app.post('/api/verify/clear', verifyAction((req) => ({ removed: checker.clear(req.user.id, req.body?.status) })));
+app.put('/api/verify/:id', verifyAction((req) => ({ changed: checker.rename(req.user.id, Number(req.params.id), req.body?.name) })));
+app.delete('/api/verify/:id', verifyAction((req) => ({ removed: checker.removeOne(req.user.id, Number(req.params.id)) })));
 
 app.post('/api/whatsapp/restart', wrap(async (req, res) => {
   const c = wa.get(req.user.id);
@@ -436,6 +455,74 @@ app.delete('/api/schedule-contents/:itemId', (req, res) => {
   if (it) removeUserFile(req.user.id, it.image);
   res.json({ ok: true });
 });
+
+// ---- Biblioteca de mídia (fotos, vídeos, áudios e documentos no volume da VPS) ----
+const mediaUpload = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => cb(null, media.userDir(req.user.id)),
+    filename: (req, file, cb) => cb(null, `m-${Date.now()}-${Math.random().toString(16).slice(2, 10)}${path.extname(file.originalname).toLowerCase()}`),
+  }),
+  limits: { fileSize: media.MAX_BYTES, files: 60 },
+});
+const saveUploads = (req) => {
+  const saved = new Map();
+  const errors = [];
+  for (const f of req.files?.files || req.files || []) {
+    try {
+      const m = media.addUploaded(req.user.id, f);
+      saved.set(m.name.toLowerCase(), m);
+    } catch (err) { errors.push(err.message); }
+  }
+  return { saved, errors };
+};
+app.get('/api/media', (req, res) => res.json({ media: media.list(req.user.id).map(media.out), accept: media.ACCEPT }));
+app.post('/api/media', mediaUpload.array('files', 60), (req, res) => {
+  const { saved, errors } = saveUploads(req);
+  res.status(saved.size || !errors.length ? 200 : 400).json({ media: [...saved.values()].map(media.out), errors, error: errors.length && !saved.size ? errors[0] : undefined });
+});
+app.post('/api/media/url', wrap(async (req, res) => res.json(media.out(await media.addFromUrl(req.user.id, req.body?.url, req.body?.nome || req.body?.name)))));
+app.get('/api/media/:id/file', (req, res) => {
+  const m = media.get(req.user.id, Number(req.params.id));
+  if (!m) return res.status(404).end();
+  res.type(m.mime || 'application/octet-stream').sendFile(media.fullPath(req.user.id, m));
+});
+app.delete('/api/media/:id', (req, res) => {
+  try { res.json({ ok: media.remove(req.user.id, Number(req.params.id)) }); } catch (err) { res.status(400).json({ error: err.message }); }
+});
+
+// ---- Envios programados por data (um a um, em lote por arquivo, pela API ou pelo MCP) ----
+const groupsIfReady = async (userId) => {
+  const c = wa.get(userId);
+  return c.state === 'ready' ? c.listGroups().catch(() => null) : null;
+};
+app.get('/api/posts', (req, res) => res.json({ posts: posts.list(req.user.id, { status: req.query.status, batch: req.query.lote || req.query.batch, from: req.query.de, to: req.query.ate }) }));
+app.get('/api/posts/batches', (req, res) => res.json({ batches: posts.batches(req.user.id) }));
+// JSON direto (API/IA): { lote, padrao, envios: [...], simular }
+app.post('/api/posts/batch', wrap(async (req, res) => {
+  const { simular, ...data } = req.body || {};
+  const r = await posts.importBatch(req.user.id, data, { groups: await groupsIfReady(req.user.id), dryRun: !!simular });
+  if (r.created && !r.dryRun) store.event(req.user.id, 'info', `Lote "${r.batch}": ${r.created} envio(s) programado(s).`);
+  res.status(r.ok ? 200 : 400).json({ ...r, error: r.ok ? undefined : `${r.errors.length} erro(s) no lote: ${r.errors[0]}` });
+}));
+// Arquivo do lote (.json) + fotos/vídeos juntos (tela). As mídias ficam na biblioteca mesmo se o lote tiver erro.
+app.post('/api/posts/import', mediaUpload.fields([{ name: 'lote', maxCount: 1 }, { name: 'files', maxCount: 60 }]), wrap(async (req, res) => {
+  const json = req.files?.lote?.[0];
+  if (!json) throw new Error('Escolha o arquivo do lote (.json)');
+  const text = fs.readFileSync(json.path, 'utf8');
+  fs.rmSync(json.path, { force: true });
+  const { saved, errors: uploadErrors } = saveUploads(req);
+  const r = await posts.importBatch(req.user.id, text.replace(/^﻿/, ''), { uploaded: saved, groups: await groupsIfReady(req.user.id), dryRun: req.body?.simular === '1' });
+  if (r.created && !r.dryRun) store.event(req.user.id, 'info', `Lote "${r.batch}": ${r.created} envio(s) programado(s).`);
+  res.status(r.ok ? 200 : 400).json({ ...r, errors: [...uploadErrors, ...r.errors], uploaded: saved.size, error: r.ok ? undefined : `${r.errors.length} erro(s) no lote: ${r.errors[0]}` });
+}));
+app.post('/api/posts/cancel', (req, res) => res.json({ canceled: posts.cancel(req.user.id, { ids: ids(req.body?.ids), batch: req.body?.lote || req.body?.batch }) }));
+app.post('/api/posts/:id/retry', (req, res) => res.json({ changed: posts.retry(req.user.id, Number(req.params.id), req.body?.quando) }));
+
+// ---- Chaves de API (só pela tela, com login normal) ----
+const noKey = (req, res, next) => (req.viaKey ? res.status(403).json({ error: 'Esta ação só pode ser feita pela tela, com login' }) : next());
+app.get('/api/keys', noKey, (req, res) => res.json({ keys: apikeys.list(req.user.id) }));
+app.post('/api/keys', noKey, (req, res) => res.json(apikeys.create(req.user.id, req.body?.name)));
+app.delete('/api/keys/:id', noKey, (req, res) => res.json({ revoked: apikeys.revoke(req.user.id, Number(req.params.id)) }));
 
 app.get('/api/history', (req, res) => res.json({ history: db.history(req.user.id) }));
 

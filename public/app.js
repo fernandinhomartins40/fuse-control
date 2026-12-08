@@ -87,16 +87,17 @@ function ask(title, html, okText = 'OK') {
 const confirmBox = (title, text, okText = 'Confirmar') => ask(title, `<p>${esc(text)}</p>`, okText).then((r) => r !== null);
 
 // ---- Navegação ----
-const VIEWS = ['hoje', 'campanhas', 'agendamentos', 'contatos', 'ajustes'];
+const VIEWS = ['hoje', 'campanhas', 'agendamentos', 'contatos', 'verificar', 'ajustes'];
 function route() {
   const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'hoje';
   VIEWS.forEach((v) => ($('view-' + v).hidden = v !== view));
   document.querySelectorAll('.nav a').forEach((a) => a.setAttribute('aria-current', a.dataset.view === view ? 'page' : 'false'));
   if (view === 'hoje') loadDashboard();
   if (view === 'campanhas') { closeCampaign(); loadCampaigns(); }
-  if (view === 'agendamentos') { closeSchedule(); loadSchedules(); }
+  if (view === 'agendamentos') { closeSchedule(); loadSchedules(); loadPosts(); }
   if (view === 'contatos') loadContacts();
-  if (view === 'ajustes') loadSettings();
+  if (view === 'verificar') loadVerify();
+  if (view === 'ajustes') { loadSettings(); loadKeys(); }
   window.scrollTo(0, 0);
 }
 window.onhashchange = route;
@@ -149,6 +150,7 @@ function renderProfile(id, s) {
 
 // ---- WhatsApp verificador ----
 function renderChecker(c) {
+  checkerState = c;
   $('btn-check-connect').hidden = c.enabled;
   $('btn-check-restart').hidden = $('btn-check-disconnect').hidden = !c.enabled;
   renderProfile('check-profile', c);
@@ -170,35 +172,124 @@ $('btn-check-disconnect').onclick = async () => {
   refreshStatus();
 };
 
-// ---- Verificação de números ----
-let verifyWasRunning = false;
+// ---- Verificar números (página própria) ----
+let verifyJob = null;
+let verifyItems = [];
+let checkerState = { enabled: false };
 function renderVerify(job) {
-  const box = $('verify-box');
-  box.hidden = !job;
-  if (!job) return;
-  const mins = Math.ceil(((job.total - job.done) * 4.5) / 60);
-  const counts = `${job.valid} com WhatsApp, ${job.invalid} sem WhatsApp`;
-  $('verify-text').textContent = job.state === 'running'
-    ? `Verificando números: ${job.done} de ${job.total} (${counts}). Falta cerca de ${mins} min. Pode fechar a página.`
-    : `Verificação ${job.state === 'done' ? 'concluída' : 'interrompida'}: ${job.done} de ${job.total} conferidos, ${counts}.${job.message ? ' ' + job.message : ''}`;
-  box.className = 'feedback ' + (job.state === 'running' ? 'busy' : job.state === 'done' ? 'success' : 'warning');
-  $('btn-verify-stop').hidden = job.state !== 'running';
-  if (verifyWasRunning && job.state !== 'running' && !$('view-contatos').hidden) loadContacts();
-  verifyWasRunning = job.state === 'running';
-}
-async function startVerify(ids) {
-  const n = ids?.length || contacts.filter((c) => !c.checked_at && !c.no_whatsapp && !c.opted_out).length;
-  if (!n) return toast('Todos os contatos já foram verificados');
-  if (!(await confirmBox('Verificar números', `Conferir ${n} número(s) pelo WhatsApp verificador? Vai devagar para proteger esse número (uns 4 s por número, cerca de ${Math.ceil((n * 4.5) / 60)} min). O número de envio não é usado.`, 'Verificar'))) return;
-  try {
-    renderVerify(await send('/api/contacts/verify', 'POST', { ids }));
-  } catch (err) {
-    toast(err.message, true);
-    if (/verificador/.test(err.message)) { connAutoOpened = false; $('dlg-conn').showModal(); }
+  const was = verifyJob?.state === 'running';
+  verifyJob = job;
+  if (!$('view-verificar').hidden) {
+    renderVerifyRun();
+    if (job?.state === 'running' || was) loadVerify(false);
   }
 }
-$('btn-verify').onclick = () => startVerify(null);
-$('btn-verify-stop').onclick = async () => renderVerify(await send('/api/contacts/verify/stop', 'POST'));
+function renderVerifyRun() {
+  const c = checkerState;
+  const ready = c.enabled && c.state === 'ready';
+  $('v-checker').innerHTML = ready
+    ? `<span class="pill ok">Verificador conectado</span> <b>${esc(c.profile?.name || '')}</b> <span class="note">${esc(formatPhone(c.me || ''))}</span>`
+    : `<span class="pill paused">Verificador ${c.enabled ? 'conectando' : 'não conectado'}</span> <span class="note">Use um número que você pode perder. Ele nunca envia mensagens.</span>`;
+  $('btn-v-conn').hidden = ready;
+  const j = verifyJob;
+  const pending = verifyItems.filter((i) => i.status === 'pending').length;
+  const running = j?.state === 'running';
+  $('btn-v-start').textContent = running ? 'Parar' : 'Começar a verificar';
+  $('btn-v-start').className = running ? 'soft danger' : 'primary';
+  $('btn-v-start').disabled = !running && (!ready || !pending);
+  const total = running ? j.done + pending : 0;
+  $('v-bar').style.width = total ? `${Math.round((j.done / total) * 100)}%` : '0';
+  $('v-progress').textContent = running
+    ? `Verificando: ${j.done} conferido(s) nesta rodada (${j.valid} com WhatsApp, ${j.invalid} sem). Faltam ${pending}, cerca de ${Math.max(1, Math.ceil((pending * 4.5) / 60))} min. Pode fechar a página.`
+    : j && j.state !== 'running'
+      ? `Última rodada ${j.state === 'done' ? 'concluída' : 'interrompida'}: ${j.done} conferido(s), ${j.valid} com WhatsApp, ${j.invalid} sem.${j.message ? ' ' + j.message : ''}`
+      : pending ? `${pending} número(s) esperando. Leva uns 4 s por número.` : 'Ponha números na fila para começar.';
+}
+async function loadVerify(full = true) {
+  const r = await api('/api/verify');
+  verifyItems = r.items;
+  verifyJob = r.job;
+  const by = { pending: [], valid: [], invalid: [] };
+  for (const i of verifyItems) by[i.status]?.push(i);
+  const nameOf = (i) => i.name || i.contact_name || i.wa_name;
+  const line = (i, extra = '') => `<li data-vid="${i.id}">${extra}<span class="v-who"><b>${esc(nameOf(i) || 'Sem nome')}</b><span>${esc(formatPhone(i.phone))}</span></span>`;
+  $('vc-pending').innerHTML = by.pending.map((i) => `${line(i)}<button class="quiet" data-v-del="${i.id}" aria-label="Tirar da fila">✕</button></li>`).join('') || '<li class="empty-line">Nada na fila.</li>';
+  const onlyNoName = $('vc-noname').checked;
+  $('vc-valid').innerHTML = by.valid.filter((i) => !onlyNoName || !nameOf(i)).map((i) => `${line(i, `<input type="checkbox" class="v-sel" value="${i.id}" aria-label="Marcar">`)}
+    <span class="v-tags">${i.wa_name && !i.name ? '<span class="st checked">nome do WhatsApp</span>' : ''}${!nameOf(i) ? `<button class="quiet" data-v-name="${i.id}">Pôr nome</button>` : ''}${i.contact_id ? '<span class="st sent">contato</span>' : ''}</span></li>`).join('') || '<li class="empty-line">Ninguém ainda.</li>';
+  $('vc-invalid').innerHTML = by.invalid.map((i) => `${line(i)}<button class="quiet" data-v-del="${i.id}" aria-label="Tirar da lista">✕</button></li>`).join('') || '<li class="empty-line">Ninguém.</li>';
+  $('vc-pending-n').textContent = by.pending.length;
+  $('vc-valid-n').textContent = by.valid.length;
+  $('vc-invalid-n').textContent = by.invalid.length;
+  $('vc-valid-all').checked = false;
+  renderVerifyRun();
+}
+$('btn-v-conn').onclick = () => { connAutoOpened = false; $('dlg-conn').showModal(); };
+$('btn-v-start').onclick = async () => {
+  try {
+    verifyJob = await send(verifyJob?.state === 'running' ? '/api/verify/stop' : '/api/verify/start', 'POST');
+    loadVerify();
+  } catch (err) { toast(err.message, true); }
+};
+$('btn-v-add').onclick = async () => {
+  const text = $('v-text').value;
+  if (!text.trim()) return;
+  const r = await send('/api/verify/add', 'POST', { text });
+  $('v-add-result').textContent = `${r.added} na fila${r.existing ? `, ${r.existing} já estava(m) na lista` : ''}${r.invalid.length ? `, ${r.invalid.length} linha(s) sem número válido` : ''}.`;
+  $('v-text').value = r.invalid.join('\n');
+  loadVerify();
+};
+$('btn-v-contacts').onclick = async () => {
+  const r = await send('/api/verify/add', 'POST', { fromContacts: true });
+  $('v-add-result').textContent = r.total ? `${r.added} contato(s) entraram na fila.` : 'Todos os seus contatos já foram verificados.';
+  loadVerify();
+};
+$('vc-noname').onchange = () => loadVerify();
+$('vc-valid-all').onchange = (e) => document.querySelectorAll('#vc-valid .v-sel').forEach((b) => (b.checked = e.target.checked));
+$('btn-v-save').onclick = async () => {
+  const ids = [...document.querySelectorAll('#vc-valid .v-sel:checked')].map((b) => Number(b.value));
+  const n = ids.length || verifyItems.filter((i) => i.status === 'valid').length;
+  if (!n) return toast('Ninguém com WhatsApp para salvar', true);
+  await loadTags();
+  const r = await ask('Salvar como contatos', `<p>${ids.length ? `Salvar os ${ids.length} marcado(s)` : `Salvar todos os ${n}`} como contatos. Sem nome? Use o do WhatsApp quando houver; dá para pôr depois.</p>
+    <label for="ask-vtags">Etiquetas <span class="opt">opcional</span></label><input id="ask-vtags" name="tags" type="text" list="tag-list" placeholder="verificados">`, 'Salvar');
+  if (!r) return;
+  const res = await send('/api/verify/save', 'POST', { ids, tags: r.tags });
+  toast(`${res.added} novo(s) contato(s)${res.existing ? `, ${res.existing} já existia(m)` : ''}`);
+  loadVerify();
+};
+$('btn-v-names').onclick = async () => {
+  const r = await send('/api/verify/retry-names', 'POST');
+  toast(r.requeued ? `${r.requeued} voltaram para a fila para buscar o nome` : 'Todos já têm nome');
+  loadVerify();
+};
+$('btn-v-copy').onclick = () => {
+  const list = verifyItems.filter((i) => i.status === 'invalid').map((i) => i.phone).join('\n');
+  navigator.clipboard.writeText(list).then(() => toast('Números copiados'));
+};
+$('view-verificar').addEventListener('click', async (e) => {
+  const clear = e.target.closest('[data-v-clear]');
+  const del = e.target.closest('[data-v-del]');
+  const name = e.target.closest('[data-v-name]');
+  if (clear) {
+    const label = { pending: 'a fila "A verificar"', valid: 'a coluna "Têm WhatsApp"', invalid: 'a coluna "Sem WhatsApp"' }[clear.dataset.vClear];
+    if (!(await confirmBox('Limpar', `Limpar ${label}? Os contatos já salvos não mudam.`, 'Limpar'))) return;
+    try { await send('/api/verify/clear', 'POST', { status: clear.dataset.vClear }); } catch (err) { toast(err.message, true); }
+    loadVerify();
+  }
+  if (del) { await send('/api/verify/' + del.dataset.vDel, 'DELETE'); loadVerify(); }
+  if (name) {
+    const r = await ask('Pôr nome', '<label for="ask-vname">Nome</label><input id="ask-vname" name="name" type="text" maxlength="80" required>', 'Salvar');
+    if (!r) return;
+    await send('/api/verify/' + name.dataset.vName, 'PUT', { name: r.name });
+    loadVerify();
+  }
+});
+$('btn-verify').onclick = async () => {
+  const r = await send('/api/verify/add', 'POST', { fromContacts: true });
+  toast(r.total ? `${r.added} contato(s) na fila de verificação` : 'Todos os contatos já foram verificados');
+  location.hash = '#verificar';
+};
 
 $('badge').onclick = () => { connAutoOpened = false; $('dlg-conn').showModal(); };
 $('btn-restart').onclick = () => {
@@ -236,9 +327,11 @@ async function loadDashboard() {
     const pct = w.quota ? Math.min(100, Math.round((w.sent / w.quota) * 100)) : 0;
     return `<li><span class="w-time">${esc(w.start)}–${esc(w.end)}</span><span class="w-bar"><span style="width:${pct}%"></span></span><span class="w-n">${w.sent} de ${w.quota}</span></li>`;
   }).join('');
-  $('today-schedules').innerHTML = d.schedulesToday.length
-    ? d.schedulesToday.map((s) => `<li><b class="time">${esc(s.time)}</b><span><b>${esc(s.name)}</b><small>${esc(s.target)}${s.mode !== 'fixed' ? ` · ${s.unused} conteúdo(s) restante(s)` : ''}</small></span><span class="pill ${s.sent ? 'ok' : s.skipped ? 'paused' : ''}">${s.sent ? 'Enviado' : s.skipped ? 'Hoje não' : 'Aguardando'}</span></li>`).join('')
-    : '<li class="empty-line">Nada agendado para hoje.</li>';
+  const todayItems = [
+    ...d.schedulesToday.map((s) => ({ time: s.time, html: `<li><b class="time">${esc(s.time)}</b><span><b>${esc(s.name)}</b><small>${esc(s.target)}${s.mode !== 'fixed' ? ` · ${s.unused} conteúdo(s) restante(s)` : ''}</small></span><span class="pill ${s.sent ? 'ok' : s.skipped ? 'paused' : ''}">${s.sent ? 'Enviado' : s.skipped ? 'Hoje não' : 'Aguardando'}</span></li>` })),
+    ...(d.postsToday || []).map((p) => ({ time: p.time, html: `<li><b class="time">${esc(p.time)}</b><span><b>${esc(p.target)}</b><small>${esc(p.text || '')}${p.media ? ` · ${p.media} mídia(s)` : ''}</small></span><span class="pill ${p.status === 'sent' ? 'ok' : p.status === 'failed' ? 'paused' : ''}">${p.status === 'sent' ? 'Enviado' : p.status === 'failed' ? 'Não saiu' : 'Aguardando'}</span></li>` })),
+  ].sort((a, b) => (a.time < b.time ? -1 : 1));
+  $('today-schedules').innerHTML = todayItems.length ? todayItems.map((i) => i.html).join('') : '<li class="empty-line">Nada agendado para hoje.</li>';
   $('events').innerHTML = d.events.length
     ? d.events.map((e) => `<li class="ev ${esc(e.level)}"><time>${esc(shortDate(e.created_at))}</time><span>${esc(e.message)}</span></li>`).join('')
     : '<li class="empty-line">Nada por enquanto.</li>';
@@ -606,7 +699,7 @@ function closeSchedule() {
   $('schedule-list-view').hidden = false;
   $('schedule-editor').hidden = true;
 }
-$('btn-sched-back').onclick = () => { closeSchedule(); loadSchedules(); };
+$('btn-sched-back').onclick = () => { closeSchedule(); loadSchedules(); loadPosts(); };
 function setKind() {
   const group = document.querySelector('input[name=kind]:checked').value === 'group';
   $('s-group-box').hidden = !group;
@@ -750,6 +843,190 @@ $('btn-sched-delete').onclick = async () => {
   loadSchedules();
 };
 
+
+// ---- Programados por data ----
+let postFilter = 'pending';
+const KIND_ICON = { image: '🖼', video: '🎬', audio: '🎧', document: '📄' };
+const POST_LABEL = { pending: 'Programado', sent: 'Enviado', failed: 'Não saiu', canceled: 'Cancelado' };
+const fmtSize = (b) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+function dayTitle(day) {
+  const [y, m, d] = day.split('-').map(Number);
+  const date = new Date(y, m - 1, d);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const diff = Math.round((date - today) / 86400000);
+  const label = date.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit' });
+  return diff === 0 ? `Hoje, ${label}` : diff === 1 ? `Amanhã, ${label}` : label.charAt(0).toUpperCase() + label.slice(1);
+}
+async function loadPosts() {
+  const batch = $('post-batch').value;
+  const [{ posts }, { batches }] = await Promise.all([
+    api(`/api/posts?status=${postFilter}${batch ? '&lote=' + encodeURIComponent(batch) : ''}`),
+    api('/api/posts/batches'),
+  ]);
+  $('post-batch').innerHTML = '<option value="">Todos os lotes</option>' + batches.map((b) => `<option value="${esc(b.batch)}">${esc(b.batch)} (${b.pending} próximos, ${b.sent} enviados${b.failed ? `, ${b.failed} falhas` : ''})</option>`).join('');
+  $('post-batch').value = batches.some((b) => b.batch === batch) ? batch : '';
+  $('batch-actions').hidden = !($('post-batch').value && postFilter === 'pending' && posts.length);
+  if (!posts.length) {
+    $('posts').innerHTML = `<p class="empty">${postFilter === 'pending' ? 'Nada programado. Use "Importar lote" ou peça para a IA agendar.' : 'Nada aqui.'}</p>`;
+    return;
+  }
+  const byDay = new Map();
+  for (const p of posts) {
+    const day = p.send_at.slice(0, 10);
+    if (!byDay.has(day)) byDay.set(day, []);
+    byDay.get(day).push(p);
+  }
+  $('posts').innerHTML = [...byDay].map(([day, list]) => `<section class="post-day"><h3>${esc(dayTitle(day))}</h3><ul>${list.map((p) => `
+    <li class="post ${p.status}">
+      <b class="time">${esc(p.send_at.slice(11))}</b>
+      <div class="post-body">
+        <span class="post-to">${p.target?.endsWith('@g.us') || !p.target ? 'Grupo' : 'Para'} <b>${esc(p.target_name || (p.target ? formatPhone(p.target) : ''))}</b>${p.batch ? ` · <span class="note">${esc(p.batch)}</span>` : ''}</span>
+        ${p.text ? `<p>${esc(p.text)}</p>` : ''}
+        ${p.media.length ? `<div class="post-media">${p.media.map((m) => m.kind === 'image' ? `<img src="${esc(m.url)}" alt="${esc(m.name)}" loading="lazy">` : `<span class="media-chip">${KIND_ICON[m.kind] || '📎'} ${esc(m.name)}</span>`).join('')}</div>` : ''}
+        ${p.error ? `<span class="err">${esc(p.error)}</span>` : ''}
+      </div>
+      <div class="post-side">
+        <span class="pill ${p.status === 'sent' ? 'ok' : p.status === 'pending' ? 'active' : 'paused'}">${POST_LABEL[p.status]}</span>
+        ${p.status === 'pending' ? `<button class="quiet danger" data-cancel-post="${p.id}">Cancelar</button>` : ''}
+        ${p.status === 'failed' || p.status === 'canceled' ? `<button class="quiet" data-retry-post="${p.id}">Programar de novo</button>` : ''}
+      </div>
+    </li>`).join('')}</ul></section>`).join('');
+}
+$('post-tabs').onclick = (e) => {
+  const b = e.target.closest('button[data-status]');
+  if (!b) return;
+  postFilter = b.dataset.status;
+  document.querySelectorAll('#post-tabs button').forEach((x) => x.classList.toggle('active', x === b));
+  loadPosts();
+};
+$('post-batch').onchange = loadPosts;
+$('posts').onclick = async (e) => {
+  const c = e.target.closest('[data-cancel-post]');
+  const r = e.target.closest('[data-retry-post]');
+  if (c) {
+    if (!(await confirmBox('Cancelar envio', 'Cancelar este envio programado?', 'Cancelar envio'))) return;
+    await send('/api/posts/cancel', 'POST', { ids: [Number(c.dataset.cancelPost)] });
+    loadPosts();
+  }
+  if (r) {
+    const now = new Date(Date.now() + 5 * 60000);
+    const def = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const a = await ask('Programar de novo', `<label for="ask-when">Quando</label><input id="ask-when" name="when" type="datetime-local" value="${def}" required>`, 'Programar');
+    if (!a) return;
+    await send(`/api/posts/${r.dataset.retryPost}/retry`, 'POST', { quando: a.when.replace('T', ' ') });
+    toast('Programado de novo');
+    loadPosts();
+  }
+};
+$('btn-cancel-batch').onclick = async () => {
+  const batch = $('post-batch').value;
+  if (!(await confirmBox('Cancelar lote', `Cancelar todos os próximos envios do lote "${batch}"? Os já enviados ficam no histórico.`, 'Cancelar lote'))) return;
+  const r = await send('/api/posts/cancel', 'POST', { lote: batch });
+  toast(`${r.canceled} envio(s) cancelado(s)`);
+  loadPosts();
+};
+
+// ---- Importar lote ----
+$('btn-import').onclick = () => { $('form-import').reset(); $('imp-result').hidden = true; $('dlg-import').showModal(); };
+$('form-import').onsubmit = async (e) => {
+  e.preventDefault();
+  const dryRun = e.submitter?.value === 'simular';
+  const fd = new FormData();
+  fd.append('lote', $('imp-json').files[0]);
+  for (const f of $('imp-files').files) fd.append('files', f);
+  if (dryRun) fd.append('simular', '1');
+  const box = $('imp-result');
+  box.hidden = false;
+  box.className = 'feedback busy';
+  box.textContent = $('imp-files').files.length ? 'Enviando os arquivos e conferindo o lote...' : 'Conferindo o lote...';
+  e.submitter && (e.submitter.disabled = true);
+  try {
+    const res = await fetch('/api/posts/import', { method: 'POST', body: fd });
+    const r = await res.json();
+    const warn = r.warnings?.length ? `<p>Avisos:</p><ul>${r.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : '';
+    if (r.ok) {
+      box.className = 'feedback success';
+      box.innerHTML = dryRun
+        ? `<b>Tudo certo:</b> ${r.created} envio(s) prontos para agendar no lote "${esc(r.batch)}". Toque em "Importar e agendar".${warn}`
+        : `<b>Pronto:</b> ${r.created} envio(s) agendado(s) no lote "${esc(r.batch)}"${r.uploaded ? `, ${r.uploaded} arquivo(s) na biblioteca` : ''}.${warn}`;
+      if (!dryRun) { postFilter = 'pending'; loadPosts(); }
+    } else {
+      box.className = 'feedback error';
+      box.innerHTML = `<b>Nada foi agendado.</b> Corrija e tente de novo:<ul>${(r.errors?.length ? r.errors : [r.error]).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${r.uploaded ? `<p>Os ${r.uploaded} arquivo(s) já ficaram na biblioteca: na próxima vez basta mandar só o .json.</p>` : ''}${warn}`;
+    }
+  } catch (err) {
+    box.className = 'feedback error';
+    box.textContent = err.message;
+  } finally {
+    if (e.submitter) e.submitter.disabled = false;
+  }
+};
+
+// ---- Biblioteca de mídia ----
+async function loadMedia() {
+  const { media } = await api('/api/media');
+  $('media-list').innerHTML = media.length ? media.map((m) => `<li>
+    ${m.kind === 'image' ? `<img src="${esc(m.url)}" alt="" loading="lazy">` : `<span class="media-icon">${KIND_ICON[m.kind] || '📎'}</span>`}
+    <span class="m-name"><b>${esc(m.name)}</b><small>#${m.id} · ${fmtSize(m.size)}</small></span>
+    <button class="quiet" data-copy-media="${esc(m.name)}">Copiar nome</button>
+    <button class="quiet danger" data-del-media="${m.id}">Apagar</button>
+  </li>`).join('') : '<li class="empty-line">Nenhum arquivo ainda.</li>';
+}
+$('btn-media').onclick = async () => { $('media-status').textContent = ''; await loadMedia(); $('dlg-media').showModal(); };
+$('btn-media-upload').onclick = async () => {
+  const files = $('media-files').files;
+  if (!files.length) return toast('Escolha os arquivos', true);
+  const fd = new FormData();
+  for (const f of files) fd.append('files', f);
+  $('media-status').textContent = `Enviando ${files.length} arquivo(s)...`;
+  $('btn-media-upload').disabled = true;
+  try {
+    const r = await fetch('/api/media', { method: 'POST', body: fd }).then((x) => x.json());
+    $('media-status').textContent = `${r.media?.length || 0} arquivo(s) guardado(s).${r.errors?.length ? ' ' + r.errors.join(' ') : ''}`;
+    $('media-files').value = '';
+    loadMedia();
+  } catch (err) { $('media-status').textContent = err.message; }
+  $('btn-media-upload').disabled = false;
+};
+$('media-list').onclick = async (e) => {
+  const c = e.target.closest('[data-copy-media]');
+  const d = e.target.closest('[data-del-media]');
+  if (c) { await navigator.clipboard.writeText(c.dataset.copyMedia).catch(() => {}); toast('Nome copiado: ' + c.dataset.copyMedia); }
+  if (d) {
+    if (!(await confirmBox('Apagar arquivo', 'Apagar este arquivo da biblioteca?', 'Apagar'))) { $('dlg-media').showModal(); return; }
+    try { await send('/api/media/' + d.dataset.delMedia, 'DELETE'); } catch (err) { toast(err.message, true); }
+    $('dlg-media').showModal();
+    loadMedia();
+  }
+};
+
+// ---- Chaves de API ----
+async function loadKeys() {
+  const { keys } = await api('/api/keys');
+  $('keys').innerHTML = keys.length ? keys.map((k) => `<li><span><b>${esc(k.name)}</b><small>${esc(k.prefix)}… · criada ${esc(shortDate(k.created_at))}${k.last_used_at ? ` · usada ${esc(shortDate(k.last_used_at))}` : ' · nunca usada'}</small></span><button class="quiet danger" data-revoke="${k.id}">Revogar</button></li>`).join('')
+    : '<li class="empty-line">Nenhuma chave.</li>';
+}
+$('btn-new-key').onclick = async () => {
+  const r = await ask('Gerar chave de API', '<label for="ask-kname">Nome (para saber onde ela é usada)</label><input id="ask-kname" name="name" type="text" maxlength="60" placeholder="Claude no meu computador" required>', 'Gerar');
+  if (!r) return;
+  const k = await send('/api/keys', 'POST', { name: r.name });
+  const url = location.origin + '/mcp';
+  $('key-value').textContent = k.key;
+  $('key-url').textContent = url;
+  $('key-mcp').textContent = `claude mcp add --transport http zapfuse ${url} --header "Authorization: Bearer ${k.key}"`;
+  $('dlg-key').showModal();
+  loadKeys();
+};
+$('btn-copy-key').onclick = () => navigator.clipboard.writeText($('key-value').textContent).then(() => toast('Chave copiada'));
+$('btn-copy-mcp').onclick = () => navigator.clipboard.writeText($('key-mcp').textContent).then(() => toast('Comando copiado'));
+$('keys').onclick = async (e) => {
+  const b = e.target.closest('[data-revoke]');
+  if (!b) return;
+  if (!(await confirmBox('Revogar chave', 'Revogar esta chave? O que usa ela para de funcionar na hora.', 'Revogar'))) return;
+  await send('/api/keys/' + b.dataset.revoke, 'DELETE');
+  loadKeys();
+};
+
 // ---- Contatos ----
 async function loadTags() {
   const r = await api('/api/contacts');
@@ -835,7 +1112,11 @@ $('btn-c-campaign').onclick = async () => {
   const res = await send('/api/contacts/bulk', 'POST', { ids, action: 'campaign', campaignId: Number(r.campaignId), requeue: r.requeue === '1' });
   toast(`${res.added} entraram na campanha${res.requeued ? `, ${res.requeued} voltaram para a fila` : ''}${res.skipped ? `, ${res.skipped} ficaram de fora` : ''}`);
 };
-$('btn-c-verify').onclick = () => startVerify(selectedContacts());
+$('btn-c-verify').onclick = async () => {
+  const r = await send('/api/verify/add', 'POST', { fromContacts: true, ids: selectedContacts() });
+  toast(`${r.total} contato(s) na fila de verificação`);
+  location.hash = '#verificar';
+};
 $('btn-c-delete').onclick = async () => {
   const ids = selectedContacts();
   if (!(await confirmBox('Apagar contatos', `Apagar ${ids.length} contato(s)? Eles saem também das campanhas. O histórico de envios fica.`, 'Apagar'))) return;

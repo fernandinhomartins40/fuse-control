@@ -8,6 +8,8 @@ const db = require('./db');
 const store = require('./store');
 const wa = require('./whatsapp');
 const { renderText } = require('./template');
+const posts = require('./posts');
+const media = require('./media');
 
 const TICK_MS = 15000;
 const randInt = (min, max) => min + Math.floor(Math.random() * (max - min + 1));
@@ -83,7 +85,7 @@ function imagePath(userId, file) {
 const states = new Map();
 function state(userId) {
   let s = states.get(userId);
-  if (!s) states.set(userId, (s = { working: false, nextAt: null, failStreak: 0, sched: new Map(), lastForce: 0, warned: {} }));
+  if (!s) states.set(userId, (s = { working: false, nextAt: null, failStreak: 0, sched: new Map(), postRetry: new Map(), groups: null, lastForce: 0, warned: {} }));
   return s;
 }
 // Avisa uma vez por motivo (até o motivo mudar), para o histórico não encher de repetição.
@@ -182,6 +184,53 @@ async function runSchedule(userId, s, now, st, { manual = false } = {}) {
   }
 }
 
+// ---- Envios programados por data ----
+async function groupsCached(userId, st, client) {
+  if (!st.groups || Date.now() - st.groups.at > 30 * 60000) st.groups = { at: Date.now(), list: await client.listGroups() };
+  return st.groups.list;
+}
+
+async function runPost(userId, p, st) {
+  const client = wa.get(userId);
+  const label = `Programado de ${p.send_at.slice(8, 10)}/${p.send_at.slice(5, 7)} ${p.send_at.slice(11)} para ${p.target_name || p.target}`;
+  if (client.state !== 'ready') return warnOnce(userId, st, 'offline', 'error', `${label} está na hora, mas o WhatsApp não está conectado. Ele sai assim que conectar (até 6 h de atraso).`);
+  const fail = (msg) => { posts.markFailed(p.id, msg); st.postRetry.delete(p.id); store.event(userId, 'error', `${label} não saiu: ${msg}`); };
+  if (Date.now() - posts.parseWhen(p.send_at).getTime() > 6 * 3600000) return fail('passou mais de 6 h do horário (WhatsApp ou servidor fora do ar).');
+  let target = p.target;
+  if (!target) {
+    const g = posts.findGroup(await groupsCached(userId, st, client).catch(() => null), p.target_name);
+    if (!g) return fail(`não achei o grupo "${p.target_name}" no WhatsApp.`);
+    posts.setTarget(p.id, g.id, g.name);
+    target = g.id;
+  }
+  const files = [];
+  for (const id of p.media_ids ? p.media_ids.split(',') : []) {
+    const m = media.get(userId, Number(id));
+    const full = m && media.fullPath(userId, m);
+    if (!m || !fs.existsSync(full)) return fail(`a mídia #${id} foi apagada da biblioteca.`);
+    files.push({ path: full, kind: m.kind, mime: m.mime, name: m.name });
+  }
+  const isGroup = target.endsWith('@g.us');
+  const contact = isGroup ? null : store.contactByPhone(userId, target);
+  try {
+    const r = await client.sendMessage({ chatId: isGroup ? target : undefined, phone: isGroup ? undefined : target, template: p.text, listName: contact?.name || p.target_name, files, imageFirst: !!p.media_first });
+    posts.markSent(p.id);
+    st.postRetry.delete(p.id);
+    store.logSend(userId, { kind: 'post', contactId: contact?.id, target, status: 'sent', message: r.text });
+    store.event(userId, 'ok', `${label}: enviado.`);
+  } catch (err) {
+    store.logSend(userId, { kind: 'post', contactId: contact?.id, target, status: 'failed', error: err.message });
+    if (err.code === 'no_whatsapp') return fail('o número não tem WhatsApp.');
+    if (err.code === 'restricted') return fail('o WhatsApp está impedindo este número de iniciar conversas novas (463).');
+    if (err.precheck) return; // desconectou/ocupado: tenta no próximo ciclo
+    const retry = st.postRetry.get(p.id);
+    const count = (retry?.count || 0) + 1;
+    if (count >= 3) return fail(`falhou 3 vezes (${err.message}).`);
+    st.postRetry.set(p.id, { count, at: Date.now() + 2 * 60000 });
+    store.event(userId, 'warn', `${label} falhou (${err.message}). Tento de novo em 2 minutos.`);
+  }
+}
+
 // ---- Campanhas ----
 // Escolhe o próximo: quem já tem conversa com você primeiro (mais seguro e com mais chance de resposta).
 async function pickItem(userId, cfg, client) {
@@ -262,11 +311,13 @@ async function tick(userId) {
     const today = dayKey(now);
     cfg = dailyRollover(userId, cfg, now);
     const schedules = store.listSchedules(userId).filter((s) => s.active);
-    if (!cfg.autoOn && !schedules.length) { st.nextAt = null; return; }
+    if (!cfg.autoOn && !schedules.length && !posts.pendingCount(userId)) { st.nextAt = null; return; }
     const client = await keepAlive(userId, st);
 
     const due = schedules.find((s) => scheduleDue(s, now, today, st));
     if (due) return await runSchedule(userId, due, now, st);
+    const post = posts.dueList(userId).find((p) => !(st.postRetry.get(p.id)?.at > Date.now()));
+    if (post) return await runPost(userId, post, st);
 
     if (!cfg.autoOn) { st.nextAt = null; return; }
     if (cfg.pauseUntil > Date.now()) { st.nextAt = null; return; }
@@ -364,6 +415,7 @@ function dashboard(userId) {
     pending,
     schedulesToday,
     events: store.events(userId, 40),
+    postsToday: posts.today(userId).filter((p) => p.status !== 'canceled').map((p) => ({ id: p.id, time: p.send_at.slice(11), target: p.target_name || p.target, status: p.status, text: p.text.slice(0, 80), media: p.media.length })),
   };
 }
 

@@ -95,7 +95,7 @@ server {
     ssl_certificate /etc/letsencrypt/live/${domain}/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/${domain}/privkey.pem;
 
-    client_max_body_size 20m;
+    client_max_body_size 110m;  # vídeos da biblioteca de mídia
 
     location / {
         proxy_pass http://127.0.0.1:${port};
@@ -104,7 +104,8 @@ server {
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto \$scheme;
-        proxy_read_timeout 180s;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
     }
 }"
 }

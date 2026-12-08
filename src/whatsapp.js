@@ -1,4 +1,5 @@
 const fs = require('fs');
+const crypto = require('crypto');
 const path = require('path');
 const QRCode = require('qrcode');
 const { chromium } = require('playwright');
@@ -76,7 +77,13 @@ class WhatsAppClient {
     return this.page.evaluate(async (phone) => {
       const r = await WPP.contact.queryExists(phone + '@c.us');
       const id = r?.wid?._serialized || r?.wid?.toString?.() || null;
-      return { exists: !!id };
+      if (!id) return { exists: false };
+      // Nome que o WhatsApp mostrar: nome comercial (contas business) ou o nome já conhecido do contato.
+      let c = null;
+      try { c = WPP.contact.get?.(id) || null; } catch {}
+      const clean = (v) => { const t = String(v || '').replace(/\s+/g, ' ').trim(); return t && /\p{L}/u.test(t) && t.length <= 80 ? t : null; };
+      const name = clean(r?.bizInfo?.verifiedName?.name) || clean(c?.name) || clean(c?.pushname) || clean(c?.verifiedName) || clean(c?.notifyName) || null;
+      return { exists: true, name };
     }, phone);
   }
 
@@ -289,27 +296,24 @@ class WhatsAppClient {
     this.checkSent(r, 'texto');
   }
 
-  async sendImageWithWpp(chatId, imagePath) {
-    const ext = path.extname(imagePath).toLowerCase();
-    const payload = {
-      chatId,
-      dataUrl: `data:${MIME[ext] || 'image/jpeg'};base64,${fs.readFileSync(imagePath).toString('base64')}`,
-      filename: path.basename(imagePath),
-      mimetype: MIME[ext] || 'image/jpeg',
-    };
-    const r = await this.page.evaluate(async ({ chatId, dataUrl, filename, mimetype }) => {
-      const s = await WPP.chat.sendFileMessage(chatId, dataUrl, {
-        type: 'image',
-        createChat: true,
-        filename,
-        mimetype,
-        waitForAck: true,
-      });
-      const res = s?.sendMsgResult;
-      return { ack: s?.ack, result: res?.messageSendResult ?? (typeof res === 'string' ? res : null), server: chatId.split('@')[1], code: res?.ackErrorCode,
-        detail: (() => { try { return JSON.stringify(res); } catch { return String(res); } })()?.slice(0, 600) };
-    }, payload);
-    this.checkSent(r, 'imagem');
+  // Envia foto, vídeo, áudio ou documento. O arquivo vai do disco para a página por uma URL interceptada
+  // pelo Playwright (sem converter vídeos grandes em base64 dentro do navegador).
+  async sendFileWithWpp(chatId, file) {
+    const url = `https://zapfuse-media.invalid/${crypto.randomBytes(12).toString('hex')}`;
+    await this.page.route(url, (route) => route.fulfill({ path: file.path, contentType: file.mime, headers: { 'Access-Control-Allow-Origin': '*' } }));
+    try {
+      const r = await this.page.evaluate(async ({ chatId, url, kind, name, mime }) => {
+        const blob = await (await fetch(url)).blob();
+        const content = new File([blob], name, { type: mime });
+        const s = await WPP.chat.sendFileMessage(chatId, content, { type: kind, createChat: true, filename: name, mimetype: mime, waitForAck: true });
+        const res = s?.sendMsgResult;
+        return { ack: s?.ack, result: res?.messageSendResult ?? (typeof res === 'string' ? res : null), server: chatId.split('@')[1], code: res?.ackErrorCode,
+          detail: (() => { try { return JSON.stringify(res); } catch { return String(res); } })()?.slice(0, 600) };
+      }, { chatId, url, kind: file.kind, name: file.name, mime: file.mime });
+      this.checkSent(r, file.kind);
+    } finally {
+      await this.page.unroute(url).catch(() => {});
+    }
   }
 
   // Escuta mensagens recebidas em conversas individuais e avisa o servidor (telefone + texto curto).
@@ -325,13 +329,13 @@ class WhatsAppClient {
           try {
             if (msg?.id?.fromMe || msg?.isGroupMsg || msg?.isStatusV3 || msg?.isNewsletterMsg) return;
             const from = msg.from?._serialized || String(msg.from || '');
-            if (!/@(c.us|lid)$/.test(from)) return;
+            if (!/@(c\.us|lid)$/.test(from)) return;
             let pn = from.endsWith('@c.us') ? from : null;
             if (!pn) {
               const e = await WPP.contact.getPnLidEntry(from).catch(() => null);
               pn = e?.phoneNumber?._serialized || null;
             }
-            const phone = pn?.match(/^(d{7,15})/)?.[1];
+            const phone = pn?.match(/^(\d{7,15})/)?.[1];
             if (phone) window.__zfIncoming({ phone, type: msg.type, body: String(msg.body && msg.type === 'chat' ? msg.body : msg.caption || '').slice(0, 300) });
           } catch {}
         });
@@ -504,24 +508,29 @@ class WhatsAppClient {
 
   // Texto e imagem vão em duas mensagens separadas, na ordem escolhida (padrão: texto primeiro).
   // chatId: envio direto para um grupo (…@g.us); senão resolve o telefone.
-  async sendMessage({ phone, chatId: directChatId, template, listName, imagePath, imageFirst = false }) {
+  // files: [{ path, kind: image|video|audio|document, mime, name }] — mídias extras, na ordem dada.
+  async sendMessage({ phone, chatId: directChatId, template, listName, imagePath, imageFirst = false, files = [] }) {
     if (this.state !== 'ready' || !this.page) throw precheckError('WhatsApp não está conectado');
     if (this.busy) throw precheckError('Já existe um envio em andamento, aguarde');
-    if (!String(template || '').trim() && !imagePath) throw precheckError('Configure a mensagem e/ou a imagem antes de enviar');
+    if (imagePath) {
+      const ext = path.extname(imagePath).toLowerCase();
+      files = [{ path: imagePath, kind: 'image', mime: MIME[ext] || 'image/jpeg', name: path.basename(imagePath) }, ...files];
+    }
+    if (!String(template || '').trim() && !files.length) throw precheckError('Configure a mensagem e/ou a mídia antes de enviar');
     this.busy = true;
     this.lastSeen = Date.now();
     try {
       const chatId = directChatId || (await this.resolveWhatsAppNumber(phone));
       if (!chatId) throw Object.assign(new Error('Número inválido ou sem WhatsApp'), { code: 'no_whatsapp' });
       const text = renderText(template, listName);
-      const steps = [];
-      if (text) steps.push(() => this.sendTextWithWpp(chatId, text));
-      if (imagePath) steps.push(() => this.sendImageWithWpp(chatId, imagePath));
-      if (imageFirst) steps.reverse();
+      const fileSteps = files.map((f) => ({ run: () => this.sendFileWithWpp(chatId, f), size: fs.statSync(f.path).size }));
+      const textStep = text ? [{ run: () => this.sendTextWithWpp(chatId, text), size: 0 }] : [];
+      const steps = imageFirst ? [...fileSteps, ...textStep] : [...textStep, ...fileSteps];
       for (const step of steps) {
-        // Sem confirmação do servidor em 90s, desiste em vez de travar a fila em "envio em andamento".
+        // Sem confirmação do servidor no prazo, desiste em vez de travar a fila. Vídeo grande ganha mais tempo.
+        const limit = Math.min(600000, 90000 + Math.round(step.size / 1048576) * 4000);
         let timer;
-        await Promise.race([step(), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Tempo esgotado aguardando o WhatsApp confirmar o envio')), 90000); })])
+        await Promise.race([step.run(), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Tempo esgotado aguardando o WhatsApp confirmar o envio')), limit); })])
           .finally(() => clearTimeout(timer));
         await sleep(800);
       }

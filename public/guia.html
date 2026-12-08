@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1c1f3d">
+  <title>Guia · ZapFuse</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&display=swap">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .guide { max-width: 860px; margin: 0 auto; padding: 8px clamp(16px, 4vw, 40px) 80px; }
+    .guide h1 { font-size: clamp(2rem, 5vw, 3rem); font-weight: 800; letter-spacing: -.03em; margin: 12px 0 8px; }
+    .guide h2 { font-size: 1.6rem; margin: 44px 0 10px; scroll-margin-top: 16px; }
+    .guide h3 { font-size: 1.1rem; margin: 24px 0 8px; }
+    .guide p, .guide li { max-width: 72ch; }
+    .guide pre { background: var(--ink); color: #f1f2fb; padding: 16px 18px; border-radius: var(--r-md); overflow-x: auto; font-size: .875rem; line-height: 1.55; }
+    .guide code { font-size: .9em; background: var(--lilac-soft); color: var(--lilac); padding: 1px 6px; border-radius: 6px; }
+    .guide pre code { background: none; color: inherit; padding: 0; }
+    .guide table { margin: 10px 0; }
+    .guide td, .guide th { vertical-align: top; }
+    .toc { display: flex; gap: 8px; flex-wrap: wrap; margin: 16px 0 8px; }
+    .toc a { background: var(--surface); border: 1.5px solid var(--line); border-radius: 999px; padding: 6px 14px; color: var(--ink); text-decoration: none; font-weight: 700; font-size: .9375rem; }
+    .toc a:hover { border-color: var(--ink); }
+    .tip { background: #fff4d1; border-radius: var(--r-md); padding: 12px 16px; color: #5c4300; }
+    ol.steps li { margin: 6px 0; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <a class="logo" href="/" style="color: inherit; text-decoration: none">zapfuse</a>
+    <a class="link" href="/">Voltar para o app</a>
+  </header>
+  <main class="guide">
+    <h1>Guia do ZapFuse</h1>
+    <p class="lead">Tudo o que dá para fazer, sem precisar perguntar para ninguém.</p>
+    <nav class="toc" aria-label="Neste guia">
+      <a href="#visao">Visão geral</a><a href="#lote">Lote de envios</a><a href="#midia">Mídias</a><a href="#recorrentes">Recorrentes</a>
+      <a href="#campanhas">Campanhas</a><a href="#verificar">Verificar números</a><a href="#api">API</a><a href="#mcp">IA (MCP)</a>
+    </nav>
+
+    <h2 id="visao">Visão geral</h2>
+    <ul>
+      <li><b>Programados por data</b>: cada envio tem dia e hora certos, para um grupo ou uma pessoa, com texto, fotos, vídeos, áudios ou documentos. Ideal para o conteúdo do dia (ex.: questões às 8h, respostas às 20h). Crie em lote por arquivo, pela API ou pela IA.</li>
+      <li><b>Recorrentes</b>: o mesmo horário todo dia, pegando o próximo conteúdo de uma lista.</li>
+      <li><b>Campanhas</b>: poucas mensagens por dia para contatos, espalhadas em horário comercial, com proteção do número.</li>
+      <li>Tudo roda no servidor: pode fechar a página.</li>
+    </ul>
+
+    <h2 id="lote">Lote de envios (arquivo JSON)</h2>
+    <p>Um arquivo de texto com a extensão <code>.json</code>. Pode ser feito à mão, numa planilha convertida ou por uma IA. <a class="link" href="/exemplo-lote.json" download>Baixar o exemplo</a>.</p>
+<pre><code>{
+  "lote": "Fuse à Prova - semana 50",
+  "padrao": { "grupo": "Fuse à Prova" },
+  "envios": [
+    { "quando": "2026-12-14 08:00", "texto": "Questão do dia: ...", "midias": ["questao-14.mp4"] },
+    { "quando": "2026-12-14 20:00", "texto": "Resposta: letra B", "midias": ["resposta-14.jpg"] },
+    { "quando": "2026-12-15 09:30", "para": "11999998888", "texto": "Oi {nome}! ..." }
+  ]
+}</code></pre>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Campo</th><th>O que é</th></tr></thead>
+        <tbody>
+          <tr><td><code>lote</code></td><td>Nome livre. Serve para filtrar e cancelar o lote inteiro depois. Opcional.</td></tr>
+          <tr><td><code>padrao</code></td><td>Valores que valem para todos os envios: <code>grupo</code>, <code>para</code> ou <code>midia_primeiro</code>. Opcional.</td></tr>
+          <tr><td><code>quando</code></td><td><b>Obrigatório.</b> <code>"AAAA-MM-DD HH:MM"</code> no horário de Brasília (também aceita <code>"14/12/2026 08:00"</code>). Não pode estar no passado.</td></tr>
+          <tr><td><code>grupo</code></td><td>Nome do grupo, sem se preocupar com maiúsculas e acentos. Parte do nome serve se só um grupo bater.</td></tr>
+          <tr><td><code>para</code></td><td>Telefone com DDD, para mandar a uma pessoa. Use <code>grupo</code> ou <code>para</code>.</td></tr>
+          <tr><td><code>texto</code></td><td>A mensagem. <code>{periodo}</code> vira Bom dia / Boa tarde / Boa noite. Para pessoas, <code>{nome}</code> vira o primeiro nome.</td></tr>
+          <tr><td><code>midias</code></td><td>Lista de arquivos: o nome de um arquivo enviado junto, o nome de um arquivo da biblioteca, <code>"#12"</code> (número na biblioteca) ou um link público <code>https://...</code>.</td></tr>
+          <tr><td><code>midia_primeiro</code></td><td><code>true</code> para mandar as mídias antes do texto. Padrão: texto primeiro.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h3>Passo a passo</h3>
+    <ol class="steps">
+      <li>Em <b>Agendamentos</b>, toque em <b>Importar lote</b>.</li>
+      <li>Escolha o arquivo <code>.json</code> e, no segundo campo, todos os vídeos e fotos que ele cita (pode marcar vários de uma vez).</li>
+      <li>Toque em <b>Só conferir</b>: o sistema valida tudo e diz o que corrigir. Nada é gravado.</li>
+      <li>Toque em <b>Importar e agendar</b>. Os envios aparecem em <b>Programados por data</b>, agrupados por dia.</li>
+    </ol>
+    <p class="tip">Se um único envio tiver erro, <b>nada é agendado</b> e a tela mostra qual linha corrigir. Envios iguais já programados são ignorados. Os arquivos enviados ficam na biblioteca mesmo com erro: na próxima vez basta mandar só o <code>.json</code>.</p>
+    <p>Na hora marcada o envio sai sozinho. Se o WhatsApp estiver desconectado, sai assim que voltar (até 6 horas de atraso; depois disso fica marcado como "Não saiu", com o motivo).</p>
+
+    <h2 id="midia">Mídias e armazenamento</h2>
+    <p>Os arquivos ficam guardados no servidor (VPS), na <b>Biblioteca de mídia</b> (botão em Agendamentos). Até 100 MB por arquivo.</p>
+    <ul>
+      <li>Fotos: jpg, png, webp, gif</li>
+      <li>Vídeos: mp4 (recomendado), mov, 3gp, webm. Prefira vídeos de até 60 MB.</li>
+      <li>Áudios: mp3, ogg, opus, m4a, aac</li>
+      <li>Documentos: pdf, doc, docx, xls, xlsx, ppt, pptx, txt, zip</li>
+    </ul>
+    <p>Use nomes simples e únicos, como <code>questao-14.mp4</code>. Se subir outro arquivo com o mesmo nome, o lote usa o mais recente.</p>
+
+    <h2 id="recorrentes">Recorrentes</h2>
+    <p>Para algo que sai sempre no mesmo horário (ex.: todo dia às 8h), crie um <b>recorrente</b> e cadastre a lista de conteúdos. A cada dia sai o próximo da lista. Também pode ser "sempre a mesma mensagem" ou "recomeça quando acabar". Para muitos conteúdos de uma vez, separe cada um com uma linha só com <code>---</code>.</p>
+
+    <h2 id="campanhas">Campanhas e proteção do número</h2>
+    <p>Campanhas mandam para contatos, poucas por dia (padrão 30), só em horário comercial e espalhadas. O sistema começa devagar (aquecimento), dá prioridade a quem já conversou com você e pausa sozinho quando o WhatsApp reclama (código 463). Quem responde "sair" deixa de receber. Ajuste em <b>Ajustes</b>.</p>
+
+    <h2 id="verificar">Verificar números</h2>
+    <p>Conecte um <b>WhatsApp verificador</b> (botão de conexão no topo). Ele <b>nunca envia mensagens</b>: só confere, devagar, se cada número existe no WhatsApp e, quando o WhatsApp mostra, pega o nome. Use um número que você pode perder. Na aba <b>Verificar</b>, cole os números, acompanhe as colunas e salve como contatos os que têm WhatsApp.</p>
+
+    <h2 id="api">API (para scripts e automações)</h2>
+    <p>Em <b>Ajustes → Chaves de API</b>, gere uma chave. Envie em todas as chamadas no cabeçalho <code>Authorization: Bearer zf_...</code>. A chave dá acesso à sua conta: guarde como senha.</p>
+<pre><code># agendar um lote (com "simular": true só valida)
+curl -X POST https://zap.fuselink.com.br/api/posts/batch \
+  -H "Authorization: Bearer zf_SUA_CHAVE" -H "Content-Type: application/json" \
+  -d @lote.json
+
+# subir arquivos para a biblioteca
+curl -X POST https://zap.fuselink.com.br/api/media \
+  -H "Authorization: Bearer zf_SUA_CHAVE" -F "files=@questao-14.mp4" -F "files=@resposta-14.jpg"
+
+# baixar um arquivo de um link público para a biblioteca
+curl -X POST https://zap.fuselink.com.br/api/media/url -H "Authorization: Bearer zf_SUA_CHAVE" \
+  -H "Content-Type: application/json" -d '{"url":"https://exemplo.com/aula.mp4","nome":"aula.mp4"}'</code></pre>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Rota</th><th>O que faz</th></tr></thead>
+        <tbody>
+          <tr><td><code>GET /api/dashboard</code></td><td>Painel de hoje</td></tr>
+          <tr><td><code>GET /api/whatsapp/groups</code></td><td>Grupos do WhatsApp conectado</td></tr>
+          <tr><td><code>GET /api/media</code> · <code>POST /api/media</code> · <code>POST /api/media/url</code></td><td>Biblioteca de mídia</td></tr>
+          <tr><td><code>POST /api/posts/batch</code></td><td>Agendar lote (JSON do formato acima; <code>"simular": true</code> só valida)</td></tr>
+          <tr><td><code>GET /api/posts?status=pending&amp;lote=...&amp;de=AAAA-MM-DD&amp;ate=AAAA-MM-DD</code></td><td>Listar programados</td></tr>
+          <tr><td><code>GET /api/posts/batches</code></td><td>Lotes e contagens</td></tr>
+          <tr><td><code>POST /api/posts/cancel</code></td><td>Cancelar: <code>{"ids":[1,2]}</code> ou <code>{"lote":"nome"}</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="mcp">IA pelo MCP</h2>
+    <p>O ZapFuse tem um servidor <b>MCP</b>: uma IA compatível (Claude, por exemplo) conecta nele e passa a agendar lotes, subir mídias e conferir o painel sozinha. Endereço: <code>https://zap.fuselink.com.br/mcp</code>, com o cabeçalho <code>Authorization: Bearer zf_SUA_CHAVE</code>.</p>
+    <h3>Claude Code</h3>
+<pre><code>claude mcp add --transport http zapfuse https://zap.fuselink.com.br/mcp \
+  --header "Authorization: Bearer zf_SUA_CHAVE"</code></pre>
+    <h3>Claude Desktop e outros clientes que só aceitam comando local</h3>
+<pre><code>{
+  "mcpServers": {
+    "zapfuse": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://zap.fuselink.com.br/mcp",
+               "--header", "Authorization: Bearer zf_SUA_CHAVE"]
+    }
+  }
+}</code></pre>
+    <h3>Ferramentas que a IA recebe</h3>
+    <ul>
+      <li><code>painel</code>: conexão, saúde do número e o que sai hoje</li>
+      <li><code>listar_grupos</code>: nomes exatos dos grupos</li>
+      <li><code>listar_midias</code>, <code>subir_midia_por_link</code>, <code>subir_midia_base64</code>: biblioteca</li>
+      <li><code>agendar_lote</code> (com <code>simular</code>), <code>listar_programados</code>, <code>listar_lotes</code>, <code>cancelar_programados</code></li>
+      <li><code>guia_formato</code>: este formato, para a IA consultar</li>
+    </ul>
+    <h3>Exemplo de pedido para a IA</h3>
+<pre><code>Leia a pasta "Fuse à Prova - semana 50" com as questões e respostas de cada dia.
+Suba os vídeos e fotos para o ZapFuse e agende no grupo "Fuse à Prova":
+questão às 08:00 e resposta às 20:00, de segunda a sábado.
+Simule primeiro, me mostre o resumo e só depois agende.</code></pre>
+    <p class="tip">A IA só faz o que a chave permite: agendar, subir mídia, listar e cancelar. Ela não troca senha nem gera outras chaves. Revogue a chave em Ajustes a qualquer momento.</p>
+  </main>
+</body>
+</html>

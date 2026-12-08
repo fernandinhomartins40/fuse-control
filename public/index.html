@@ -20,7 +20,9 @@
       <a href="#campanhas" data-view="campanhas">Campanhas</a>
       <a href="#agendamentos" data-view="agendamentos">Agendamentos</a>
       <a href="#contatos" data-view="contatos">Contatos</a>
+      <a href="#verificar" data-view="verificar">Verificar</a>
       <a href="#ajustes" data-view="ajustes">Ajustes</a>
+      <a href="/guia.html" target="_blank" rel="noopener">Guia</a>
     </nav>
     <div class="top-actions">
       <button id="badge" class="status-chip" type="button" aria-haspopup="dialog" title="Conexão com o WhatsApp">...</button>
@@ -170,9 +172,39 @@
       <div id="schedule-list-view">
         <div class="view-head">
           <h1 id="h-scheds">Agendamentos</h1>
-          <button id="btn-new-schedule" class="primary" type="button">Novo agendamento</button>
+          <div class="head-actions">
+            <button id="btn-media" class="soft" type="button">Biblioteca de mídia</button>
+            <button id="btn-import" class="primary" type="button">Importar lote</button>
+          </div>
         </div>
-        <p class="lead">Mensagens que saem sozinhas no dia e na hora marcados, para um grupo ou uma pessoa. Ex.: questões às 8h e respostas às 20h.</p>
+
+        <section class="card" aria-labelledby="h-posts">
+          <div class="section-head">
+            <h2 id="h-posts">Programados por data</h2>
+            <a class="link" href="/guia.html" target="_blank" rel="noopener">Como montar um lote</a>
+          </div>
+          <p class="note">Cada envio tem dia e hora certos, com texto, fotos e vídeos. Crie em lote por arquivo, pela API ou pela IA (MCP).</p>
+          <div class="list-tools">
+            <div class="tabs" id="post-tabs" role="tablist" aria-label="Filtrar programados">
+              <button data-status="pending" class="active" role="tab">Próximos</button>
+              <button data-status="sent" role="tab">Enviados</button>
+              <button data-status="failed" role="tab">Falhas</button>
+              <button data-status="canceled" role="tab">Cancelados</button>
+            </div>
+            <label for="post-batch" class="sr-only">Lote</label>
+            <select id="post-batch"><option value="">Todos os lotes</option></select>
+          </div>
+          <div id="posts" class="posts"></div>
+          <div class="dlg-actions" id="batch-actions" hidden>
+            <button id="btn-cancel-batch" class="quiet danger" type="button">Cancelar os próximos deste lote</button>
+          </div>
+        </section>
+
+        <div class="view-head sub-head">
+          <h2>Recorrentes</h2>
+          <button id="btn-new-schedule" class="soft" type="button">Novo recorrente</button>
+        </div>
+        <p class="lead">Saem todo dia (ou nos dias escolhidos) no mesmo horário, pegando o próximo conteúdo da lista. Ex.: questões às 8h e respostas às 20h.</p>
         <div id="schedules" class="cards"></div>
       </div>
 
@@ -246,10 +278,6 @@
           <button id="btn-open-add" class="primary" type="button">Adicionar contatos</button>
         </div>
       </div>
-      <div id="verify-box" class="feedback busy" role="status" aria-live="polite" hidden>
-        <span id="verify-text"></span>
-        <button id="btn-verify-stop" class="quiet" type="button" hidden>Parar</button>
-      </div>
       <div class="card">
         <div class="list-tools">
           <label for="contact-search" class="sr-only">Buscar contato</label>
@@ -287,6 +315,63 @@
       </div>
     </section>
 
+    <!-- ================= VERIFICAR ================= -->
+    <section id="view-verificar" class="view" aria-labelledby="h-verify" hidden>
+      <div class="view-head"><h1 id="h-verify">Verificar números</h1></div>
+      <p class="lead">O <b>WhatsApp verificador</b> confere, um por um e devagar, se cada número existe no WhatsApp e traz o nome quando o WhatsApp mostra. <b>Ele nunca envia mensagens.</b> Quem tem WhatsApp pode virar contato; quem não tem fica separado.</p>
+      <div class="verify-top">
+        <section class="card verify-run" aria-labelledby="h-vrun">
+          <h2 id="h-vrun" class="sr-only">Verificação</h2>
+          <div id="v-checker" class="v-checker"></div>
+          <p id="v-progress" class="v-progress" aria-live="polite"></p>
+          <div class="bar"><span id="v-bar"></span></div>
+          <div class="dlg-actions">
+            <button id="btn-v-start" class="primary" type="button">Começar a verificar</button>
+            <button id="btn-v-conn" class="soft" type="button" hidden>Conectar o verificador</button>
+          </div>
+        </section>
+        <section class="card" aria-labelledby="h-vadd">
+          <h2 id="h-vadd">Pôr números na fila</h2>
+          <label for="v-text">Um por linha, com ou sem nome</label>
+          <textarea id="v-text" rows="4" placeholder="Maria Silva 11999998888&#10;21988887777"></textarea>
+          <div class="dlg-actions">
+            <button id="btn-v-add" class="soft" type="button">Pôr na fila</button>
+            <button id="btn-v-contacts" class="quiet" type="button">Trazer contatos ainda não verificados</button>
+          </div>
+          <p id="v-add-result" class="note" aria-live="polite"></p>
+        </section>
+      </div>
+
+      <div class="verify-cols">
+        <section class="vcol" aria-labelledby="h-vc-pending">
+          <header><h2 id="h-vc-pending">A verificar</h2><span id="vc-pending-n" class="pill"></span></header>
+          <ul id="vc-pending" class="vlist"></ul>
+          <footer><button class="quiet danger" data-v-clear="pending" type="button">Limpar a fila</button></footer>
+        </section>
+        <section class="vcol valid" aria-labelledby="h-vc-valid">
+          <header><h2 id="h-vc-valid">Têm WhatsApp</h2><span id="vc-valid-n" class="pill ok"></span></header>
+          <div class="vtools">
+            <label class="check"><input type="checkbox" id="vc-valid-all"> Marcar todos</label>
+            <label class="check"><input type="checkbox" id="vc-noname"> Só sem nome</label>
+          </div>
+          <ul id="vc-valid" class="vlist"></ul>
+          <footer>
+            <button id="btn-v-save" class="primary" type="button">Salvar como contatos</button>
+            <button id="btn-v-names" class="quiet" type="button">Buscar nomes de novo</button>
+            <button class="quiet danger" data-v-clear="valid" type="button">Limpar</button>
+          </footer>
+        </section>
+        <section class="vcol invalid" aria-labelledby="h-vc-invalid">
+          <header><h2 id="h-vc-invalid">Sem WhatsApp</h2><span id="vc-invalid-n" class="pill paused"></span></header>
+          <ul id="vc-invalid" class="vlist"></ul>
+          <footer>
+            <button id="btn-v-copy" class="soft" type="button">Copiar números</button>
+            <button class="quiet danger" data-v-clear="invalid" type="button">Limpar</button>
+          </footer>
+        </section>
+      </div>
+    </section>
+
     <!-- ================= AJUSTES ================= -->
     <section id="view-ajustes" class="view" aria-labelledby="h-settings" hidden>
       <div class="view-head"><h1 id="h-settings">Ajustes do envio automático</h1></div>
@@ -302,6 +387,11 @@
           <p class="note">O limite do dia é dividido entre os períodos pela parte de cada um. O que não sair de manhã passa para a tarde. Fora dos períodos, nada é enviado.</p>
           <ol id="cfg-windows" class="windows-edit"></ol>
           <button id="btn-add-window" class="quiet" type="button">+ Adicionar período</button>
+        </section>
+        <section class="card">
+          <div class="section-head"><h2>Chaves de API (automação e IA)</h2><button id="btn-new-key" class="soft" type="button">Gerar chave</button></div>
+          <p class="note">Com uma chave, uma IA (pelo MCP) ou um script agenda lotes, sobe mídias e consulta o painel sem você abrir a tela. Veja o <a class="link" href="/guia.html#mcp" target="_blank" rel="noopener">Guia</a>.</p>
+          <ul id="keys" class="plain-list"></ul>
         </section>
         <section class="card">
           <h2>Proteção do número</h2>
@@ -449,6 +539,51 @@
       <label class="check"><input type="checkbox" id="ec-used"> Já foi enviado (pula na sequência)</label>
       <div class="dlg-actions"><button class="primary" type="submit">Salvar</button></div>
     </form>
+  </dialog>
+
+  <dialog id="dlg-import" class="wide" aria-labelledby="h-import">
+    <form id="form-import">
+      <div class="dlg-head">
+        <h2 id="h-import">Importar lote</h2>
+        <button type="button" class="close" data-close aria-label="Fechar">✕</button>
+      </div>
+      <p class="note">Escolha o arquivo do lote (.json) e, junto, os vídeos e fotos que ele cita. As mídias vão para a biblioteca. <a class="link" href="/exemplo-lote.json" download>Baixar exemplo</a> · <a class="link" href="/guia.html#lote" target="_blank" rel="noopener">Ver o formato</a></p>
+      <label for="imp-json">Arquivo do lote (.json)</label>
+      <input id="imp-json" name="lote" type="file" accept=".json,application/json" required>
+      <label for="imp-files">Vídeos, fotos, áudios e documentos <span class="opt">opcional, pode marcar vários</span></label>
+      <input id="imp-files" name="files" type="file" multiple>
+      <div class="dlg-actions">
+        <button class="soft" type="submit" value="simular">Só conferir</button>
+        <button class="primary" type="submit" value="importar">Importar e agendar</button>
+      </div>
+      <div id="imp-result" class="feedback" role="status" aria-live="polite" hidden></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-media" class="wide" aria-labelledby="h-media">
+    <div class="dlg-head">
+      <h2 id="h-media">Biblioteca de mídia</h2>
+      <button type="button" class="close" data-close aria-label="Fechar">✕</button>
+    </div>
+    <p class="note">Fica guardada no servidor. No lote, use o nome do arquivo (ex.: <b>aula-03.mp4</b>) ou o número (ex.: <b>#12</b>). Até 100 MB por arquivo.</p>
+    <div class="row">
+      <input id="media-files" type="file" multiple aria-label="Escolher arquivos">
+      <button id="btn-media-upload" class="primary" type="button">Enviar arquivos</button>
+    </div>
+    <p id="media-status" class="note" aria-live="polite"></p>
+    <ul id="media-list" class="media-list"></ul>
+  </dialog>
+
+  <dialog id="dlg-key" class="wide" aria-labelledby="h-key">
+    <div class="dlg-head">
+      <h2 id="h-key">Sua chave de API</h2>
+      <button type="button" class="close" data-close aria-label="Fechar">✕</button>
+    </div>
+    <p class="checker-rule"><b>Copie agora: ela não aparece de novo.</b> Quem tiver a chave consegue agendar envios no seu WhatsApp. Não publique.</p>
+    <div class="copy-row"><code id="key-value"></code><button id="btn-copy-key" class="soft" type="button">Copiar</button></div>
+    <h3 class="sub">Conectar no Claude Code (MCP)</h3>
+    <div class="copy-row"><code id="key-mcp"></code><button id="btn-copy-mcp" class="soft" type="button">Copiar</button></div>
+    <p class="note">Outros clientes MCP: endereço <b id="key-url"></b>, cabeçalho <b>Authorization: Bearer</b> + a chave. Detalhes no <a class="link" href="/guia.html#mcp" target="_blank" rel="noopener">Guia</a>.</p>
   </dialog>
 
   <dialog id="dlg-password" aria-labelledby="h-pw">

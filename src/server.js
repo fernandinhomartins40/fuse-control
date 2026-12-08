@@ -10,6 +10,7 @@ const { parseList } = require('./phone');
 const { renderText } = require('./template');
 const store = require('./store');
 const engine = require('./engine');
+const checker = require('./checker');
 
 const PORT = Number(process.env.PORT) || 3000;
 const UPLOAD_DIR = path.join(db.DATA_DIR, 'uploads');
@@ -137,9 +138,40 @@ const ids = (v) => (Array.isArray(v) ? v : []).map(Number).filter((id) => Number
 // ---- WhatsApp (um por usuário) ----
 // Abrir a página já liga o WhatsApp do usuário; com automação ligada o motor mantém ele aberto.
 app.get('/api/status', wrap(async (req, res) => {
-  const c = await wa.ensureStarted(req.user.id);
+  const uid = req.user.id;
+  const c = await wa.ensureStarted(uid);
+  // O verificador só abre se o usuário ligou ele.
+  let check = { enabled: false };
+  if (db.getSetting(uid, 'checker_on') === '1') check = { enabled: true, ...(await wa.ensureStarted(checker.checkerKey(uid))).getStatus() };
+  res.json({ ...c.getStatus(), checker: check, verify: checker.getJob(uid) });
+}));
+
+// ---- WhatsApp verificador: só confere se os números existem; nunca envia mensagens ----
+app.post('/api/checker/connect', wrap(async (req, res) => {
+  db.setSetting(req.user.id, 'checker_on', '1');
+  const c = await wa.ensureStarted(checker.checkerKey(req.user.id), { force: true });
   res.json(c.getStatus());
 }));
+app.post('/api/checker/restart', wrap(async (req, res) => {
+  const c = wa.get(checker.checkerKey(req.user.id));
+  await c.restart();
+  res.json(c.getStatus());
+}));
+app.post('/api/checker/disconnect', wrap(async (req, res) => {
+  checker.stopVerify(req.user.id);
+  db.setSetting(req.user.id, 'checker_on', '0');
+  await wa.get(checker.checkerKey(req.user.id)).disconnect();
+  res.json({ ok: true });
+}));
+app.post('/api/contacts/verify', (req, res) => {
+  try {
+    res.json(checker.startVerify(req.user.id, ids(req.body?.ids)));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+app.get('/api/contacts/verify', (req, res) => res.json(checker.getJob(req.user.id)));
+app.post('/api/contacts/verify/stop', (req, res) => res.json(checker.stopVerify(req.user.id)));
 
 app.post('/api/whatsapp/restart', wrap(async (req, res) => {
   const c = wa.get(req.user.id);

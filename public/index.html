@@ -241,7 +241,14 @@
     <section id="view-contatos" class="view" aria-labelledby="h-contacts" hidden>
       <div class="view-head">
         <h1 id="h-contacts">Contatos</h1>
-        <button id="btn-open-add" class="primary" type="button">Adicionar contatos</button>
+        <div class="head-actions">
+          <button id="btn-verify" class="soft" type="button">Verificar números</button>
+          <button id="btn-open-add" class="primary" type="button">Adicionar contatos</button>
+        </div>
+      </div>
+      <div id="verify-box" class="feedback busy" role="status" aria-live="polite" hidden>
+        <span id="verify-text"></span>
+        <button id="btn-verify-stop" class="quiet" type="button" hidden>Parar</button>
       </div>
       <div class="card">
         <div class="list-tools">
@@ -256,6 +263,8 @@
             <option value="replied">Respondeu</option>
             <option value="opted_out">Pediu para sair</option>
             <option value="no_whatsapp">Sem WhatsApp</option>
+            <option value="checked">Verificado: tem WhatsApp</option>
+            <option value="unchecked">Ainda não verificado</option>
           </select>
         </div>
         <div class="batch-bar">
@@ -264,6 +273,7 @@
           <button id="btn-c-tag" class="soft" type="button" disabled>Pôr etiqueta</button>
           <button id="btn-c-untag" class="quiet" type="button" disabled>Tirar etiqueta</button>
           <button id="btn-c-campaign" class="soft" type="button" disabled>Colocar numa campanha</button>
+          <button id="btn-c-verify" class="quiet" type="button" disabled>Verificar</button>
           <button id="btn-c-delete" class="quiet danger" type="button" disabled>Apagar</button>
         </div>
         <p id="contacts-count" class="note"></p>
@@ -311,19 +321,40 @@
   </main>
 
   <!-- ================= DIÁLOGOS ================= -->
-  <dialog id="dlg-conn" aria-labelledby="h-conn">
+  <dialog id="dlg-conn" class="wide" aria-labelledby="h-conn">
     <div class="dlg-head">
-      <h2 id="h-conn">Conexão com o WhatsApp</h2>
+      <h2 id="h-conn">Conexões com o WhatsApp</h2>
       <button type="button" class="close" data-close aria-label="Fechar">✕</button>
     </div>
-    <div id="card-conn">
-      <p id="conn-msg">Carregando...</p>
-      <img id="qr" alt="QR Code para conectar o WhatsApp" hidden>
-    </div>
-    <div class="dlg-actions">
-      <button id="btn-restart" class="soft" type="button">Reconectar</button>
-      <button id="btn-logout" class="soft danger" type="button">Trocar número</button>
-    </div>
+
+    <section class="conn-box" aria-labelledby="h-conn-send">
+      <h3 id="h-conn-send">WhatsApp de envio</h3>
+      <p class="note">É o número que manda as campanhas e os agendamentos.</p>
+      <div id="send-profile" class="profile" hidden></div>
+      <div id="card-conn">
+        <p id="conn-msg">Carregando...</p>
+        <img id="qr" alt="QR Code para conectar o WhatsApp de envio" hidden>
+      </div>
+      <div class="dlg-actions">
+        <button id="btn-restart" class="soft" type="button">Reconectar</button>
+        <button id="btn-logout" class="soft danger" type="button">Trocar número</button>
+      </div>
+    </section>
+
+    <section class="conn-box checker-box" aria-labelledby="h-conn-check">
+      <h3 id="h-conn-check">WhatsApp verificador <span class="opt">opcional</span></h3>
+      <p class="checker-rule"><b>Este número nunca envia mensagens.</b> Ele só confere se os números da sua lista existem no WhatsApp. Assim o número de envio não corre risco com números inválidos. Use um número que você pode perder.</p>
+      <div id="check-profile" class="profile" hidden></div>
+      <div id="card-check">
+        <p id="check-msg"></p>
+        <img id="check-qr" alt="QR Code para conectar o WhatsApp verificador" hidden>
+      </div>
+      <div class="dlg-actions">
+        <button id="btn-check-connect" class="primary" type="button">Conectar WhatsApp verificador</button>
+        <button id="btn-check-restart" class="soft" type="button" hidden>Reconectar</button>
+        <button id="btn-check-disconnect" class="soft danger" type="button" hidden>Desconectar verificador</button>
+      </div>
+    </section>
   </dialog>
 
   <dialog id="dlg-add" class="wide" aria-labelledby="h-add">

@@ -24,6 +24,7 @@ addColumn('contacts', 'no_whatsapp', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('contacts', 'warm', 'INTEGER NOT NULL DEFAULT 0'); // já conversou com você (veio das conversas ou respondeu)
 addColumn('contacts', 'last_sent_at', 'TEXT');
 addColumn('contacts', 'replied_at', 'TEXT');
+addColumn('contacts', 'checked_at', 'TEXT'); // conferido pelo WhatsApp verificador
 addColumn('send_log', 'campaign_id', 'INTEGER');
 addColumn('send_log', 'schedule_id', 'INTEGER');
 addColumn('send_log', 'kind', "TEXT NOT NULL DEFAULT 'campaign'");
@@ -160,7 +161,7 @@ const parseTags = (v) => [...new Set((Array.isArray(v) ? v : String(v || '').spl
 const joinTags = (tags) => (tags.length ? ',' + tags.join(',') + ',' : '');
 const splitTags = (s) => String(s || '').split(',').filter(Boolean);
 
-const contactCols = `c.id, c.phone, c.name, c.tags, c.opted_out, c.no_whatsapp, c.warm, c.last_sent_at, c.replied_at, c.created_at`;
+const contactCols = `c.id, c.phone, c.name, c.tags, c.opted_out, c.no_whatsapp, c.warm, c.last_sent_at, c.replied_at, c.checked_at, c.created_at`;
 
 function listContacts(userId) {
   return q(`SELECT ${contactCols} FROM contacts c WHERE c.user_id = ? ORDER BY c.name IS NULL, c.name COLLATE NOCASE, c.id`).all(userId)
@@ -358,6 +359,11 @@ function markItemFailed(userId, item, error, { retryAt = null, final = true } = 
   logSend(userId, { kind: 'campaign', campaignId: item.campaign_id, contactId: item.contact_id, target: item.phone, status: 'failed', image: item.image, error });
 }
 
+// Resultado do verificador: sem WhatsApp sai das filas; com WhatsApp fica marcado como conferido.
+const markChecked = (userId, contactId, exists) =>
+  q("UPDATE contacts SET checked_at = datetime('now', 'localtime'), no_whatsapp = ? WHERE id = ? AND user_id = ?").run(exists ? 0 : 1, contactId, userId);
+const uncheckedContacts = (userId) => q('SELECT id, phone FROM contacts WHERE user_id = ? AND checked_at IS NULL AND no_whatsapp = 0 AND opted_out = 0 ORDER BY warm DESC, id').all(userId);
+const contactsByIds = (userId, ids) => ids.map((id) => q('SELECT id, phone FROM contacts WHERE id = ? AND user_id = ?').get(id, userId)).filter(Boolean);
 const markNoWhatsapp = (userId, contactId) => q('UPDATE contacts SET no_whatsapp = 1 WHERE id = ? AND user_id = ?').run(contactId, userId);
 
 function logSend(userId, { kind, campaignId = null, scheduleId = null, contactId = null, target, status, message = null, image = null, error = null }) {
@@ -497,6 +503,7 @@ module.exports = {
   parseTags, listContacts, allTags, updateContactTags, updateContact, deleteContacts, contactByPhone, phoneVariants,
   listCampaigns, getCampaign, createCampaign, updateCampaign, deleteCampaign, listItems, addToCampaign, contactIdsByTags,
   resetItems, removeItems, getItem, candidates, closeBlockedItems, finishCampaigns, markItemSent, markItemFailed, markNoWhatsapp,
+  markChecked, uncheckedContacts, contactsByIds,
   logSend, sentOn, registerReply, optOut, markWarm,
   listSchedules, getSchedule, scheduleItems, saveSchedule, deleteSchedule, getScheduleItem, addScheduleItem, updateScheduleItem,
   deleteScheduleItem, nextScheduleContent, markScheduleContentUsed, markScheduleRun,

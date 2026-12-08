@@ -40,11 +40,60 @@ class WhatsAppClient {
     this.pollTimer = null;
     this.lastQrRef = null;
     this.lastSeen = Date.now();
+    // "check-<id>": WhatsApp verificador do usuário — só confere números, nunca envia nem escuta mensagens.
+    this.role = String(userId).startsWith('check-') ? 'checker' : 'sender';
+    this.profile = null;
   }
 
   getStatus() {
+    const ready = this.state === 'ready';
     return { state: this.state, qr: this.state === 'qr' ? this.qrDataUrl : null, error: this.lastError, busy: this.busy,
-      me: this.state === 'ready' ? this.me || null : null };
+      me: ready ? this.me || null : null, profile: ready ? this.profile : null };
+  }
+
+  // Nome e foto do WhatsApp conectado (para a tela mostrar qual número está ligado).
+  async loadProfile() {
+    this.profileRetryAt = Date.now() + 60000;
+    try {
+      await this.ensureWppInjected();
+      this.profile = await this.page.evaluate(async () => {
+        const me = WPP.conn.getMyUserId?.();
+        const id = me?._serialized || String(me || '');
+        let name = null;
+        let picture = null;
+        try { name = (await WPP.profile.getMyProfileName?.()) || null; } catch {}
+        try { picture = (await WPP.contact.getProfilePictureUrl(id)) || null; } catch {}
+        return { name, picture };
+      });
+    } catch {}
+  }
+
+  // Confere se um número existe no WhatsApp (consulta o servidor do WhatsApp; usado pelo verificador).
+  async checkNumber(phone) {
+    if (this.state !== 'ready' || !this.page) throw precheckError('WhatsApp verificador não está conectado');
+    await this.ensureWppInjected();
+    this.lastSeen = Date.now();
+    return this.page.evaluate(async (phone) => {
+      const r = await WPP.contact.queryExists(phone + '@c.us');
+      const id = r?.wid?._serialized || r?.wid?.toString?.() || null;
+      return { exists: !!id };
+    }, phone);
+  }
+
+  // Desliga e apaga a sessão sem abrir de novo (usado para desconectar o verificador).
+  async disconnect() {
+    this.resetting = true;
+    try {
+      await this.stop();
+      fs.rmSync(this.sessionDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+    } finally {
+      this.resetting = false;
+      this.state = 'stopped';
+      this.qrDataUrl = null;
+      this.lastQrRef = null;
+      this.me = null;
+      this.profile = null;
+    }
   }
 
   // resetting: durante Reconectar/Trocar número ninguém pode reabrir o navegador no meio da troca.
@@ -121,6 +170,8 @@ class WhatsAppClient {
       this.lastError = null;
       await this.stop();
       this.state = 'starting';
+      this.profile = null;
+      this.me = null;
       if (wipe) {
         // Retentativas: o Chromium pode levar um instante para soltar os arquivos do perfil.
         fs.rmSync(this.sessionDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
@@ -173,7 +224,8 @@ class WhatsAppClient {
       this.state = 'ready';
       this.qrDataUrl = null;
       this.lastError = null;
-      if (!this.listening) this.listen().catch(() => {});
+      if (!this.listening && this.role === 'sender') this.listen().catch(() => {});
+      if (!this.profile && Date.now() > (this.profileRetryAt || 0)) this.loadProfile();
       return;
     }
     if (info.ref) {
@@ -315,16 +367,31 @@ class WhatsAppClient {
 
   async listGroups() {
     if (this.state !== 'ready' || !this.page) throw precheckError('WhatsApp não está conectado');
+    if (this.busy) throw precheckError('O WhatsApp está ocupado com um envio. Tente em alguns segundos');
     await this.ensureWppInjected();
-    return this.page.evaluate(async () => {
+    const r = await this.page.evaluate(async () => {
       const value = (wid) => wid?._serialized || wid?.id?._serialized || (typeof wid === 'string' ? wid : null);
-      const groups = (await WPP.group.getAllGroups()) || [];
-      return groups.filter(Boolean).map((g) => ({
+      const size = (g) => {
+        const p = g.groupMetadata?.participants;
+        return (p?.getModelsArray?.() || p?._models || p || []).length || 0;
+      };
+      const errors = [];
+      // Dois caminhos: a lista de grupos do WPP e, se falhar ou vier vazia, as conversas de grupo.
+      let groups = [];
+      try { groups = ((await WPP.group.getAllGroups()) || []).filter(Boolean); } catch (e) { errors.push('getAllGroups: ' + e.message); }
+      if (!groups.length) {
+        try { groups = ((await WPP.chat.list({ onlyGroups: true })) || []).filter(Boolean); } catch (e) { errors.push('chat.list: ' + e.message); }
+      }
+      const list = groups.map((g) => ({
         id: value(g.id),
-        name: g.formattedTitle || g.name || g.contact?.name || 'Grupo sem nome',
-        size: g.groupMetadata?.participants?.length || 0,
+        name: g.formattedTitle || g.name || g.contact?.name || g.groupMetadata?.subject || 'Grupo sem nome',
+        size: size(g),
       })).filter((g) => g.id?.endsWith('@g.us')).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+      return { list, errors };
     });
+    if (r.errors.length) console.error(`[grupos ${this.userId}]`, r.errors.join(' | ').replace(/d{6,}/g, '<num>'));
+    if (!r.list.length && r.errors.length) throw new Error('Não consegui ler os grupos do WhatsApp: ' + r.errors[0]);
+    return r.list;
   }
 
   getExtraction() {

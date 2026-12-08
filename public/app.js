@@ -107,7 +107,11 @@ async function refreshStatus() {
     const s = await api('/api/status');
     waState = s.state;
     const badge = $('badge');
-    badge.textContent = STATE_LABEL[s.state] || s.state;
+    // Conectado: o chip mostra o número, para ver de relance qual WhatsApp está ligado.
+    badge.textContent = s.state === 'ready' && s.me ? formatPhone(s.me) : STATE_LABEL[s.state] || s.state;
+    renderProfile('send-profile', s);
+    renderChecker(s.checker || { enabled: false });
+    renderVerify(s.verify);
     badge.className = 'status-chip ' + s.state;
     badge.title = s.me ? 'Conectado no número ' + formatPhone(s.me) : 'Conexão com o WhatsApp';
     const qr = $('qr');
@@ -133,6 +137,69 @@ async function refreshStatus() {
     $('badge').className = 'status-chip error';
   }
 }
+function renderProfile(id, s) {
+  const el = $(id);
+  el.hidden = !(s.state === 'ready' && s.me);
+  if (el.hidden) return;
+  const name = s.profile?.name || 'WhatsApp conectado';
+  const pic = s.profile?.picture;
+  el.innerHTML = `${pic ? `<img src="${esc(pic)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar">${esc(name.charAt(0).toUpperCase())}</span>`}
+    <span><b>${esc(name)}</b><span>${esc(formatPhone(s.me))}</span></span><span class="pill ok">Conectado</span>`;
+}
+
+// ---- WhatsApp verificador ----
+function renderChecker(c) {
+  $('btn-check-connect').hidden = c.enabled;
+  $('btn-check-restart').hidden = $('btn-check-disconnect').hidden = !c.enabled;
+  renderProfile('check-profile', c);
+  const qr = $('check-qr');
+  qr.hidden = !(c.enabled && c.state === 'qr' && c.qr);
+  if (!qr.hidden) qr.src = c.qr;
+  $('check-msg').textContent = !c.enabled ? 'Não conectado.'
+    : c.state === 'qr' ? 'Leia este QR Code com o celular do número verificador (não use o número de envio):'
+    : c.state === 'ready' ? '' : c.state === 'error' ? (c.error || 'Erro ao abrir') + '. Toque em Reconectar.' : STATE_LABEL[c.state] || c.state;
+}
+$('btn-check-connect').onclick = async () => {
+  try { await send('/api/checker/connect', 'POST'); refreshStatus(); } catch (err) { toast(err.message, true); }
+};
+$('btn-check-restart').onclick = () => { api('/api/checker/restart', { method: 'POST' }).catch((e) => toast(e.message, true)); setTimeout(refreshStatus, 500); };
+$('btn-check-disconnect').onclick = async () => {
+  if (!(await confirmBox('Desconectar verificador', 'Desconectar o WhatsApp verificador? Os números já conferidos continuam marcados.', 'Desconectar'))) return;
+  $('dlg-conn').showModal();
+  await send('/api/checker/disconnect', 'POST');
+  refreshStatus();
+};
+
+// ---- Verificação de números ----
+let verifyWasRunning = false;
+function renderVerify(job) {
+  const box = $('verify-box');
+  box.hidden = !job;
+  if (!job) return;
+  const mins = Math.ceil(((job.total - job.done) * 4.5) / 60);
+  const counts = `${job.valid} com WhatsApp, ${job.invalid} sem WhatsApp`;
+  $('verify-text').textContent = job.state === 'running'
+    ? `Verificando números: ${job.done} de ${job.total} (${counts}). Falta cerca de ${mins} min. Pode fechar a página.`
+    : `Verificação ${job.state === 'done' ? 'concluída' : 'interrompida'}: ${job.done} de ${job.total} conferidos, ${counts}.${job.message ? ' ' + job.message : ''}`;
+  box.className = 'feedback ' + (job.state === 'running' ? 'busy' : job.state === 'done' ? 'success' : 'warning');
+  $('btn-verify-stop').hidden = job.state !== 'running';
+  if (verifyWasRunning && job.state !== 'running' && !$('view-contatos').hidden) loadContacts();
+  verifyWasRunning = job.state === 'running';
+}
+async function startVerify(ids) {
+  const n = ids?.length || contacts.filter((c) => !c.checked_at && !c.no_whatsapp && !c.opted_out).length;
+  if (!n) return toast('Todos os contatos já foram verificados');
+  if (!(await confirmBox('Verificar números', `Conferir ${n} número(s) pelo WhatsApp verificador? Vai devagar para proteger esse número (uns 4 s por número, cerca de ${Math.ceil((n * 4.5) / 60)} min). O número de envio não é usado.`, 'Verificar'))) return;
+  try {
+    renderVerify(await send('/api/contacts/verify', 'POST', { ids }));
+  } catch (err) {
+    toast(err.message, true);
+    if (/verificador/.test(err.message)) { connAutoOpened = false; $('dlg-conn').showModal(); }
+  }
+}
+$('btn-verify').onclick = () => startVerify(null);
+$('btn-verify-stop').onclick = async () => renderVerify(await send('/api/contacts/verify/stop', 'POST'));
+
 $('badge').onclick = () => { connAutoOpened = false; $('dlg-conn').showModal(); };
 $('btn-restart').onclick = () => {
   toast('Reiniciando o WhatsApp...');
@@ -705,6 +772,7 @@ function contactFlags(c) {
   if (c.no_whatsapp) out.push('<span class="st failed">Sem WhatsApp</span>');
   if (c.replied_at) out.push(`<span class="st replied">Respondeu ${esc(shortDate(c.replied_at).slice(0, 5))}</span>`);
   else if (c.warm) out.push('<span class="st sent">Já conversou</span>');
+  if (c.checked_at && !c.no_whatsapp) out.push('<span class="st checked">Tem WhatsApp ✓</span>');
   return out.join('');
 }
 function renderContacts() {
@@ -712,7 +780,7 @@ function renderContacts() {
   const flag = $('flag-filter').value;
   const list = contacts.filter((c) =>
     (!tag || (tag === '__none' ? !c.tags.length : c.tags.includes(tag))) &&
-    (!flag || (flag === 'replied' ? !!c.replied_at : !!c[flag])));
+    (!flag || (flag === 'replied' ? !!c.replied_at : flag === 'checked' ? !!c.checked_at && !c.no_whatsapp : flag === 'unchecked' ? !c.checked_at && !c.no_whatsapp : !!c[flag])));
   $('contact-rows').innerHTML = list.map((c) => `<tr>
     <td class="select-col"><input type="checkbox" class="contact-select" value="${c.id}" aria-label="Marcar ${esc(c.name || formatPhone(c.phone))}"></td>
     <td class="contact"><b>${esc(c.name || 'Sem nome')}</b><span>${esc(formatPhone(c.phone))}</span></td>
@@ -732,7 +800,7 @@ const selectedContacts = () => [...document.querySelectorAll('#contact-rows tr:n
 function updateContactSelection() {
   const n = selectedContacts().length;
   $('contacts-selected').textContent = n;
-  ['btn-c-tag', 'btn-c-untag', 'btn-c-campaign', 'btn-c-delete'].forEach((id) => ($(id).disabled = n === 0));
+  ['btn-c-tag', 'btn-c-untag', 'btn-c-campaign', 'btn-c-verify', 'btn-c-delete'].forEach((id) => ($(id).disabled = n === 0));
   const visible = [...$('contact-rows').rows].filter((r) => !r.hidden).length;
   $('contacts-count').textContent = `${visible} de ${contacts.length} contato(s)`;
 }
@@ -767,6 +835,7 @@ $('btn-c-campaign').onclick = async () => {
   const res = await send('/api/contacts/bulk', 'POST', { ids, action: 'campaign', campaignId: Number(r.campaignId), requeue: r.requeue === '1' });
   toast(`${res.added} entraram na campanha${res.requeued ? `, ${res.requeued} voltaram para a fila` : ''}${res.skipped ? `, ${res.skipped} ficaram de fora` : ''}`);
 };
+$('btn-c-verify').onclick = () => startVerify(selectedContacts());
 $('btn-c-delete').onclick = async () => {
   const ids = selectedContacts();
   if (!(await confirmBox('Apagar contatos', `Apagar ${ids.length} contato(s)? Eles saem também das campanhas. O histórico de envios fica.`, 'Apagar'))) return;

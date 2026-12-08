@@ -637,3 +637,24 @@ a.btn.soft:hover { background: #dfe2ef; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---- Instagram e Facebook ---- */
+.post-avatar.net { font-size: .8rem; color: #fff; overflow: hidden; }
+.post-avatar.net img { width: 100%; height: 100%; object-fit: cover; }
+.post-card.ig .post-avatar.net, .post-avatar.net.ig { background: linear-gradient(45deg, #f9a825, #e1306c 55%, #833ab4); }
+.post-card.fb .post-avatar.net, .post-avatar.net.fb { background: #1877f2; font-size: 1.1rem; }
+.post-card.social header { background: var(--surface); }
+.social-shot { position: relative; aspect-ratio: 4 / 5; background: #000; }
+.social-shot.story { aspect-ratio: 9 / 16; max-height: 420px; }
+.social-shot img, .social-shot video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.social-shot .count { position: absolute; top: 10px; right: 10px; padding: 2px 8px; border-radius: 999px; background: rgba(0, 0, 0, .6); color: #fff; font-size: .75rem; }
+.social-caption { margin: 0; padding: 10px 12px 0; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.social-card .steps { padding-left: 20px; line-height: 1.6; }
+.social-card .steps li { margin-bottom: 8px; }
+.social-card code { word-break: break-all; background: #f0f2f5; padding: 1px 6px; border-radius: 6px; }
+.social-card details { margin-top: 12px; }
+.social-card summary { cursor: pointer; font-weight: 600; }
+.pick-accounts { border: 0; padding: 0; margin: 0 0 8px; display: flex; flex-wrap: wrap; gap: 4px 18px; }
+a.btn.primary { color: #fff; }
+.plain-list li > span.post-avatar { flex: none; }
+.social-shot, .social-shot.story { max-height: 340px; }

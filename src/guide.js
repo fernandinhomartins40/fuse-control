@@ -20,6 +20,14 @@ Campos de cada envio:
 - midia_primeiro: true para mandar as mídias antes do texto (padrão: texto primeiro).
 Precisa de texto, de mídias ou dos dois.
 
+Instagram e Facebook (contas conectadas em Ajustes > Instagram e Facebook):
+- rede: "instagram" ou "facebook" no lugar de grupo/para. "redes": ["instagram", "facebook"] cria um post em cada.
+- conta: "@usuario" do Instagram ou o nome da Página, só se houver mais de uma conectada.
+- formato: "story" para story do Instagram (uma mídia só). Sem formato: 1 foto = post, 1 vídeo = Reels, 2 a 10 mídias = carrossel.
+- texto vira a legenda (Instagram: até 2200 caracteres; aceita {periodo}).
+- Instagram: precisa de mídia; fotos só JPG, vídeos MP4/MOV. Facebook: texto sozinho, 1 a 10 fotos ou 1 vídeo (sem fotos junto).
+- Exemplo: { "quando": "2026-12-09 18:00", "redes": ["instagram", "facebook"], "texto": "Questão do dia!", "midias": ["questao-09.mp4"] }
+
 Mídias aceitas (até 100 MB cada): fotos jpg/png/webp/gif, vídeos mp4/mov/3gp/webm, áudios mp3/ogg/opus/m4a/aac, documentos pdf/doc(x)/xls(x)/ppt(x)/txt/zip.
 O lote inteiro é validado antes: se um envio tiver erro, nada é gravado e a resposta diz qual corrigir. Envios iguais já programados são ignorados (com aviso).
 Na hora marcada o sistema envia; se o WhatsApp estiver desconectado, envia assim que voltar (até 6 h de atraso; depois disso marca falha).

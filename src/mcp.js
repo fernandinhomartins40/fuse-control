@@ -8,15 +8,18 @@ const media = require('./media');
 const engine = require('./engine');
 const store = require('./store');
 const checker = require('./checker');
+const social = require('./social');
 const { parseList } = require('./phone');
 const { FORMAT_GUIDE } = require('./guide');
 
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
-const INSTRUCTIONS = `ZapFuse gerencia mensagens de WhatsApp: envios programados por data (grupos e pessoas), recorrentes (todo dia no mesmo horário),
+const INSTRUCTIONS = `ZapFuse gerencia mensagens de WhatsApp e posts no Instagram e no Facebook (Página): envios programados por data (grupos e pessoas), recorrentes (todo dia no mesmo horário),
 campanhas para contatos (poucas por dia, com proteção do número), contatos com etiquetas, biblioteca de mídia e verificação de números.
 Fluxo típico para conteúdo do dia (ex.: questões às 8h e respostas às 20h): listar_grupos -> subir mídias (subir_midia_por_link ou subir_midia_base64)
 -> agendar_lote com simular=true -> agendar_lote -> listar_programados. Para campanhas: adicionar_contatos (com etiquetas) -> criar_campanha
 (texto, midias, publico) -> ativar com status_campanha -> envio_automatico ligado=true. Horários de Brasília, "AAAA-MM-DD HH:MM".
+Para redes sociais: listar_redes -> subir mídias -> agendar_lote com "rede": "instagram" e/ou "facebook" (ou "redes": [...]),
+"formato": "story" para story do Instagram; vídeo vira Reels. Instagram só aceita foto JPG e vídeo MP4/MOV e precisa de mídia.
 Mídias são citadas pelo nome do arquivo na biblioteca ou por "#id". Comece por painel para ver o estado. Não é para envio em massa a desconhecidos.`;
 
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -28,6 +31,8 @@ const MIDIAS = arr(str(), 'Nomes na biblioteca, "#id" ou links http(s) públicos
 const DIAS = str('"todos", "seg-sab", "seg-sex", "dias uteis", "fim de semana", lista como "seg,qua,sex" ou dígitos 0-6 (0 = domingo)');
 const ENVIO = obj({
   quando: str('"AAAA-MM-DD HH:MM" (Brasília)'), grupo: str('Nome ou id do grupo'), para: str('Telefone com DDD'),
+  rede: str('"instagram" ou "facebook" (post na rede em vez de WhatsApp)'), redes: arr(str(), 'Várias redes de uma vez: ["instagram","facebook"]'),
+  conta: str('@usuario do Instagram ou nome da Página, se houver mais de uma conectada'), formato: str('"story" (só Instagram); vazio = post/Reels'),
   texto: str('Aceita {periodo} e, para pessoas, {nome}'), midias: MIDIAS, midia_primeiro: bool(),
 }, ['quando']);
 const CONTEUDO = obj({ texto: str(), midia: str('Nome na biblioteca ou "#id" (opcional)') });
@@ -37,6 +42,7 @@ const TOOLS = [
   { name: 'painel', description: 'Estado de hoje: WhatsApp conectado (número), saúde do número, envios de campanha, agendamentos e programados do dia, pausas e últimos eventos.', inputSchema: obj({}) },
   { name: 'historico', description: 'Últimos envios feitos (campanha, programado, recorrente), com situação e erro.', inputSchema: obj({ limite: int('Padrão 50, máx. 300') }) },
   { name: 'listar_grupos', description: 'Grupos do WhatsApp conectado (id, nome, participantes).', inputSchema: obj({}) },
+  { name: 'listar_redes', description: 'Contas do Instagram e Páginas do Facebook conectadas (para usar em "rede"/"conta" no agendar_lote).', inputSchema: obj({}) },
   { name: 'guia_formato', description: 'Formato completo do lote de envios programados, com exemplo.', inputSchema: obj({}) },
   // mídias
   { name: 'listar_midias', description: 'Biblioteca de mídia, com onde cada arquivo é usado.', inputSchema: obj({ busca: str('Parte do nome'), tipo: { type: 'string', enum: ['image', 'video', 'audio', 'document'] } }) },
@@ -45,7 +51,7 @@ const TOOLS = [
   { name: 'renomear_midia', description: 'Renomeia uma mídia (mantém a extensão).', inputSchema: obj({ midia: str('Nome ou "#id"'), nome: str() }, ['midia', 'nome']) },
   { name: 'apagar_midia', description: 'Apaga uma mídia que não está em envio programado pendente.', inputSchema: obj({ midia: str('Nome ou "#id"') }, ['midia']) },
   // programados por data
-  { name: 'agendar_lote', description: 'Agenda vários envios com data e hora. Valida tudo antes; se houver erro nada é gravado. simular=true só valida.', inputSchema: obj({ lote: str('Nome do lote'), padrao: obj({ grupo: str(), para: str(), midia_primeiro: bool() }), envios: arr(ENVIO), simular: bool() }, ['envios']) },
+  { name: 'agendar_lote', description: 'Agenda vários envios com data e hora. Valida tudo antes; se houver erro nada é gravado. simular=true só valida.', inputSchema: obj({ lote: str('Nome do lote'), padrao: obj({ grupo: str(), para: str(), rede: str(), redes: arr(str()), conta: str(), formato: str(), midia_primeiro: bool() }), envios: arr(ENVIO), simular: bool() }, ['envios']) },
   { name: 'listar_programados', description: 'Envios programados por data.', inputSchema: obj({ status: { type: 'string', enum: ['pending', 'sent', 'failed', 'canceled', 'all'] }, lote: str(), de: str('AAAA-MM-DD'), ate: str('AAAA-MM-DD') }) },
   { name: 'listar_lotes', description: 'Lotes com contagem de pendentes, enviados e falhas.', inputSchema: obj({}) },
   { name: 'cancelar_programados', description: 'Cancela envios ainda não enviados, por ids ou lote inteiro.', inputSchema: obj({ ids: arr(int()), lote: str() }) },
@@ -184,6 +190,11 @@ async function callTool(user, name, a = {}) {
       if (!g) throw new Error('O WhatsApp de envio não está conectado');
       return g;
     }
+    case 'listar_redes': {
+      const list = social.accounts(uid).map((x) => ({ rede: x.network, conta: x.username ? '@' + x.username : x.name, pagina: x.name }));
+      if (!list.length) throw new Error('Nenhuma rede conectada. O usuário conecta em Ajustes > Instagram e Facebook, na tela.');
+      return list;
+    }
     case 'guia_formato': return FORMAT_GUIDE;
 
     case 'listar_midias': {
@@ -209,7 +220,7 @@ async function callTool(user, name, a = {}) {
     }
     case 'listar_programados':
       return posts.list(uid, { status: a.status || 'pending', batch: a.lote, from: a.de, to: a.ate, limit: 300 })
-        .map((p) => ({ id: p.id, lote: p.batch, quando: p.send_at, destino: p.target_name || p.target, texto: p.text, midias: p.media.map((m) => m.name), status: p.status, erro: p.error }));
+        .map((p) => ({ id: p.id, lote: p.batch, quando: p.send_at, destino: p.target_name || p.target, formato: p.format || undefined, texto: p.text, midias: p.media.map((m) => m.name), status: p.status, erro: p.error, link: p.link || undefined }));
     case 'listar_lotes': return posts.batches(uid);
     case 'cancelar_programados': {
       const n = posts.cancel(uid, { ids: (a.ids || []).map(Number), batch: a.lote });

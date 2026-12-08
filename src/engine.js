@@ -10,6 +10,7 @@ const wa = require('./whatsapp');
 const { renderText } = require('./template');
 const posts = require('./posts');
 const media = require('./media');
+const social = require('./social');
 
 const TICK_MS = 15000;
 const randInt = (min, max) => min + Math.floor(Math.random() * (max - min + 1));
@@ -201,8 +202,9 @@ async function groupsCached(userId, st, client) {
 
 // manual: botão "Enviar agora" — manda na hora, sem limite de atraso, e devolve o erro para a tela.
 async function runPost(userId, p, st, { manual = false } = {}) {
-  const client = wa.get(userId);
   const label = `Programado de ${p.send_at.slice(8, 10)}/${p.send_at.slice(5, 7)} ${p.send_at.slice(11)} para ${p.target_name || p.target}`;
+  if (social.isSocial(p.target)) return runSocial(userId, p, st, label, manual);
+  const client = wa.get(userId);
   if (client.state !== 'ready' && manual) throw new Error('Conecte o WhatsApp antes de enviar');
   if (client.state !== 'ready') return warnOnce(userId, st, 'offline', 'error', `${label} está na hora, mas o WhatsApp não está conectado. Ele sai assim que conectar (até 6 h de atraso).`);
   const fail = (msg) => {
@@ -245,6 +247,30 @@ async function runPost(userId, p, st, { manual = false } = {}) {
     if (count >= 3) return fail(`falhou 3 vezes (${err.message}).`);
     st.postRetry.set(p.id, { count, at: Date.now() + 2 * 60000 });
     store.event(userId, 'warn', `${label} falhou (${err.message}). Tento de novo em 2 minutos.`);
+  }
+}
+
+// Post no Instagram/Facebook: não depende do WhatsApp.
+async function runSocial(userId, p, st, label, manual) {
+  const fail = (msg) => {
+    posts.markFailed(p.id, msg);
+    st.postRetry.delete(p.id);
+    store.event(userId, 'error', `${label} não saiu: ${msg}`);
+    if (manual) throw new Error(msg);
+  };
+  if (!manual && Date.now() - posts.parseWhen(p.send_at).getTime() > 6 * 3600000) return fail('passou mais de 6 h do horário (servidor fora do ar).');
+  try {
+    const r = await social.publish(userId, p);
+    posts.markSent(p.id, r.url);
+    st.postRetry.delete(p.id);
+    store.event(userId, 'ok', `${label}: publicado${manual ? ' agora (adiantado)' : ''}.`);
+  } catch (err) {
+    if (err.final) return fail(err.message);
+    if (manual) throw err;
+    const count = (st.postRetry.get(p.id)?.count || 0) + 1;
+    if (count >= 3) return fail(`falhou 3 vezes (${err.message}).`);
+    st.postRetry.set(p.id, { count, at: Date.now() + 5 * 60000 });
+    store.event(userId, 'warn', `${label} falhou (${err.message}). Tento de novo em 5 minutos.`);
   }
 }
 
@@ -334,7 +360,9 @@ async function tick(userId) {
 
     const due = schedules.find((s) => scheduleDue(s, now, today, st));
     if (due) return await runSchedule(userId, due, now, st);
-    const post = posts.dueList(userId).find((p) => !(st.postRetry.get(p.id)?.at > Date.now()));
+    // Posts das redes não esperam o WhatsApp: com ele desconectado, passam na frente.
+    const duePosts = posts.dueList(userId, 30).filter((p) => !(st.postRetry.get(p.id)?.at > Date.now()));
+    const post = duePosts.find((p) => client.state === 'ready' || social.isSocial(p.target)) || duePosts[0];
     if (post) return await runPost(userId, post, st);
 
     if (!cfg.autoOn) { st.nextAt = null; return; }

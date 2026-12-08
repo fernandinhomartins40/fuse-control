@@ -172,6 +172,7 @@
           <h1 id="h-scheds">Agendamentos</h1>
           <div class="head-actions">
             <a class="btn soft" href="#midias">Biblioteca de mídia</a>
+            <button id="btn-new-social" class="soft" type="button">Novo post nas redes</button>
             <button id="btn-import" class="primary" type="button">Importar lote</button>
           </div>
         </div>
@@ -465,6 +466,37 @@
         </section>
         <div class="dlg-actions"><button class="primary" type="submit">Salvar ajustes</button><span id="cfg-saved" class="note" aria-live="polite"></span></div>
       </form>
+
+      <section class="card social-card" aria-labelledby="h-social">
+        <div class="section-head"><h2 id="h-social">Instagram e Facebook</h2><a id="btn-social-connect" class="btn primary" href="/api/social/connect">Conectar com Facebook</a></div>
+        <p class="note">Posta no Instagram (feed, Reels, carrossel e story) e na sua Página do Facebook, na hora marcada, pelos programados, pelo lote ou pela IA.</p>
+        <ul id="social-accounts" class="plain-list"></ul>
+        <details id="social-setup">
+          <summary>Configurar o app da Meta (uma vez só)</summary>
+          <ol class="steps">
+            <li>Deixe o Instagram como <b>conta profissional</b> (Criador ou Empresa) e ligue ele à sua <b>Página do Facebook</b> (no Instagram: Configurações &gt; Central de Contas).</li>
+            <li>Em <a class="link" href="https://developers.facebook.com/apps" target="_blank" rel="noopener">developers.facebook.com/apps</a>, toque em <b>Criar app</b>. Escolha o caso de uso de gerenciar Página e conteúdo do Instagram (ou "Outro" &gt; tipo <b>Empresa</b>).</li>
+            <li>No app, adicione o produto <b>Login do Facebook</b> (ou Login do Facebook para Empresas). Em Configurações, cole em <b>URIs de redirecionamento do OAuth válidos</b>:<br><code id="social-redirect"></code> <button id="btn-copy-redirect" class="quiet" type="button">Copiar</button></li>
+            <li>Em Configurações do app &gt; Básico: coloque em <b>Domínios do app</b> <code id="social-domain"></code> e copie o <b>ID do app</b> e a <b>Chave secreta</b> para os campos abaixo.</li>
+            <li>Pode deixar o app em modo de desenvolvimento: como você é o administrador, ele funciona com as suas contas sem revisão da Meta.</li>
+            <li>Salve e toque em <b>Conectar com Facebook</b>. Marque a Página e a conta do Instagram e aceite todas as permissões.</li>
+          </ol>
+          <form id="form-social" class="row">
+            <div><label for="soc-app-id">ID do app</label><input id="soc-app-id" inputmode="numeric" autocomplete="off" required></div>
+            <div><label for="soc-secret">Chave secreta do app</label><input id="soc-secret" type="password" autocomplete="off"></div>
+            <div><label for="soc-config">ID da configuração (só no Login para Empresas)</label><input id="soc-config" inputmode="numeric" autocomplete="off" placeholder="opcional"></div>
+            <div class="dlg-actions"><button class="soft" type="submit">Salvar app</button></div>
+          </form>
+          <details>
+            <summary>O botão de conectar não funcionou? Colar um token</summary>
+            <p class="note">No <a class="link" href="https://developers.facebook.com/tools/explorer/" target="_blank" rel="noopener">Explorador da Graph API</a>, escolha o seu app, gere um token de usuário com as permissões <code>pages_show_list, pages_read_engagement, pages_manage_posts, instagram_basic, instagram_content_publish, business_management</code> e cole aqui.</p>
+            <form id="form-social-token" class="row">
+              <div><label for="soc-token">Token de acesso</label><input id="soc-token" type="password" autocomplete="off" required></div>
+              <div class="dlg-actions"><button class="soft" type="submit">Conectar com o token</button></div>
+            </form>
+          </details>
+        </details>
+      </section>
     </section>
   </main>
 

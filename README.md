@@ -64,6 +64,10 @@ Para cadastrar vários de uma vez, separe cada conteúdo com uma linha só com `
 
 Em **Agendamentos → Programados por data**, cada envio tem dia e hora certos, para um grupo ou uma pessoa, com texto e mídias (foto, vídeo, áudio, documento — até 100 MB cada, guardados no volume de dados da VPS, na **Biblioteca de mídia**). Crie em lote com **Importar lote**: um arquivo `.json` (exemplo em `public/exemplo-lote.json`) junto com os vídeos e fotos. O lote é validado inteiro antes; com erro, nada é gravado. Formato completo, API e MCP em **/guia.html** (link "Guia" no menu).
 
+### Instagram e Facebook
+
+Em **Ajustes → Instagram e Facebook**, informe o ID e a chave secreta do seu app da Meta e toque em **Conectar com Facebook** (ou cole um token do Explorador da Graph API). Ficam guardados os tokens das Páginas e as contas do Instagram profissional ligadas a elas. Programados com `"rede": "instagram"`/`"facebook"` (tela, lote, API ou MCP) são publicados pela Graph API na hora marcada, sem depender do WhatsApp; a Meta baixa as mídias por um link público assinado e temporário (`/pub/m/...`, 6 h).
+
 ### API e IA (MCP)
 
 Em **Ajustes → Chaves de API**, gere uma chave (`Authorization: Bearer zf_...`). Ela vale para a API (`/api/posts/batch`, `/api/media`, `/api/dashboard`...) e para o servidor **MCP** em `POST /mcp`, que dá a uma IA ferramentas para listar grupos, subir mídias, simular e agendar lotes, listar e cancelar programados. A chave não troca senha nem gera outras chaves.
@@ -90,6 +94,7 @@ src/whatsapp.js   Automação do WhatsApp Web (Playwright), um cliente por usuá
 src/engine.js     Motor de envio: agendamentos, ritmo das campanhas, aquecimento, pausas e respostas
 src/store.js      Campanhas, agendamentos, etiquetas, eventos e a migração da fila antiga para campanha
 src/posts.js      Envios programados por data e importação de lote (JSON)
+src/social.js     Instagram e Facebook pela Graph API (conexão, regras de cada rede, publicação)
 src/media.js      Biblioteca de mídia (upload, download por link com proteção SSRF)
 src/checker.js    WhatsApp verificador e fila da página Verificar
 src/apikeys.js    Chaves de API (hash SHA-256)

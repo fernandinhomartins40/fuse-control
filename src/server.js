@@ -15,6 +15,7 @@ const media = require('./media');
 const posts = require('./posts');
 const apikeys = require('./apikeys');
 const mcp = require('./mcp');
+const social = require('./social');
 
 const PORT = Number(process.env.PORT) || 3000;
 const UPLOAD_DIR = path.join(db.DATA_DIR, 'uploads');
@@ -110,6 +111,14 @@ app.post('/auth/google', wrap(async (req, res) => {
 app.post('/auth/logout', (req, res) => {
   auth.logout(req, res);
   res.json({ ok: true });
+});
+
+// Link público e temporário (assinado) de uma mídia, para a Meta baixar ao publicar no Instagram/Facebook.
+app.get('/pub/m/:token/:name', (req, res) => {
+  const t = social.verifyPublic(req.params.token);
+  const m = t && media.get(t.userId, t.mediaId);
+  if (!m) return res.status(404).end();
+  res.type(m.mime || 'application/octet-stream').sendFile(media.fullPath(t.userId, m));
 });
 
 // ---- Daqui para baixo tudo exige login e é isolado por usuário ----
@@ -549,6 +558,30 @@ const noKey = (req, res, next) => (req.viaKey ? res.status(403).json({ error: 'E
 app.get('/api/keys', noKey, (req, res) => res.json({ keys: apikeys.list(req.user.id) }));
 app.post('/api/keys', noKey, (req, res) => res.json(apikeys.create(req.user.id, req.body?.name)));
 app.delete('/api/keys/:id', noKey, (req, res) => res.json({ revoked: apikeys.revoke(req.user.id, Number(req.params.id)) }));
+
+// ---- Instagram e Facebook (app da Meta do próprio usuário) ----
+const baseUrl = (req) => `${req.protocol}://${req.get('host')}`;
+app.get('/api/social', (req, res) => res.json({ ...social.appOut(req.user.id), accounts: social.accounts(req.user.id), redirectUri: `${baseUrl(req)}/api/social/callback`, siteUrl: baseUrl(req) }));
+app.put('/api/social/app', noKey, (req, res) => {
+  try { res.json(social.saveApp(req.user.id, { ...req.body, baseUrl: baseUrl(req) })); } catch (err) { res.status(400).json({ error: err.message }); }
+});
+app.get('/api/social/connect', noKey, (req, res) => {
+  try { res.redirect(social.connectUrl(req.user.id, baseUrl(req))); } catch (err) { res.redirect('/?social_erro=' + encodeURIComponent(err.message) + '#ajustes'); }
+});
+app.get('/api/social/callback', async (req, res) => {
+  try {
+    if (req.query.error) throw new Error(req.query.error_description || 'Login cancelado');
+    const r = await social.finishConnect(req.user.id, { code: req.query.code, state: req.query.state });
+    res.redirect(`/?social_ok=${encodeURIComponent(`${r.pages} Página(s) e ${r.instagram} conta(s) do Instagram conectadas`)}#ajustes`);
+  } catch (err) {
+    res.redirect('/?social_erro=' + encodeURIComponent(err.message) + '#ajustes');
+  }
+});
+app.post('/api/social/token', noKey, wrap(async (req, res) => {
+  social.saveApp(req.user.id, { baseUrl: baseUrl(req) });
+  res.json(await social.importPages(req.user.id, req.body?.token || ''));
+}));
+app.delete('/api/social/accounts/:id', noKey, (req, res) => res.json({ removed: social.removeAccount(req.user.id, Number(req.params.id)) }));
 
 app.get('/api/history', (req, res) => res.json({ history: db.history(req.user.id) }));
 

@@ -3,6 +3,7 @@
 const db = require('./db');
 const media = require('./media');
 const { normalizePhone } = require('./phone');
+const social = require('./social');
 
 const sql = db.raw;
 sql.exec(`
@@ -23,6 +24,9 @@ sql.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_posts_due ON posts(user_id, status, send_at);
 `);
+// Redes sociais: target "ig:<id>" / "fb:<id>"; format "story" só no Instagram (vazio = post normal/reels).
+// link: endereço do post publicado na rede.
+for (const col of ['format', 'link']) if (!sql.prepare('PRAGMA table_info(posts)').all().some((c) => c.name === col)) sql.exec(`ALTER TABLE posts ADD COLUMN ${col} TEXT`);
 
 const pad = (n) => String(n).padStart(2, '0');
 const stamp = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -55,7 +59,8 @@ function findGroup(groups, ref) {
 
 /*
  Valida e cria um lote. Nada é gravado se houver erro.
- data: { lote?, padrao?: { grupo?, para?, midia_primeiro? }, envios: [{ quando, grupo? | para?, texto?, midias?: [], midia_primeiro? }] }
+ data: { lote?, padrao?: { grupo?, para?, rede?, conta?, formato?, midia_primeiro? },
+        envios: [{ quando, grupo? | para? | rede?/redes? (instagram, facebook) + conta?, formato? ("story"), texto?, midias?: [], midia_primeiro? }] }
  uploaded: Map nome -> item da biblioteca (arquivos enviados junto com o JSON)
  groups: lista de grupos do WhatsApp conectado, ou null se desconectado (aí o grupo é procurado pelo nome na hora do envio)
 */
@@ -82,20 +87,35 @@ async function importBatch(userId, data, { uploaded = new Map(), groups = null, 
     if (!when) { errors.push(`${n}: "quando" inválido (use "2026-12-09 08:00")`); continue; }
     if (when.getTime() < now - 10 * 60000) { errors.push(`${n}: ${stamp(when)} já passou`); continue; }
 
-    let target = null;
-    let targetName = null;
-    const groupRef = e.grupo ?? (e.para === undefined ? def.grupo : undefined);
-    const phoneRef = e.para ?? (groupRef === undefined ? def.para : undefined);
-    if (groupRef !== undefined && groupRef !== null && groupRef !== '') {
-      const g = findGroup(groups, groupRef);
-      if (g) { target = g.id; targetName = g.name; }
-      else if (groups) { errors.push(`${n}: não achei o grupo "${groupRef}" neste WhatsApp`); continue; }
-      else { targetName = String(groupRef); warnings.push(`${n}: WhatsApp desconectado, o grupo "${groupRef}" será procurado pelo nome na hora do envio`); }
-    } else if (phoneRef) {
-      target = normalizePhone(phoneRef);
-      if (!target) { errors.push(`${n}: telefone "${phoneRef}" inválido`); continue; }
-      targetName = e.nome || null;
-    } else { errors.push(`${n}: informe "grupo" ou "para" (ou um padrão em "padrao")`); continue; }
+    // Destinos: rede(s) social(is), grupo ou telefone.
+    const targets = [];
+    const redes = [].concat(e.redes ?? e.rede ?? (e.grupo === undefined && e.para === undefined ? def.redes ?? def.rede ?? [] : [])).map((r) => String(r).toLowerCase().trim()).filter(Boolean);
+    if (redes.length) {
+      let badNet = false;
+      for (const r of redes) {
+        const network = r === 'ig' ? 'instagram' : r === 'fb' ? 'facebook' : r;
+        if (!social.NET_LABEL[network]) { errors.push(`${n}: rede "${r}" desconhecida (use "instagram" ou "facebook")`); badNet = true; continue; }
+        try {
+          const acc = social.findAccount(userId, network, e.conta ?? def.conta);
+          targets.push({ network, target: `${social.PREFIX[network]}:${acc.ext_id}`, targetName: social.accountLabel(acc) });
+        } catch (err) { errors.push(`${n}: ${err.message}`); badNet = true; }
+      }
+      if (badNet) continue;
+    } else {
+      const groupRef = e.grupo ?? (e.para === undefined ? def.grupo : undefined);
+      const phoneRef = e.para ?? (groupRef === undefined ? def.para : undefined);
+      if (groupRef !== undefined && groupRef !== null && groupRef !== '') {
+        const g = findGroup(groups, groupRef);
+        if (g) targets.push({ target: g.id, targetName: g.name });
+        else if (groups) { errors.push(`${n}: não achei o grupo "${groupRef}" neste WhatsApp`); continue; }
+        else { targets.push({ target: null, targetName: String(groupRef) }); warnings.push(`${n}: WhatsApp desconectado, o grupo "${groupRef}" será procurado pelo nome na hora do envio`); }
+      } else if (phoneRef) {
+        const t = normalizePhone(phoneRef);
+        if (!t) { errors.push(`${n}: telefone "${phoneRef}" inválido`); continue; }
+        targets.push({ target: t, targetName: e.nome || null });
+      } else { errors.push(`${n}: informe "rede", "grupo" ou "para" (ou um padrão em "padrao")`); continue; }
+    }
+    const format = String(e.formato ?? def.formato ?? '').toLowerCase() === 'story' ? 'story' : null;
 
     const ids = [];
     let bad = false;
@@ -116,18 +136,24 @@ async function importBatch(userId, data, { uploaded = new Map(), groups = null, 
     const text = String(e.texto ?? '').slice(0, 4000);
     if (!text.trim() && !ids.length) { errors.push(`${n}: sem "texto" e sem "midias"`); continue; }
     const mediaFirst = (e.midia_primeiro ?? def.midia_primeiro) ? 1 : 0;
-    const key = `${target || targetName}|${stamp(when)}|${text}|${ids.join(',')}`;
-    if (rows.some((r) => r.key === key)) { warnings.push(`${n}: repetido no próprio lote, ignorado`); continue; }
-    const dup = sql.prepare("SELECT id FROM posts WHERE user_id = ? AND status = 'pending' AND COALESCE(target, target_name) = ? AND send_at = ? AND text = ? AND media_ids = ?")
-      .get(userId, target || targetName, stamp(when), text, ids.join(','));
-    if (dup) { warnings.push(`${n}: já estava programado (envio #${dup.id}), ignorado`); continue; }
-    rows.push({ key, target, targetName, sendAt: stamp(when), text, ids: ids.join(','), mediaFirst });
+    for (const t of targets) {
+      if (t.network) {
+        const why = dryRun && ids.includes(0) ? null : social.check(t.network, ids.map((id) => media.get(userId, id)), format, text);
+        if (why) { errors.push(`${n} (${t.targetName}): ${why}`); continue; }
+      }
+      const key = `${t.target || t.targetName}|${stamp(when)}|${text}|${ids.join(',')}|${format || ''}`;
+      if (rows.some((r) => r.key === key)) { warnings.push(`${n}: repetido no próprio lote, ignorado`); continue; }
+      const dup = sql.prepare("SELECT id FROM posts WHERE user_id = ? AND status = 'pending' AND COALESCE(target, target_name) = ? AND send_at = ? AND text = ? AND media_ids = ? AND COALESCE(format, '') = ?")
+        .get(userId, t.target || t.targetName, stamp(when), text, ids.join(','), format || '');
+      if (dup) { warnings.push(`${n}: já estava programado (envio #${dup.id}), ignorado`); continue; }
+      rows.push({ key, target: t.target, targetName: t.targetName, sendAt: stamp(when), text, ids: ids.join(','), mediaFirst, format });
+    }
   }
 
   if (errors.length) return { ok: false, batch, created: 0, errors, warnings };
   if (dryRun) return { ok: true, batch, created: rows.length, errors, warnings, dryRun: true };
-  const insert = sql.prepare('INSERT INTO posts (user_id, batch, target, target_name, send_at, text, media_ids, media_first) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-  const ids = sql.transaction(() => rows.map((r) => insert.run(userId, batch, r.target, r.targetName, r.sendAt, r.text, r.ids, r.mediaFirst).lastInsertRowid))();
+  const insert = sql.prepare('INSERT INTO posts (user_id, batch, target, target_name, send_at, text, media_ids, media_first, format) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  const ids = sql.transaction(() => rows.map((r) => insert.run(userId, batch, r.target, r.targetName, r.sendAt, r.text, r.ids, r.mediaFirst, r.format).lastInsertRowid))();
   return { ok: true, batch, created: ids.length, ids, errors, warnings };
 }
 
@@ -160,7 +186,7 @@ function retry(userId, id, sendAt) {
 
 const dueList = (userId, limit = 10) => sql.prepare("SELECT * FROM posts WHERE user_id = ? AND status = 'pending' AND send_at <= ? ORDER BY send_at, id LIMIT ?").all(userId, stamp(new Date()), limit);
 const pendingCount = (userId) => sql.prepare("SELECT COUNT(*) AS n FROM posts WHERE user_id = ? AND status = 'pending'").get(userId).n;
-const markSent = (id) => sql.prepare("UPDATE posts SET status = 'sent', error = NULL, sent_at = datetime('now', 'localtime') WHERE id = ?").run(id);
+const markSent = (id, link = null) => sql.prepare("UPDATE posts SET status = 'sent', error = NULL, link = ?, sent_at = datetime('now', 'localtime') WHERE id = ?").run(link, id);
 const markFailed = (id, error) => sql.prepare("UPDATE posts SET status = 'failed', error = ? WHERE id = ?").run(String(error).slice(0, 300), id);
 const setTarget = (id, target, name) => sql.prepare('UPDATE posts SET target = ?, target_name = ? WHERE id = ?').run(target, name, id);
 const today = (userId) => list(userId, { from: stamp(new Date()).slice(0, 10), to: stamp(new Date()).slice(0, 10) });

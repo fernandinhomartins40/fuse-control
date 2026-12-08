@@ -101,7 +101,7 @@ function route() {
   if (view === 'midias') loadMediaPage(arg ? Number(arg) : null);
   if (view === 'contatos') loadContacts();
   if (view === 'verificar') loadVerify();
-  if (view === 'ajustes') { loadSettings(); loadKeys(); }
+  if (view === 'ajustes') { loadSettings(); loadKeys(); loadSocial(); }
   window.scrollTo(0, 0);
 }
 window.onhashchange = route;
@@ -1009,7 +1009,10 @@ function mediaBubble(m, meta) {
   if (m.kind === 'audio') return `<div class="wa-msg wa-audio"><span class="play-sm" aria-hidden="true"></span><span class="wave" aria-hidden="true"></span><small>${esc(m.name)}</small>${meta}</div>`;
   return `<div class="wa-msg wa-doc"><span class="doc-ico" aria-hidden="true">${esc((m.name.split('.').pop() || 'doc').toUpperCase())}</span><span><b>${esc(m.name)}</b><small>${fmtSize(m.size)}</small></span>${meta}</div>`;
 }
+const NET = { ig: 'Instagram', fb: 'Facebook' };
 function postCard(p) {
+  const net = NET[String(p.target || '').split(':')[0]];
+  if (net) return socialCard(p, net);
   const isGroup = !p.target || p.target.endsWith('@g.us');
   const who = p.target_name || (p.target ? formatPhone(p.target) : '');
   const hour = Number(p.send_at.slice(11, 13));
@@ -1033,8 +1036,35 @@ function postCard(p) {
     <footer>
       ${p.media.map((m) => `<a class="media-chip" href="#midias/${m.id}" title="Ver na biblioteca">${esc(KIND_LABEL[m.kind] || 'Arquivo')}: ${esc(m.name)}</a>`).join('')}
       <span class="spacer"></span>
-      ${p.status === 'pending' ? `<button class="soft" data-send-post="${p.id}">Enviar agora</button><button class="quiet danger" data-cancel-post="${p.id}">Cancelar</button>` : ''}
-      ${p.status === 'failed' || p.status === 'canceled' ? `<button class="quiet" data-retry-post="${p.id}">Programar de novo</button>` : ''}
+      ${postActions(p)}
+    </footer>
+  </article>`;
+}
+function postActions(p) {
+  return `${p.status === 'pending' ? `<button class="soft" data-send-post="${p.id}">${p.target?.includes(':') ? 'Publicar agora' : 'Enviar agora'}</button><button class="quiet danger" data-cancel-post="${p.id}">Cancelar</button>` : ''}
+      ${p.status === 'failed' || p.status === 'canceled' ? `<button class="quiet" data-retry-post="${p.id}">Programar de novo</button>` : ''}`;
+}
+// Post de rede social: como vai aparecer no feed (mídia em cima, legenda embaixo).
+function socialCard(p, net) {
+  const time = p.send_at.slice(11);
+  const first = p.media[0];
+  const kind = p.format === 'story' ? 'Story' : first?.kind === 'video' ? (net === 'Instagram' ? 'Reels' : 'Vídeo') : p.media.length > 1 ? (net === 'Instagram' ? 'Carrossel' : `${p.media.length} fotos`) : first ? 'Foto' : 'Texto';
+  const shot = first ? (first.kind === 'video' ? `<video src="${esc(first.url)}#t=0.5" preload="metadata" muted playsinline></video><span class="play" aria-hidden="true"></span>` : `<img src="${esc(first.url)}" alt="${esc(first.name)}" loading="lazy">`) : '';
+  return `<article class="post-card social ${net === 'Instagram' ? 'ig' : 'fb'} ${p.status}">
+    <header>
+      <b class="post-time">${esc(time)}</b>
+      <span class="post-avatar net" aria-hidden="true">${net === 'Instagram' ? 'IG' : 'f'}</span>
+      <span class="post-who"><b>${esc(String(p.target_name || net).replace(/ \((Instagram|Facebook)\)$/, ''))}</b><small>${esc(net)} · ${esc(kind)}${p.batch ? ` · ${esc(p.batch)}` : ''}</small></span>
+      <span class="pill ${p.status === 'sent' ? 'ok' : p.status === 'pending' ? 'active' : 'paused'}">${p.status === 'sent' ? 'Publicado' : POST_LABEL[p.status]}</span>
+    </header>
+    ${shot ? `<div class="social-shot ${p.format === 'story' ? 'story' : ''}">${shot}${p.media.length > 1 ? `<span class="count">1/${p.media.length}</span>` : ''}</div>` : ''}
+    ${p.text.trim() ? `<p class="social-caption">${esc(renderTemplate(p.text, null, Number(p.send_at.slice(11, 13))))}</p>` : ''}
+    ${p.error ? `<p class="err post-err">${esc(p.error)}</p>` : ''}
+    <footer>
+      ${p.link ? `<a class="link" href="${esc(p.link)}" target="_blank" rel="noopener">Ver no ${esc(net)}</a>` : ''}
+      ${p.media.map((m) => `<a class="media-chip" href="#midias/${m.id}" title="Ver na biblioteca">${esc(KIND_LABEL[m.kind] || 'Arquivo')}: ${esc(m.name)}</a>`).join('')}
+      <span class="spacer"></span>
+      ${postActions(p)}
     </footer>
   </article>`;
 }
@@ -1070,10 +1100,11 @@ $('post-batch').onchange = loadPosts;
 $('posts').onclick = async (e) => {
   const sendNow = e.target.closest('[data-send-post]');
   if (sendNow) {
-    if (!(await confirmBox('Enviar agora', 'Mandar este envio agora, antes do horário?', 'Enviar agora'))) return;
+    const label = sendNow.textContent;
+    if (!(await confirmBox(label, 'Fazer agora, antes do horário? Vídeo nas redes pode levar alguns minutos.', label))) return;
     sendNow.disabled = true;
     sendNow.textContent = 'Enviando...';
-    try { await send(`/api/posts/${sendNow.dataset.sendPost}/send-now`, 'POST'); toast('✅ Enviado'); } catch (err) { toast(err.message, true); }
+    try { await send(`/api/posts/${sendNow.dataset.sendPost}/send-now`, 'POST'); toast(label === 'Publicar agora' ? '✅ Publicado' : '✅ Enviado'); } catch (err) { toast(err.message, true); }
     return loadPosts();
   }
   const c = e.target.closest('[data-cancel-post]');
@@ -1330,6 +1361,89 @@ const viewMedia = $('view-midias');
 viewMedia.addEventListener('dragover', (e) => { e.preventDefault(); $('media-drop').classList.add('over'); });
 viewMedia.addEventListener('dragleave', (e) => { if (!viewMedia.contains(e.relatedTarget)) $('media-drop').classList.remove('over'); });
 viewMedia.addEventListener('drop', (e) => { e.preventDefault(); $('media-drop').classList.remove('over'); uploadFiles(e.dataTransfer.files); });
+
+// ---- Instagram e Facebook ----
+let socialAccounts = [];
+async function loadSocial() {
+  const r = await api('/api/social');
+  socialAccounts = r.accounts;
+  $('social-redirect').textContent = r.redirectUri;
+  $('social-domain').textContent = new URL(r.siteUrl).hostname;
+  $('soc-app-id').value = r.appId;
+  $('soc-secret').value = '';
+  $('soc-secret').placeholder = r.hasSecret ? 'Guardada (deixe vazio para manter)' : '32 letras e números';
+  $('soc-config').value = r.configId;
+  $('btn-social-connect').hidden = !(r.appId && r.hasSecret);
+  $('social-setup').open = !r.accounts.length;
+  $('social-accounts').innerHTML = r.accounts.length ? r.accounts.map((a) => `<li><span class="post-avatar net ${a.network === 'instagram' ? 'ig' : 'fb'}" aria-hidden="true">${a.picture ? `<img src="${esc(a.picture)}" alt="">` : a.network === 'instagram' ? 'IG' : 'f'}</span><span><b>${esc(a.username ? '@' + a.username : a.name)}</b><small>${a.network === 'instagram' ? `Instagram · ligado à Página ${esc(socialAccounts.find((x) => x.network === 'facebook' && x.ext_id === a.page_id)?.name || '')}` : 'Página do Facebook'}</small></span><button class="quiet danger" type="button" data-unlink="${a.id}">Desconectar</button></li>`).join('')
+    : '<li class="empty-line">Nenhuma conta conectada.</li>';
+}
+$('form-social').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    await send('/api/social/app', 'PUT', { appId: $('soc-app-id').value, appSecret: $('soc-secret').value, configId: $('soc-config').value });
+    toast('App da Meta salvo. Agora toque em "Conectar com Facebook".');
+    loadSocial();
+  } catch (err) { toast(err.message, true); }
+};
+$('form-social-token').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const r = await send('/api/social/token', 'POST', { token: $('soc-token').value });
+    $('soc-token').value = '';
+    toast(`${r.pages} Página(s) e ${r.instagram} Instagram conectados`);
+    loadSocial();
+  } catch (err) { toast(err.message, true); }
+};
+$('btn-copy-redirect').onclick = () => navigator.clipboard.writeText($('social-redirect').textContent).then(() => toast('Endereço copiado'));
+$('social-accounts').onclick = async (e) => {
+  const b = e.target.closest('[data-unlink]');
+  if (!b) return;
+  if (!(await confirmBox('Desconectar conta', 'Desconectar esta conta? Os posts programados para ela vão falhar até você conectar de novo.', 'Desconectar'))) return;
+  await send('/api/social/accounts/' + b.dataset.unlink, 'DELETE');
+  loadSocial();
+};
+// Volta do login do Facebook: /?social_ok=... ou /?social_erro=...
+{
+  const q = new URLSearchParams(location.search);
+  if (q.has('social_ok') || q.has('social_erro')) {
+    setTimeout(() => toast(q.get('social_ok') || 'Não conectou: ' + q.get('social_erro'), !q.has('social_ok')), 300);
+    history.replaceState(null, '', location.pathname + location.hash);
+  }
+}
+// Novo post: escolhe contas, dia e hora, legenda e mídias da biblioteca.
+$('btn-new-social').onclick = async () => {
+  const [{ accounts }, { media: all }] = await Promise.all([api('/api/social'), api('/api/media')]);
+  if (!accounts.length) { location.hash = 'ajustes'; return toast('Conecte o Instagram ou o Facebook primeiro', true); }
+  const opts = all.filter((m) => m.kind === 'image' || m.kind === 'video');
+  const d = new Date(Date.now() + 15 * 60000);
+  const def = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const pending = ask('Novo post nas redes', `
+    <fieldset class="pick-accounts"><legend>Onde publicar</legend>${accounts.map((a) => `<label class="check"><input type="checkbox" name="acc" value="${a.id}" checked> ${esc(a.label)}</label>`).join('')}</fieldset>
+    <div class="row">
+      <div><label for="sp-when">Quando</label><input id="sp-when" name="when" type="datetime-local" value="${def}" required></div>
+      <div><label for="sp-format">Formato</label><select id="sp-format" name="format"><option value="">Post (vídeo vira Reels)</option><option value="story">Story (só Instagram)</option></select></div>
+    </div>
+    <label for="sp-text">Legenda</label><textarea id="sp-text" name="text" rows="4" maxlength="2200"></textarea>
+    <p class="note">Mídias na ordem da biblioteca (até 10 viram carrossel). Instagram: foto em JPG, vídeo em MP4.</p>
+    <input type="search" id="pick-search" placeholder="Buscar pelo nome" autocomplete="off">
+    <div class="pick-grid">${opts.map((m) => `<label class="pick" data-name="${esc(m.name.toLowerCase())}"><input type="checkbox" name="media" value="${m.id}"><span class="cm-thumb ${m.kind}">${mediaThumb(m)}</span><small>${esc(m.name)}</small></label>`).join('') || '<p class="note">A biblioteca não tem fotos nem vídeos. Suba em Mídias.</p>'}</div>`, 'Programar');
+  $('pick-search').oninput = (ev) => {
+    const q = ev.target.value.trim().toLowerCase();
+    document.querySelectorAll('#ask-body .pick').forEach((el) => (el.hidden = q && !el.dataset.name.includes(q)));
+  };
+  const r = await pending;
+  if (!r) return;
+  const chosen = accounts.filter((a) => r.all('acc').includes(String(a.id)));
+  if (!chosen.length) return toast('Escolha pelo menos uma conta', true);
+  const envios = chosen.map((a) => ({ quando: r.when.replace('T', ' '), rede: a.network, conta: a.ext_id, texto: r.text, midias: r.all('media').map((id) => '#' + id), formato: r.format || undefined }));
+  try {
+    const res = await send('/api/posts/batch', 'POST', { lote: 'Redes sociais', envios });
+    toast(`${res.created} post(s) programado(s)`);
+    postFilter = 'pending';
+    loadPosts();
+  } catch (err) { toast(err.message, true); }
+};
 
 // ---- Chaves de API ----
 async function loadKeys() {

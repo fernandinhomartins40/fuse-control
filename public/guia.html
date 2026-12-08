@@ -37,7 +37,7 @@
     <p class="lead">Tudo o que dá para fazer, sem precisar perguntar para ninguém.</p>
     <nav class="toc" aria-label="Neste guia">
       <a href="#visao">Visão geral</a><a href="#lote">Lote de envios</a><a href="#midia">Mídias</a><a href="#recorrentes">Recorrentes</a>
-      <a href="#campanhas">Campanhas</a><a href="#verificar">Verificar números</a><a href="#api">API</a><a href="#mcp">IA (MCP)</a>
+      <a href="#redes">Instagram e Facebook</a><a href="#campanhas">Campanhas</a><a href="#verificar">Verificar números</a><a href="#api">API</a><a href="#mcp">IA (MCP)</a>
     </nav>
 
     <h2 id="visao">Visão geral</h2>
@@ -96,6 +96,17 @@
 
     <h2 id="recorrentes">Recorrentes</h2>
     <p>Para algo que sai sempre no mesmo horário (ex.: todo dia às 8h), crie um <b>recorrente</b> e cadastre a lista de conteúdos. A cada dia sai o próximo da lista. Também pode ser "sempre a mesma mensagem" ou "recomeça quando acabar". Para muitos conteúdos de uma vez, separe cada um com uma linha só com <code>---</code>.</p>
+
+    <h2 id="redes">Instagram e Facebook</h2>
+    <p>Conecte em <b>Ajustes → Instagram e Facebook</b> (os passos para criar o app da Meta estão lá). O Instagram precisa ser <b>conta profissional</b> ligada a uma <b>Página do Facebook</b>. Depois, programe pelo botão <b>Novo post nas redes</b>, pelo lote ou pela IA. No lote, use <code>"rede"</code> no lugar de <code>"grupo"</code>/<code>"para"</code>:</p>
+<pre>{ "quando": "2026-12-09 18:00", "redes": ["instagram", "facebook"], "texto": "Questão do dia!", "midias": ["questao-09.mp4"] }
+{ "quando": "2026-12-09 20:00", "rede": "instagram", "formato": "story", "midias": ["resposta-09.jpg"] }</pre>
+    <ul>
+      <li><code>rede</code>: <code>"instagram"</code> ou <code>"facebook"</code>; <code>redes</code> cria um post em cada. <code>conta</code> (<code>"@usuario"</code> ou nome da Página) só se houver mais de uma conectada.</li>
+      <li>Instagram: 1 foto = post, 1 vídeo = Reels, 2 a 10 mídias = carrossel, <code>"formato": "story"</code> = story. Precisa de mídia; foto só <b>JPG</b>, vídeo <b>MP4/MOV</b>; legenda até 2200 caracteres.</li>
+      <li>Facebook (Página): texto sozinho, 1 a 10 fotos, ou 1 vídeo sem fotos junto.</li>
+      <li>O texto vira a legenda e aceita <code>{periodo}</code>. Depois de publicado, o cartão mostra o link "Ver no Instagram".</li>
+    </ul>
 
     <h2 id="campanhas">Campanhas e proteção do número</h2>
     <p>Campanhas mandam para contatos, poucas por dia (padrão 30), só em horário comercial e espalhadas. O sistema começa devagar (aquecimento), dá prioridade a quem já conversou com você e pausa sozinho quando o WhatsApp reclama (código 463). Quem responde "sair" deixa de receber. Ajuste em <b>Ajustes</b>.</p>

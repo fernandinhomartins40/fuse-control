@@ -11,10 +11,17 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <a class="skip" href="#stage">Pular para o envio</a>
+  <a class="skip" href="#main">Pular para o conteúdo</a>
 
   <header class="topbar">
     <span class="logo">zapfuse</span>
+    <nav class="nav" aria-label="Seções">
+      <a href="#hoje" data-view="hoje">Hoje</a>
+      <a href="#campanhas" data-view="campanhas">Campanhas</a>
+      <a href="#agendamentos" data-view="agendamentos">Agendamentos</a>
+      <a href="#contatos" data-view="contatos">Contatos</a>
+      <a href="#ajustes" data-view="ajustes">Ajustes</a>
+    </nav>
     <div class="top-actions">
       <button id="badge" class="status-chip" type="button" aria-haspopup="dialog" title="Conexão com o WhatsApp">...</button>
       <span id="user" class="user"><img id="user-pic" alt="" hidden><span id="user-name"></span></span>
@@ -23,127 +30,287 @@
     </div>
   </header>
 
-  <main class="layout">
-    <section class="composer" aria-labelledby="h-msg">
-      <div class="section-head">
-        <h2 id="h-msg">Sua mensagem</h2>
-        <span id="text-saved" class="saved" aria-live="polite"></span>
-      </div>
-      <label for="text" class="sr-only">Texto da mensagem</label>
-      <textarea id="text" rows="8" placeholder="{periodo}, {nome}! Tudo bem?"></textarea>
-      <div class="chips" id="var-chips" role="group" aria-label="Inserir no texto">
-        <button type="button" class="chip" data-var="{periodo}">Bom dia / Boa tarde</button>
-        <button type="button" class="chip" data-var="{nome}">Primeiro nome</button>
-        <button type="button" class="chip" data-var="{nome_completo}">Nome completo</button>
-      </div>
-
-      <h3 class="sub">Imagem <span class="opt">opcional</span></h3>
-      <div id="image-box" class="image-box">
-        <img id="image-preview" alt="Imagem que vai junto com a mensagem" hidden>
-        <p id="no-image">Nenhuma imagem. A mensagem vai só com texto.</p>
-        <div class="image-actions">
-          <input type="file" id="image-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
-          <button id="btn-pick-image" class="soft" type="button">Escolher imagem</button>
-          <button id="btn-remove-image" class="soft danger" type="button" hidden>Remover</button>
-        </div>
-      </div>
-
-      <label for="order" class="sub">O que vai primeiro</label>
-      <select id="order">
-        <option value="text_first">Texto, depois a imagem</option>
-        <option value="image_first">Imagem, depois o texto</option>
-      </select>
-    </section>
-
-    <section class="stage" id="stage" aria-labelledby="stage-label">
-      <div class="stage-info">
-        <div class="stage-top">
-          <p id="stage-label" class="stage-label">Próximo da fila</p>
-          <p id="next-info" class="stage-count"></p>
-        </div>
-        <div id="preview" class="stage-body" hidden>
-          <p id="stage-name" class="stage-name"></p>
-          <p id="preview-to" class="stage-phone"></p>
-          <p id="preview-warn" class="stage-warn" hidden>Este número está sem nome: a mensagem vai sem o nome.</p>
-        </div>
-        <p id="stage-empty" class="stage-empty" hidden>Fila vazia. Adicione contatos ou comece uma nova rodada com quem já recebeu.</p>
-
-        <div class="stage-actions">
-          <button id="btn-next" class="send" type="button">Enviar</button>
-          <button id="btn-skip-next" class="skip-btn" type="button">Pular</button>
-        </div>
-
-        <div class="auto" id="auto-box">
-          <div class="auto-row">
-            <button id="btn-auto" class="auto-btn" type="button" aria-pressed="false">Enviar toda a fila sozinho</button>
-            <span class="auto-range">
-              espera de
-              <label class="sr-only" for="auto-min">Espera mínima em segundos</label>
-              <input id="auto-min" type="number" min="5" max="600" value="15" inputmode="numeric">
-              a
-              <label class="sr-only" for="auto-max">Espera máxima em segundos</label>
-              <input id="auto-max" type="number" min="5" max="900" value="60" inputmode="numeric">
-              s
-            </span>
+  <main id="main" class="main">
+    <!-- ================= HOJE ================= -->
+    <section id="view-hoje" class="view" aria-labelledby="h-today">
+      <div class="today-hero" id="today-hero">
+        <div class="hero-main">
+          <p class="hero-health"><span id="health-dot" class="health-dot"></span><span id="health-text">Carregando...</span></p>
+          <h1 id="h-today" class="hero-count"><span id="today-sent">0</span><span class="hero-of"> de <span id="today-limit">0</span></span></h1>
+          <p class="hero-label">mensagens de campanha enviadas hoje</p>
+          <p id="today-next" class="hero-next"></p>
+          <div class="hero-actions">
+            <button id="btn-auto" class="send" type="button" aria-pressed="false">Ligar envio automático</button>
+            <button id="btn-resume" class="auto-btn" type="button" hidden>Retomar agora</button>
           </div>
-          <p id="auto-info" class="auto-info" aria-live="polite">Cada espera é sorteada nesse intervalo, com uma pausa maior de vez em quando.</p>
+          <p id="warmup-note" class="hero-note"></p>
         </div>
-
-        <div class="progress" aria-hidden="true"><span id="progress-bar"></span></div>
-        <div class="counts">
-          <span><b id="c-sent">0</b> enviados</span>
-          <span><b id="c-pending">0</b> na fila</span>
-          <span><b id="c-failed">0</b> com falha</span>
-        </div>
+        <ol id="today-windows" class="windows" aria-label="Envios por período"></ol>
       </div>
 
-      <div class="phone" role="img" aria-label="Como a conversa vai aparecer no WhatsApp">
-        <div class="phone-screen">
-          <div class="wa-status"><span id="wa-clock">9:41</span><span class="wa-island"></span><span class="wa-icons"></span></div>
-          <div class="wa-head">
-            <span class="wa-back" aria-hidden="true"></span>
-            <span class="wa-avatar" id="wa-avatar">?</span>
-            <span class="wa-who"><b id="wa-name">Próximo contato</b><small>online</small></span>
-          </div>
-          <div class="wa-chat" id="wa-chat"></div>
-          <div class="wa-input"><span>Mensagem</span><i aria-hidden="true"></i></div>
-        </div>
+      <div class="today-grid">
+        <section class="card" aria-labelledby="h-sched-today">
+          <div class="section-head"><h2 id="h-sched-today">Agendamentos de hoje</h2><a class="link" href="#agendamentos">Ver todos</a></div>
+          <ul id="today-schedules" class="plain-list"></ul>
+        </section>
+        <section class="card" aria-labelledby="h-camp-today">
+          <div class="section-head"><h2 id="h-camp-today">Campanhas ativas</h2><a class="link" href="#campanhas">Ver todas</a></div>
+          <ul id="today-campaigns" class="plain-list"></ul>
+        </section>
+        <section class="card wide-card" aria-labelledby="h-events">
+          <div class="section-head"><h2 id="h-events">O que aconteceu</h2></div>
+          <ol id="events" class="events"></ol>
+        </section>
       </div>
     </section>
 
-    <section class="list" aria-labelledby="h-list">
-      <div class="section-head">
-        <h2 id="h-list">Contatos</h2>
+    <!-- ================= CAMPANHAS ================= -->
+    <section id="view-campanhas" class="view" aria-labelledby="h-camps" hidden>
+      <div id="campaign-list-view">
+        <div class="view-head">
+          <h1 id="h-camps">Campanhas</h1>
+          <button id="btn-new-campaign" class="primary" type="button">Nova campanha</button>
+        </div>
+        <p class="lead">Cada campanha tem a sua mensagem e a sua lista. Só as <b>ativas</b> são enviadas, todas juntas respeitando o limite do dia.</p>
+        <div id="campaigns" class="cards"></div>
+      </div>
+
+      <div id="campaign-editor" hidden>
+        <div class="view-head">
+          <button id="btn-camp-back" class="quiet" type="button">‹ Campanhas</button>
+          <div class="head-actions">
+            <span id="camp-status" class="pill"></span>
+            <button id="btn-camp-toggle" class="primary" type="button">Ativar</button>
+            <button id="btn-camp-delete" class="quiet danger" type="button">Apagar campanha</button>
+          </div>
+        </div>
+        <div class="editor-grid">
+          <section class="card" aria-label="Mensagem da campanha">
+            <label for="camp-name" class="sub first">Nome da campanha</label>
+            <input id="camp-name" type="text" maxlength="80">
+            <div class="section-head spaced">
+              <label for="camp-text" class="sub flat">Mensagem</label>
+              <span id="camp-saved" class="saved" aria-live="polite"></span>
+            </div>
+            <textarea id="camp-text" rows="8" placeholder="{periodo}, {nome}! Tudo bem?"></textarea>
+            <div class="chips" id="var-chips" role="group" aria-label="Inserir no texto">
+              <button type="button" class="chip" data-var="{periodo}">Bom dia / Boa tarde</button>
+              <button type="button" class="chip" data-var="{nome}">Primeiro nome</button>
+              <button type="button" class="chip" data-var="{nome_completo}">Nome completo</button>
+            </div>
+            <h3 class="sub">Imagem <span class="opt">opcional</span></h3>
+            <div class="image-box">
+              <img id="camp-image" alt="Imagem da campanha" hidden>
+              <p id="camp-no-image">Nenhuma imagem. Vai só o texto.</p>
+              <div class="image-actions">
+                <input type="file" id="camp-image-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+                <button id="btn-camp-pick" class="soft" type="button">Escolher imagem</button>
+                <button id="btn-camp-remove" class="soft danger" type="button" hidden>Remover</button>
+              </div>
+            </div>
+            <label for="camp-order" class="sub">O que vai primeiro</label>
+            <select id="camp-order">
+              <option value="0">Texto, depois a imagem</option>
+              <option value="1">Imagem, depois o texto</option>
+            </select>
+          </section>
+
+          <div class="phone" role="img" aria-label="Como a mensagem vai aparecer no WhatsApp">
+            <div class="phone-screen">
+              <div class="wa-status"><span id="wa-clock">9:41</span><span class="wa-island"></span><span class="wa-icons"></span></div>
+              <div class="wa-head">
+                <span class="wa-back" aria-hidden="true"></span>
+                <span class="wa-avatar" id="wa-avatar">?</span>
+                <span class="wa-who"><b id="wa-name">Contato</b><small>online</small></span>
+              </div>
+              <div class="wa-chat" id="wa-chat"></div>
+              <div class="wa-input"><span>Mensagem</span><i aria-hidden="true"></i></div>
+            </div>
+          </div>
+        </div>
+
+        <section class="card" aria-labelledby="h-audience">
+          <div class="section-head">
+            <h2 id="h-audience">Quem recebe</h2>
+            <div class="head-actions">
+              <button id="btn-aud-tags" class="soft" type="button">Adicionar por etiqueta</button>
+              <button id="btn-aud-paste" class="soft" type="button">Colar números</button>
+            </div>
+          </div>
+          <p id="camp-counts" class="counts-line"></p>
+          <div class="list-tools">
+            <div class="tabs" id="item-tabs" role="tablist" aria-label="Filtrar">
+              <button data-status="pending" class="active" role="tab">Na fila</button>
+              <button data-status="sent" role="tab">Enviados</button>
+              <button data-status="failed" role="tab">Falhas</button>
+              <button data-status="all" role="tab">Todos</button>
+            </div>
+            <label for="item-search" class="sr-only">Buscar</label>
+            <input id="item-search" type="search" placeholder="Buscar por nome ou número" autocomplete="off">
+          </div>
+          <div class="batch-bar">
+            <label class="check"><input type="checkbox" id="items-all"> Marcar todos visíveis</label>
+            <span><b id="items-selected">0</b> marcado(s)</span>
+            <button id="btn-items-reset" class="soft" type="button" disabled>Voltar para a fila</button>
+            <button id="btn-items-remove" class="quiet danger" type="button" disabled>Tirar da campanha</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th class="select-col"><span class="sr-only">Marcar</span></th><th>Contato</th><th>Situação</th><th>Enviado em</th><th><span class="sr-only">Ações</span></th></tr></thead>
+              <tbody id="item-rows"></tbody>
+            </table>
+            <p id="items-empty" class="empty" hidden>Ninguém aqui.</p>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ================= AGENDAMENTOS ================= -->
+    <section id="view-agendamentos" class="view" aria-labelledby="h-scheds" hidden>
+      <div id="schedule-list-view">
+        <div class="view-head">
+          <h1 id="h-scheds">Agendamentos</h1>
+          <button id="btn-new-schedule" class="primary" type="button">Novo agendamento</button>
+        </div>
+        <p class="lead">Mensagens que saem sozinhas no dia e na hora marcados, para um grupo ou uma pessoa. Ex.: questões às 8h e respostas às 20h.</p>
+        <div id="schedules" class="cards"></div>
+      </div>
+
+      <div id="schedule-editor" hidden>
+        <div class="view-head">
+          <button id="btn-sched-back" class="quiet" type="button">‹ Agendamentos</button>
+          <div class="head-actions">
+            <button id="btn-sched-run" class="soft" type="button">Enviar o próximo agora</button>
+            <button id="btn-sched-delete" class="quiet danger" type="button">Apagar</button>
+          </div>
+        </div>
+        <div class="editor-grid sched-grid">
+          <form id="form-schedule" class="card" aria-label="Quando e para quem">
+            <label for="s-name" class="sub first">Nome</label>
+            <input id="s-name" name="name" type="text" maxlength="80" placeholder="Questões do Fuse à Prova" required>
+            <fieldset class="seg">
+              <legend class="sub">Para quem</legend>
+              <label class="check"><input type="radio" name="kind" value="group" checked> Um grupo</label>
+              <label class="check"><input type="radio" name="kind" value="person"> Uma pessoa</label>
+            </fieldset>
+            <div id="s-group-box">
+              <div class="row">
+                <select id="s-group" aria-label="Grupo"><option value="">Carregue os grupos</option></select>
+                <button id="btn-s-groups" class="soft" type="button">Carregar grupos</button>
+              </div>
+            </div>
+            <div id="s-person-box" hidden>
+              <input id="s-phone" type="text" inputmode="tel" placeholder="Número com DDD, ex.: 11 99999-8888" aria-label="Número da pessoa">
+            </div>
+            <div class="row">
+              <div><label for="s-time" class="sub">Horário</label><input id="s-time" type="time" required></div>
+              <div><label for="s-mode" class="sub">Conteúdo</label>
+                <select id="s-mode">
+                  <option value="sequence">Um diferente por dia, em ordem</option>
+                  <option value="loop">Um por dia, recomeça quando acabar</option>
+                  <option value="fixed">Sempre a mesma mensagem</option>
+                </select>
+              </div>
+            </div>
+            <fieldset class="days" id="s-days">
+              <legend class="sub">Dias</legend>
+            </fieldset>
+            <label class="check"><input type="checkbox" id="s-active" checked> Ativo</label>
+            <div class="dlg-actions"><button class="primary" type="submit">Salvar</button><span id="s-saved" class="note" aria-live="polite"></span></div>
+          </form>
+
+          <section class="card" aria-labelledby="h-contents">
+            <div class="section-head"><h2 id="h-contents">Conteúdos</h2><span id="s-content-count" class="note"></span></div>
+            <p id="s-contents-hint" class="note">Salve o agendamento para cadastrar os conteúdos.</p>
+            <ol id="s-contents" class="contents"></ol>
+            <form id="form-content" class="add-content" hidden>
+              <label for="c-text" class="sub">Novo conteúdo</label>
+              <textarea id="c-text" name="text" rows="5" placeholder="Questão 1: ..."></textarea>
+              <div class="row">
+                <input type="file" id="c-image" name="image" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="Imagem (opcional)">
+                <button class="primary" type="submit">Adicionar</button>
+              </div>
+              <p class="note">Dica: para várias de uma vez, separe cada conteúdo com uma linha só com <b>---</b>.</p>
+            </form>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= CONTATOS ================= -->
+    <section id="view-contatos" class="view" aria-labelledby="h-contacts" hidden>
+      <div class="view-head">
+        <h1 id="h-contacts">Contatos</h1>
         <button id="btn-open-add" class="primary" type="button">Adicionar contatos</button>
       </div>
-      <div class="list-tools">
-        <div class="tabs" id="tabs" role="tablist" aria-label="Filtrar contatos">
-          <button data-status="pending" class="active" role="tab">Na fila</button>
-          <button data-status="sent" role="tab">Enviados</button>
-          <button data-status="failed" role="tab">Falhas</button>
-          <button data-status="all" role="tab">Todos</button>
+      <div class="card">
+        <div class="list-tools">
+          <label for="contact-search" class="sr-only">Buscar contato</label>
+          <input id="contact-search" type="search" placeholder="Buscar por nome ou número" autocomplete="off">
+          <label for="tag-filter" class="sr-only">Filtrar por etiqueta</label>
+          <select id="tag-filter"></select>
+          <label for="flag-filter" class="sr-only">Filtrar por situação</label>
+          <select id="flag-filter">
+            <option value="">Todas as situações</option>
+            <option value="warm">Já conversou com você</option>
+            <option value="replied">Respondeu</option>
+            <option value="opted_out">Pediu para sair</option>
+            <option value="no_whatsapp">Sem WhatsApp</option>
+          </select>
         </div>
-        <label for="search" class="sr-only">Buscar contato</label>
-        <input id="search" type="search" placeholder="Buscar por nome ou número" autocomplete="off">
+        <div class="batch-bar">
+          <label class="check"><input type="checkbox" id="contacts-all"> Marcar todos visíveis</label>
+          <span><b id="contacts-selected">0</b> marcado(s)</span>
+          <button id="btn-c-tag" class="soft" type="button" disabled>Pôr etiqueta</button>
+          <button id="btn-c-untag" class="quiet" type="button" disabled>Tirar etiqueta</button>
+          <button id="btn-c-campaign" class="soft" type="button" disabled>Colocar numa campanha</button>
+          <button id="btn-c-delete" class="quiet danger" type="button" disabled>Apagar</button>
+        </div>
+        <p id="contacts-count" class="note"></p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th class="select-col"><span class="sr-only">Marcar</span></th><th>Contato</th><th>Etiquetas</th><th>Situação</th><th>Último envio</th><th><span class="sr-only">Ações</span></th></tr></thead>
+            <tbody id="contact-rows"></tbody>
+          </table>
+          <p id="contacts-empty" class="empty" hidden>Nenhum contato aqui.</p>
+        </div>
       </div>
+    </section>
 
-      <div id="sent-batch" class="batch-bar" hidden>
-        <span><b id="sent-selected-count">0</b> selecionado(s)</span>
-        <button id="btn-reset-selected" class="soft" type="button" disabled>Voltar selecionados para a fila</button>
-        <button id="btn-reset-all-sent" class="primary" type="button">Nova rodada com todos</button>
-      </div>
-
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th class="select-col"><input type="checkbox" id="sent-select-all" aria-label="Selecionar todos visíveis"></th><th>Contato</th><th>Situação</th><th>Enviado em</th><th><span class="sr-only">Ações</span></th></tr></thead>
-          <tbody id="rows"></tbody>
-        </table>
-        <p id="empty" class="empty" hidden>Ninguém aqui.</p>
-      </div>
-      <button id="btn-clear" class="quiet danger" type="button">Apagar quem ainda não recebeu</button>
+    <!-- ================= AJUSTES ================= -->
+    <section id="view-ajustes" class="view" aria-labelledby="h-settings" hidden>
+      <div class="view-head"><h1 id="h-settings">Ajustes do envio automático</h1></div>
+      <form id="form-settings" class="settings">
+        <section class="card">
+          <h2>Quanto e quando</h2>
+          <div class="row">
+            <div><label for="cfg-limit">Máximo de mensagens de campanha por dia</label><input id="cfg-limit" type="number" min="1" max="200" required></div>
+            <div><label for="cfg-gap">Intervalo mínimo entre duas mensagens (segundos)</label><input id="cfg-gap" type="number" min="30" max="3600" required></div>
+          </div>
+          <fieldset class="days" id="cfg-days"><legend>Dias em que pode enviar</legend></fieldset>
+          <h3 class="sub">Períodos do dia</h3>
+          <p class="note">O limite do dia é dividido entre os períodos pela parte de cada um. O que não sair de manhã passa para a tarde. Fora dos períodos, nada é enviado.</p>
+          <ol id="cfg-windows" class="windows-edit"></ol>
+          <button id="btn-add-window" class="quiet" type="button">+ Adicionar período</button>
+        </section>
+        <section class="card">
+          <h2>Proteção do número</h2>
+          <label class="check"><input type="checkbox" id="cfg-warmup"> Aquecimento: começar com poucas mensagens e aumentar um pouco a cada dia</label>
+          <div class="row">
+            <div><label for="cfg-warmup-level">Limite de hoje no aquecimento</label><input id="cfg-warmup-level" type="number" min="1" max="200"></div>
+            <div><label for="cfg-warmup-step">Aumento por dia</label><input id="cfg-warmup-step" type="number" min="1" max="50"></div>
+          </div>
+          <label for="cfg-cooldown">Dias de descanso: a mesma pessoa não recebe outra campanha antes de</label>
+          <input id="cfg-cooldown" type="number" min="0" max="90">
+          <label for="cfg-optout">Palavras de saída (quem responder com uma delas sai de todas as listas)</label>
+          <input id="cfg-optout" type="text" maxlength="500">
+        </section>
+        <div class="dlg-actions"><button class="primary" type="submit">Salvar ajustes</button><span id="cfg-saved" class="note" aria-live="polite"></span></div>
+      </form>
     </section>
   </main>
 
+  <!-- ================= DIÁLOGOS ================= -->
   <dialog id="dlg-conn" aria-labelledby="h-conn">
     <div class="dlg-head">
       <h2 id="h-conn">Conexão com o WhatsApp</h2>
@@ -164,30 +331,18 @@
       <h2 id="h-add">Adicionar contatos</h2>
       <button type="button" class="close" data-close aria-label="Fechar">✕</button>
     </div>
+    <label for="add-tags">Etiquetas para quem entrar agora <span class="opt">opcional, separadas por vírgula</span></label>
+    <input id="add-tags" type="text" list="tag-list" placeholder="clientes, interessados">
     <label for="numbers">Cole um contato por linha, nome e número em qualquer ordem</label>
     <textarea id="numbers" rows="6" placeholder="Maria Silva 11999998888&#10;João Pereira (21) 98888-7777"></textarea>
-    <label class="check"><input type="checkbox" id="requeue" checked> Quem já recebeu antes volta para a fila</label>
     <div class="dlg-actions">
-      <button id="btn-add" class="primary" type="button">Adicionar à fila</button>
+      <button id="btn-add" class="primary" type="button">Adicionar</button>
       <span id="add-result" class="note"></span>
     </div>
 
     <details class="more">
-      <summary>Trazer de volta quem já recebeu</summary>
-      <p class="note">Coloca na fila todos que já receberam com sucesso. Ninguém é duplicado.</p>
-      <button id="btn-import-mine" class="soft" type="button">Trazer desta conta</button>
-      <form id="form-import-other" class="import-other">
-        <p class="note">De outra conta sua (precisa do e-mail e da senha dela):</p>
-        <input type="email" name="email" placeholder="E-mail da outra conta" aria-label="E-mail da outra conta" autocomplete="off" required>
-        <input type="password" name="password" placeholder="Senha da outra conta" aria-label="Senha da outra conta" autocomplete="off" required>
-        <button type="submit" class="soft">Trazer dessa conta</button>
-      </form>
-      <p id="import-result" class="note" aria-live="polite"></p>
-    </details>
-
-    <details class="more">
       <summary>Buscar no seu WhatsApp</summary>
-      <p class="note">Os contatos encontrados entram na fila. Quem já está na lista não é duplicado.</p>
+      <p class="note">Quem vier das conversas fica marcado como "já conversou com você" e tem prioridade nas campanhas.</p>
       <div class="dlg-actions">
         <button id="btn-extract-chats" class="soft" type="button">Das conversas</button>
         <button id="btn-extract-contacts" class="soft" type="button">Da agenda</button>
@@ -203,6 +358,66 @@
         <button id="btn-extract-groups" class="soft" type="button">Buscar nos grupos marcados</button>
       </div>
     </details>
+
+    <details class="more">
+      <summary>Trazer quem já recebeu mensagens</summary>
+      <p class="note">Traz para os contatos todos que já receberam com sucesso. Ninguém é duplicado.</p>
+      <button id="btn-import-mine" class="soft" type="button">Trazer desta conta</button>
+      <form id="form-import-other" class="import-other">
+        <p class="note">De outra conta sua (precisa do e-mail e da senha dela):</p>
+        <input type="email" name="email" placeholder="E-mail da outra conta" aria-label="E-mail da outra conta" autocomplete="off" required>
+        <input type="password" name="password" placeholder="Senha da outra conta" aria-label="Senha da outra conta" autocomplete="off" required>
+        <button type="submit" class="soft">Trazer dessa conta</button>
+      </form>
+      <p id="import-result" class="note" aria-live="polite"></p>
+    </details>
+  </dialog>
+
+  <dialog id="dlg-ask" aria-labelledby="h-ask">
+    <form id="form-ask" method="dialog">
+      <div class="dlg-head">
+        <h2 id="h-ask"></h2>
+        <button type="button" class="close" data-close aria-label="Fechar">✕</button>
+      </div>
+      <div id="ask-body"></div>
+      <div class="dlg-actions">
+        <button id="ask-ok" class="primary" type="submit" value="ok">OK</button>
+        <button type="button" class="quiet" data-close>Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-contact" aria-labelledby="h-contact">
+    <form id="form-contact">
+      <div class="dlg-head">
+        <h2 id="h-contact">Contato</h2>
+        <button type="button" class="close" data-close aria-label="Fechar">✕</button>
+      </div>
+      <p id="ct-phone" class="note"></p>
+      <label for="ct-name">Nome</label>
+      <input id="ct-name" type="text" maxlength="80">
+      <label for="ct-tags">Etiquetas <span class="opt">separadas por vírgula</span></label>
+      <input id="ct-tags" type="text" list="tag-list">
+      <label class="check"><input type="checkbox" id="ct-optout"> Pediu para sair: não recebe campanhas</label>
+      <div class="dlg-actions"><button class="primary" type="submit">Salvar</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-content" aria-labelledby="h-content">
+    <form id="form-edit-content">
+      <div class="dlg-head">
+        <h2 id="h-content">Editar conteúdo</h2>
+        <button type="button" class="close" data-close aria-label="Fechar">✕</button>
+      </div>
+      <label for="ec-text">Texto</label>
+      <textarea id="ec-text" rows="7"></textarea>
+      <img id="ec-image-preview" class="thumb-lg" alt="" hidden>
+      <label for="ec-image">Trocar imagem <span class="opt">opcional</span></label>
+      <input type="file" id="ec-image" accept="image/png,image/jpeg,image/webp,image/gif">
+      <label class="check"><input type="checkbox" id="ec-remove-image"> Tirar a imagem</label>
+      <label class="check"><input type="checkbox" id="ec-used"> Já foi enviado (pula na sequência)</label>
+      <div class="dlg-actions"><button class="primary" type="submit">Salvar</button></div>
+    </form>
   </dialog>
 
   <dialog id="dlg-password" aria-labelledby="h-pw">
@@ -219,6 +434,7 @@
     </form>
   </dialog>
 
+  <datalist id="tag-list"></datalist>
   <div id="toast" role="status" aria-live="polite" hidden></div>
   <script src="app.js"></script>
 </body>

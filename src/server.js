@@ -8,6 +8,8 @@ const wa = require('./whatsapp');
 const auth = require('./auth');
 const { parseList } = require('./phone');
 const { renderText } = require('./template');
+const store = require('./store');
+const engine = require('./engine');
 
 const PORT = Number(process.env.PORT) || 3000;
 const UPLOAD_DIR = path.join(db.DATA_DIR, 'uploads');
@@ -63,6 +65,7 @@ function claimLegacyFiles(userId) {
 }
 
 function startSession(req, res, { user, isFirst }) {
+  store.migrateUser(user.id); // conta nova já nasce no formato de campanhas
   if (isFirst && db.claimLegacy(user.id)) claimLegacyFiles(user.id);
   auth.setSessionCookie(req, res, user.id);
   res.json({ ok: true });
@@ -113,18 +116,29 @@ app.post('/api/password', (req, res) => {
   }
 });
 
-function currentImagePath(userId) {
-  const file = db.getSetting(userId, 'image');
-  if (!file) return null;
-  const full = path.join(userUploadDir(userId), path.basename(file));
+// Arquivos (imagens) do usuário: só pelo nome, sempre dentro da pasta dele.
+function userFile(userId, name) {
+  if (!name) return null;
+  const full = path.join(userUploadDir(userId), path.basename(String(name)));
   return fs.existsSync(full) ? full : null;
 }
+function removeUserFile(userId, name) {
+  const full = userFile(userId, name);
+  if (full) fs.rmSync(full, { force: true });
+}
+app.get('/api/files/:name', (req, res) => {
+  const file = userFile(req.user.id, req.params.name);
+  if (!file) return res.status(404).end();
+  res.sendFile(file);
+});
+
+const ids = (v) => (Array.isArray(v) ? v : []).map(Number).filter((id) => Number.isSafeInteger(id) && id > 0).slice(0, 20000);
 
 // ---- WhatsApp (um por usuário) ----
-// Abrir a página já liga o WhatsApp do usuário; ele é fechado sozinho após um tempo sem uso.
+// Abrir a página já liga o WhatsApp do usuário; com automação ligada o motor mantém ele aberto.
 app.get('/api/status', wrap(async (req, res) => {
   const c = await wa.ensureStarted(req.user.id);
-  res.json({ ...c.getStatus(), counts: db.counts(req.user.id), auto: autoStatus(req.user.id) });
+  res.json(c.getStatus());
 }));
 
 app.post('/api/whatsapp/restart', wrap(async (req, res) => {
@@ -139,62 +153,176 @@ app.post('/api/whatsapp/logout', wrap(async (req, res) => {
   res.json(c.getStatus());
 }));
 
-// ---- Mensagem ----
-app.get('/api/message', (req, res) => {
+app.get('/api/whatsapp/groups', wrap(async (req, res) => {
+  res.json({ groups: await wa.get(req.user.id).listGroups() });
+}));
+
+// ---- Painel e ajustes do envio automático ----
+app.get('/api/dashboard', (req, res) => res.json(engine.dashboard(req.user.id)));
+
+const publicConfig = (cfg) => {
+  const { warmupDay, strikes, lastRestrictedDay, ...rest } = cfg;
+  return rest;
+};
+app.get('/api/settings', (req, res) => res.json(publicConfig(store.getConfig(req.user.id))));
+app.put('/api/settings', (req, res) => {
+  try {
+    const cfg = store.sanitizeConfig(req.body || {}, store.getConfig(req.user.id));
+    res.json(publicConfig(store.saveConfig(req.user.id, cfg)));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+app.post('/api/auto', (req, res) => {
   const uid = req.user.id;
-  res.json({
-    text: db.getSetting(uid, 'text', ''),
-    image: currentImagePath(uid) ? '/api/message/image' : null,
-    order: db.getSetting(uid, 'order', 'text_first'),
-    autoMin: Number(db.getSetting(uid, 'auto_min', 15)),
-    autoMax: Number(db.getSetting(uid, 'auto_max', 60)),
-  });
+  const cfg = store.getConfig(uid);
+  cfg.autoOn = !!req.body?.on;
+  store.saveConfig(uid, cfg);
+  engine.state(uid).nextAt = null;
+  store.event(uid, 'info', cfg.autoOn ? 'Envio automático de campanhas ligado.' : 'Envio automático de campanhas desligado.');
+  res.json(engine.dashboard(uid));
 });
 
-app.put('/api/message', (req, res) => {
-  if (typeof req.body.text === 'string') db.setSetting(req.user.id, 'text', req.body.text);
-  if (req.body.order) db.setSetting(req.user.id, 'order', req.body.order === 'image_first' ? 'image_first' : 'text_first');
+// ---- Campanhas ----
+const campaignOut = (c) => c && { ...c, imageUrl: c.image ? `/api/files/${encodeURIComponent(c.image)}` : null };
+app.get('/api/campaigns', (req, res) => res.json({ campaigns: store.listCampaigns(req.user.id).map(campaignOut) }));
+app.post('/api/campaigns', (req, res) => res.json(campaignOut(store.createCampaign(req.user.id, { name: req.body?.name }))));
+app.get('/api/campaigns/:id', (req, res) => {
+  const c = store.getCampaign(req.user.id, req.params.id);
+  if (!c) return res.status(404).json({ error: 'Campanha não encontrada' });
+  res.json(campaignOut(c));
+});
+app.put('/api/campaigns/:id', (req, res) => {
+  try {
+    const { name, text, imageFirst, status } = req.body || {};
+    res.json(campaignOut(store.updateCampaign(req.user.id, req.params.id, { name, text, imageFirst, status })));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+app.delete('/api/campaigns/:id', (req, res) => {
+  const c = store.getCampaign(req.user.id, req.params.id);
+  if (c) {
+    removeUserFile(req.user.id, c.image);
+    store.deleteCampaign(req.user.id, c.id);
+  }
   res.json({ ok: true });
 });
-
-app.get('/api/message/image', (req, res) => {
-  const file = currentImagePath(req.user.id);
-  if (!file) return res.status(404).end();
-  res.sendFile(file);
-});
-
-app.post('/api/message/image', upload.single('image'), (req, res) => {
+app.post('/api/campaigns/:id/image', upload.single('image'), (req, res) => {
+  const c = store.getCampaign(req.user.id, req.params.id);
+  if (!c) return res.status(404).json({ error: 'Campanha não encontrada' });
   if (!req.file) return res.status(400).json({ error: 'Envie uma imagem PNG, JPG, WEBP ou GIF (até 16MB)' });
-  const old = currentImagePath(req.user.id);
-  if (old) fs.rmSync(old, { force: true });
-  db.setSetting(req.user.id, 'image', req.file.filename);
-  res.json({ image: '/api/message/image' });
+  removeUserFile(req.user.id, c.image);
+  res.json(campaignOut(store.updateCampaign(req.user.id, c.id, { image: req.file.filename })));
 });
-
-app.delete('/api/message/image', (req, res) => {
-  const old = currentImagePath(req.user.id);
-  if (old) fs.rmSync(old, { force: true });
-  db.setSetting(req.user.id, 'image', '');
-  res.json({ ok: true });
+app.delete('/api/campaigns/:id/image', (req, res) => {
+  const c = store.getCampaign(req.user.id, req.params.id);
+  if (!c) return res.status(404).json({ error: 'Campanha não encontrada' });
+  removeUserFile(req.user.id, c.image);
+  res.json(campaignOut(store.updateCampaign(req.user.id, c.id, { image: null })));
 });
+app.get('/api/campaigns/:id/items', (req, res) =>
+  res.json({ items: store.listItems(req.user.id, req.params.id, req.query.status) }));
+// Prévia: o texto como vai sair para o primeiro da fila desta campanha.
+app.get('/api/campaigns/:id/preview', (req, res) => {
+  const c = store.getCampaign(req.user.id, req.params.id);
+  if (!c) return res.status(404).json({ error: 'Campanha não encontrada' });
+  const next = store.listItems(req.user.id, c.id, 'pending')[0] || null;
+  res.json({ contact: next && { name: next.name, phone: next.phone }, text: renderText(c.text, next?.name) });
+});
+// Público: por etiquetas (vazio = todos os contatos), por ids ou colando números (que também entram nos contatos).
+app.post('/api/campaigns/:id/audience', (req, res) => {
+  try {
+    const uid = req.user.id;
+    const body = req.body || {};
+    let contactIds = [];
+    let invalid = [];
+    if (typeof body.text === 'string' && body.text.trim()) {
+      const parsed = parseList(body.text);
+      invalid = parsed.invalid;
+      db.addContacts(uid, parsed.valid);
+      contactIds = parsed.valid.map((c) => store.contactByPhone(uid, c.phone)?.id).filter(Boolean);
+    } else if (Array.isArray(body.contactIds)) contactIds = ids(body.contactIds);
+    else contactIds = store.contactIdsByTags(uid, body.tags);
+    const r = store.addToCampaign(uid, req.params.id, contactIds, { requeue: body.requeue === true });
+    res.json({ ...r, invalid });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+app.post('/api/campaigns/:id/items/reset', (req, res) => {
+  try {
+    res.json({ changed: store.resetItems(req.user.id, req.params.id, ids(req.body?.ids), req.body?.all === true) });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+app.post('/api/campaigns/:id/items/remove', (req, res) => {
+  try {
+    res.json({ removed: store.removeItems(req.user.id, req.params.id, ids(req.body?.ids)) });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+app.post('/api/campaign-items/:itemId/send', wrap(async (req, res) => {
+  res.json({ item: await engine.sendItemNow(req.user.id, Number(req.params.itemId)) });
+}));
 
 // ---- Contatos ----
-app.get('/api/contacts', (req, res) =>
-  res.json({ contacts: db.listContacts(req.user.id, req.query.status), counts: db.counts(req.user.id) }));
+app.get('/api/contacts', (req, res) => res.json({ contacts: store.listContacts(req.user.id), tags: store.allTags(req.user.id) }));
 
 app.post('/api/contacts', (req, res) => {
-  const { valid, invalid } = parseList(req.body.text);
-  const { added, existing, requeued } = db.addContacts(req.user.id, valid, { requeue: req.body.requeue !== false });
-  res.json({ added, existing, requeued, invalid });
+  const uid = req.user.id;
+  const { valid, invalid } = parseList(req.body?.text);
+  const { added, existing } = db.addContacts(uid, valid);
+  const tags = store.parseTags(req.body?.tags);
+  const contactIds = valid.map((c) => store.contactByPhone(uid, c.phone)?.id).filter(Boolean);
+  if (tags.length) store.updateContactTags(uid, contactIds, tags, []);
+  let campaign = null;
+  if (req.body?.campaignId) {
+    try { campaign = store.addToCampaign(uid, Number(req.body.campaignId), contactIds, { requeue: true }); } catch {}
+  }
+  res.json({ added, existing, invalid, campaign });
+});
+
+app.put('/api/contacts/:id', (req, res) => {
+  try {
+    const { name, tags, optedOut } = req.body || {};
+    store.updateContact(req.user.id, Number(req.params.id), { name, tags, optedOut });
+    if (optedOut) store.closeBlockedItems(req.user.id);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Ações em lote: etiquetas, colocar numa campanha, apagar.
+app.post('/api/contacts/bulk', (req, res) => {
+  try {
+    const uid = req.user.id;
+    const list = ids(req.body?.ids);
+    if (!list.length) throw new Error('Selecione pelo menos um contato');
+    const action = req.body?.action;
+    if (action === 'tag') return res.json({ changed: store.updateContactTags(uid, list, store.parseTags(req.body.add), store.parseTags(req.body.remove)) });
+    if (action === 'campaign') return res.json(store.addToCampaign(uid, Number(req.body.campaignId), list, { requeue: req.body.requeue === true }));
+    if (action === 'delete') return res.json({ removed: store.deleteContacts(uid, list) });
+    throw new Error('Ação desconhecida');
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
 });
 
 // Extrai pelo modelo interno do WhatsApp (dados já carregados, sem consultar números um a um) em segundo plano;
-// a página acompanha por GET. Os novos números entram como pendentes; quem já está na lista não muda de situação.
+// a página acompanha por GET. Quem veio das conversas já falou com você: fica marcado como contato "quente".
 app.post('/api/contacts/extract', wrap(async (req, res) => {
   const uid = req.user.id;
-  const job = wa.get(uid).startExtraction({ source: req.body?.source, groupIds: req.body?.groupIds }, (contacts) => {
+  const source = req.body?.source;
+  const tags = store.parseTags(req.body?.tags);
+  const job = wa.get(uid).startExtraction({ source, groupIds: req.body?.groupIds }, (contacts) => {
     const { added, existing } = db.addContacts(uid, contacts);
-    return { added, existing, total: contacts.length, text: contacts.map((c) => `${c.name ? c.name + ';' : ''}${c.phone}`).join('\n') };
+    if (source === 'chats') store.markWarm(uid, contacts.map((c) => c.phone));
+    if (tags.length) store.updateContactTags(uid, contacts.map((c) => store.contactByPhone(uid, c.phone)?.id).filter(Boolean), tags, []);
+    return { added, existing, total: contacts.length };
   });
   res.json(job);
 }));
@@ -204,169 +332,82 @@ app.get('/api/contacts/extract', (req, res) => {
   res.json(job ? { ...job, result: job.result && { ...job.result, contacts: undefined } } : null);
 });
 
-// Reimporta como pendentes todos que já receberam com sucesso: desta conta ou de outra conta
+// Traz para os contatos todos que já receberam com sucesso: desta conta ou de outra conta
 // do mesmo dono — essa exige e-mail e senha da outra conta (cadastro é aberto, não dá para confiar só no pedido).
 app.post('/api/contacts/import-sent', (req, res) => {
   try {
     const source = req.body?.email ? auth.login(req.body, req.ip) : req.user;
     const items = db.sentPhones(source.id);
-    const { added, requeued } = db.addContacts(req.user.id, items, { requeue: true });
-    res.json({ total: items.length, added, requeued, counts: db.counts(req.user.id) });
+    const { added } = db.addContacts(req.user.id, items);
+    const tags = store.parseTags(req.body?.tags);
+    if (tags.length) store.updateContactTags(req.user.id, items.map((c) => store.contactByPhone(req.user.id, c.phone)?.id).filter(Boolean), tags, []);
+    res.json({ total: items.length, added });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
 });
 
-app.get('/api/whatsapp/groups', wrap(async (req, res) => {
-  const groups = await wa.get(req.user.id).listGroups();
-  res.json({ groups });
+// ---- Agendamentos ----
+const scheduleItemOut = (i) => ({ ...i, imageUrl: i.image ? `/api/files/${encodeURIComponent(i.image)}` : null });
+app.get('/api/schedules', (req, res) => res.json({ schedules: store.listSchedules(req.user.id) }));
+app.get('/api/schedules/:id', (req, res) => {
+  const s = store.getSchedule(req.user.id, req.params.id);
+  if (!s) return res.status(404).json({ error: 'Agendamento não encontrado' });
+  res.json({ ...s, contents: store.scheduleItems(s.id).map(scheduleItemOut) });
+});
+app.post('/api/schedules', (req, res) => {
+  try { res.json(store.saveSchedule(req.user.id, null, req.body || {})); } catch (err) { res.status(400).json({ error: err.message }); }
+});
+app.put('/api/schedules/:id', (req, res) => {
+  try { res.json(store.saveSchedule(req.user.id, Number(req.params.id), req.body || {})); } catch (err) { res.status(400).json({ error: err.message }); }
+});
+app.delete('/api/schedules/:id', (req, res) => {
+  const s = store.getSchedule(req.user.id, req.params.id);
+  if (s) {
+    for (const i of store.scheduleItems(s.id)) removeUserFile(req.user.id, i.image);
+    store.deleteSchedule(req.user.id, s.id);
+  }
+  res.json({ ok: true });
+});
+app.post('/api/schedules/:id/run', wrap(async (req, res) => {
+  await engine.runScheduleNow(req.user.id, Number(req.params.id));
+  res.json({ ok: true });
 }));
-
-// Marca manualmente como falha (tira da fila de pendentes).
-app.post('/api/contacts/:id/fail', (req, res) => {
-  db.markFailed(req.user.id, req.params.id, 'Marcado manualmente');
+// Conteúdos: texto e imagem opcional (multipart).
+app.post('/api/schedules/:id/contents', upload.single('image'), (req, res) => {
+  try {
+    if (!String(req.body?.text || '').trim() && !req.file) throw new Error('Escreva o texto ou escolha uma imagem');
+    res.json(scheduleItemOut(store.addScheduleItem(req.user.id, Number(req.params.id), { text: req.body.text, image: req.file?.filename })));
+  } catch (err) {
+    if (req.file) removeUserFile(req.user.id, req.file.filename);
+    res.status(400).json({ error: err.message });
+  }
+});
+app.put('/api/schedule-contents/:itemId', upload.single('image'), (req, res) => {
+  try {
+    const cur = store.getScheduleItem(req.user.id, Number(req.params.itemId));
+    if (!cur) throw new Error('Conteúdo não encontrado');
+    let image;
+    if (req.file || req.body?.removeImage === '1') {
+      removeUserFile(req.user.id, cur.image);
+      image = req.file ? req.file.filename : null;
+    }
+    const used = req.body?.used === undefined ? undefined : req.body.used === '1';
+    res.json(scheduleItemOut(store.updateScheduleItem(req.user.id, cur.id, { text: req.body?.text, image, used })));
+  } catch (err) {
+    if (req.file) removeUserFile(req.user.id, req.file.filename);
+    res.status(400).json({ error: err.message });
+  }
+});
+app.delete('/api/schedule-contents/:itemId', (req, res) => {
+  const it = store.deleteScheduleItem(req.user.id, Number(req.params.itemId));
+  if (it) removeUserFile(req.user.id, it.image);
   res.json({ ok: true });
 });
 
-app.post('/api/contacts/:id/reset', (req, res) => { db.resetContact(req.user.id, req.params.id); res.json({ ok: true }); });
-app.post('/api/contacts/reset-sent', (req, res) => {
-  const all = req.body?.all === true;
-  const ids = Array.isArray(req.body?.ids)
-    ? req.body.ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0).slice(0, 10000)
-    : [];
-  if (!all && !ids.length) return res.status(400).json({ error: 'Selecione pelo menos um contato enviado' });
-  const changed = db.resetSentContacts(req.user.id, ids, all);
-  res.json({ changed, counts: db.counts(req.user.id) });
-});
-app.delete('/api/contacts/:id', (req, res) => { db.deleteContact(req.user.id, req.params.id); res.json({ ok: true }); });
-app.delete('/api/contacts', (req, res) => { const r = db.deleteNotSent(req.user.id); res.json({ removed: r.changes }); });
-
-// resend: clique explícito numa linha já enviada/com falha; o "próximo pendente" nunca reenvia.
-async function sendTo(userId, contact, { resend = false } = {}) {
-  if (!contact) throw new Error('Contato não encontrado');
-  // Reconsulta imediatamente antes do envio para não confiar em estado antigo da tela.
-  // Somente registros pendentes podem chegar à automação do WhatsApp.
-  contact = db.getContact(userId, contact.id);
-  if (!contact) throw new Error('Contato não encontrado');
-  if (contact.status !== 'pending' && !resend) {
-    const error = new Error(contact.status === 'sent'
-      ? 'Esse número já foi enviado. Mova-o para pendentes antes de reenviar.'
-      : 'Esse número não está pendente. Volte-o para pendentes antes de enviar.');
-    error.precheck = true;
-    throw error;
-  }
-  const client = wa.get(userId);
-  const imagePath = currentImagePath(userId);
-  const template = db.getSetting(userId, 'text', '');
-  let text = template;
-  try {
-    const imageFirst = db.getSetting(userId, 'order', 'text_first') === 'image_first';
-    const r = await client.sendMessage({ phone: contact.phone, template, listName: contact.name, imagePath, imageFirst });
-    text = r.text;
-    db.markSent(userId, contact.id);
-    db.log(userId, contact, 'sent', text, imagePath && path.basename(imagePath));
-    return { ok: true, contact: db.getContact(userId, contact.id) };
-  } catch (err) {
-    // Qualquer erro durante o envio marca Falhou e tira o número da fila de pendentes,
-    // para o próximo clique seguir para o número seguinte. Só não marca quando nada foi tentado.
-    if (!err.precheck) {
-      db.markFailed(userId, contact.id, err.message);
-      db.log(userId, contact, 'failed', text, imagePath && path.basename(imagePath), err.message);
-      err.message = `Falhou para ${contact.name ? contact.name + ' ' : ''}+${contact.phone}: ${err.message}. Marcado como falha; o próximo envio segue para o número seguinte.`;
-    }
-    throw err;
-  }
-}
-
-app.post('/api/contacts/:id/send', wrap(async (req, res) => {
-  const contact = db.getContact(req.user.id, req.params.id);
-  res.json(await sendTo(req.user.id, contact, { resend: req.body?.resend === true }));
-}));
-
-// ---- Envio automático ----
-// Envia um pendente por vez, esperando um tempo aleatório entre um e outro (padrão 15–60 s) e, de vez em
-// quando, uma pausa maior — ritmo de quem manda à mão. Roda no servidor: continua com a página fechada.
-// Para sozinho quando a fila acaba, o WhatsApp desconecta ou 3 envios seguidos falham.
-const autoRuns = new Map();
-const randInt = (min, max) => min + Math.floor(Math.random() * (max - min + 1));
-
-function autoStatus(userId) {
-  const r = autoRuns.get(userId);
-  return r ? { running: r.running, nextAt: r.nextAt, sent: r.sent, failed: r.failed, stopReason: r.stopReason, min: r.min, max: r.max } : null;
-}
-
-function stopAuto(userId, reason) {
-  const r = autoRuns.get(userId);
-  if (!r || !r.running) return;
-  r.running = false;
-  r.nextAt = null;
-  r.stopReason = reason;
-  clearTimeout(r.timer);
-  r.wake?.();
-}
-
-async function autoLoop(userId, r) {
-  let untilBreak = randInt(8, 15);
-  while (r.running) {
-    const contact = db.nextPending(userId);
-    if (!contact) return stopAuto(userId, 'Todos da fila receberam.');
-    r.nextAt = null;
-    try {
-      await sendTo(userId, contact);
-      r.sent++;
-      r.failStreak = 0;
-    } catch (err) {
-      if (err.precheck) return stopAuto(userId, err.message);
-      r.failed++;
-      if (++r.failStreak >= 3) return stopAuto(userId, '3 envios seguidos falharam. Pausado para proteger seu número: confira a conexão e a aba Falhas.');
-    }
-    if (!r.running || !db.nextPending(userId)) continue;
-    let wait = randInt(r.min, r.max) * 1000;
-    if (--untilBreak <= 0) {
-      wait += randInt(90, 240) * 1000; // pausa maior de vez em quando
-      untilBreak = randInt(8, 15);
-    }
-    r.nextAt = Date.now() + wait;
-    // Marca o WhatsApp como em uso até o próximo envio, para o fechamento por inatividade não derrubá-lo na espera.
-    wa.get(userId).lastSeen = r.nextAt;
-    await new Promise((resolve) => { r.wake = resolve; r.timer = setTimeout(resolve, wait); });
-  }
-}
-
-app.post('/api/auto/start', (req, res) => {
-  const uid = req.user.id;
-  if (autoRuns.get(uid)?.running) return res.json(autoStatus(uid));
-  const min = Math.max(5, Math.min(600, Math.round(Number(req.body?.min) || 15)));
-  const max = Math.max(min, Math.min(900, Math.round(Number(req.body?.max) || 60)));
-  if (!db.nextPending(uid)) return res.status(400).json({ error: 'A fila está vazia' });
-  if (wa.get(uid).state !== 'ready') return res.status(400).json({ error: 'Conecte o WhatsApp antes de iniciar' });
-  db.setSetting(uid, 'auto_min', String(min));
-  db.setSetting(uid, 'auto_max', String(max));
-  const r = { running: true, sent: 0, failed: 0, failStreak: 0, min, max, nextAt: null, stopReason: null };
-  autoRuns.set(uid, r);
-  autoLoop(uid, r).catch((err) => stopAuto(uid, err.message));
-  res.json(autoStatus(uid));
-});
-
-app.post('/api/auto/stop', (req, res) => {
-  stopAuto(req.user.id, 'Parado por você.');
-  res.json(autoStatus(req.user.id));
-});
-
-app.post('/api/send-next', wrap(async (req, res) => {
-  const contact = db.nextPending(req.user.id);
-  if (!contact) throw new Error('Não há números pendentes');
-  res.json(await sendTo(req.user.id, contact));
-}));
-
-// Prévia do texto que vai para o próximo pendente (com o nome dele).
-app.get('/api/preview', (req, res) => {
-  const next = db.nextPending(req.user.id);
-  if (!next) return res.json({ contact: null });
-  res.json({ contact: next, text: renderText(db.getSetting(req.user.id, 'text', ''), next.name) });
-});
-
 app.get('/api/history', (req, res) => res.json({ history: db.history(req.user.id) }));
+
+engine.start();
 
 app.listen(PORT, () => {
   console.log(`Aplicação rodando em http://localhost:${PORT}`);

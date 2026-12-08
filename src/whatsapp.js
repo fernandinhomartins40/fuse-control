@@ -88,6 +88,10 @@ class WhatsAppClient {
       const keep = (t) => this.consoleErrors.push(String(t).replace(/\d{6,}/g, '<num>').slice(0, 400)) > 15 && this.consoleErrors.shift();
       this.page.on('console', (m) => m.type() === 'error' && keep(m.text()));
       this.page.on('pageerror', (e) => keep('pageerror: ' + (e.stack || e.message)));
+      // Mensagens recebidas (respostas e pedidos de saída) chegam aqui; vale para todas as recargas da página.
+      this.listening = false;
+      await this.page.exposeFunction('__zfIncoming', (m) => module.exports.onIncoming?.(this.userId, m));
+      this.page.on('framenavigated', (fr) => { if (fr === this.page?.mainFrame()) this.listening = false; });
       await this.page.goto('https://web.whatsapp.com/', { waitUntil: 'domcontentloaded', timeout: 60000 });
       this.state = 'loading';
       this.pollTimer = setInterval(() => this.poll().catch(() => {}), 2000);
@@ -169,6 +173,7 @@ class WhatsAppClient {
       this.state = 'ready';
       this.qrDataUrl = null;
       this.lastError = null;
+      if (!this.listening) this.listen().catch(() => {});
       return;
     }
     if (info.ref) {
@@ -214,7 +219,7 @@ class WhatsAppClient {
     // 463: o WhatsApp bloqueou o número de iniciar conversas novas (restrição temporária da conta).
     // Erro de pré-checagem: o contato continua na fila e o envio automático para.
     if (r?.code === 463) {
-      throw precheckError('O WhatsApp está impedindo este número de iniciar conversas novas (restrição temporária, código 463). Ninguém foi marcado como falha; espere a restrição acabar e tente de novo');
+      throw Object.assign(precheckError('O WhatsApp está impedindo este número de iniciar conversas novas (restrição temporária, código 463)'), { code: 'restricted' });
     }
     if (r?.result && r.result !== 'OK') {
       throw new Error(`O WhatsApp recusou a mensagem (${result}). Se continuar com outros contatos, o número pode estar restrito pelo WhatsApp`);
@@ -253,6 +258,51 @@ class WhatsAppClient {
         detail: (() => { try { return JSON.stringify(res); } catch { return String(res); } })()?.slice(0, 600) };
     }, payload);
     this.checkSent(r, 'imagem');
+  }
+
+  // Escuta mensagens recebidas em conversas individuais e avisa o servidor (telefone + texto curto).
+  async listen() {
+    if (this.listening || this.busy || Date.now() < (this.listenRetryAt || 0)) return;
+    this.listening = true;
+    try {
+      await this.ensureWppInjected();
+      await this.page.evaluate(() => {
+        if (window.__zfListening) return;
+        window.__zfListening = true;
+        WPP.on('chat.new_message', async (msg) => {
+          try {
+            if (msg?.id?.fromMe || msg?.isGroupMsg || msg?.isStatusV3 || msg?.isNewsletterMsg) return;
+            const from = msg.from?._serialized || String(msg.from || '');
+            if (!/@(c.us|lid)$/.test(from)) return;
+            let pn = from.endsWith('@c.us') ? from : null;
+            if (!pn) {
+              const e = await WPP.contact.getPnLidEntry(from).catch(() => null);
+              pn = e?.phoneNumber?._serialized || null;
+            }
+            const phone = pn?.match(/^(d{7,15})/)?.[1];
+            if (phone) window.__zfIncoming({ phone, type: msg.type, body: String(msg.body && msg.type === 'chat' ? msg.body : msg.caption || '').slice(0, 300) });
+          } catch {}
+        });
+      });
+    } catch {
+      this.listening = false;
+      this.listenRetryAt = Date.now() + 60000; // WhatsApp ainda sincronizando: tenta de novo em 1 min
+    }
+  }
+
+  // Quais destes telefones já têm conversa aberta no WhatsApp (contatos "quentes"). Só dados locais.
+  async chatsWith(phones) {
+    if (this.state !== 'ready' || !this.page || this.busy || !phones.length) return [];
+    await this.ensureWppInjected();
+    return this.page.evaluate(async (phones) => {
+      const out = [];
+      for (const p of phones) {
+        const e = await WPP.contact.getPnLidEntry(p + '@c.us').catch(() => null);
+        const ids = [p + '@c.us', e?.lid?._serialized].filter(Boolean);
+        if (ids.some((id) => { try { return !!WPP.chat.get(id); } catch { return false; } })) out.push(p);
+      }
+      return out;
+    }, phones).catch(() => []);
   }
 
   async ensureWppInjected() {
@@ -386,15 +436,16 @@ class WhatsAppClient {
   }
 
   // Texto e imagem vão em duas mensagens separadas, na ordem escolhida (padrão: texto primeiro).
-  async sendMessage({ phone, template, listName, imagePath, imageFirst = false }) {
+  // chatId: envio direto para um grupo (…@g.us); senão resolve o telefone.
+  async sendMessage({ phone, chatId: directChatId, template, listName, imagePath, imageFirst = false }) {
     if (this.state !== 'ready' || !this.page) throw precheckError('WhatsApp não está conectado');
     if (this.busy) throw precheckError('Já existe um envio em andamento, aguarde');
     if (!String(template || '').trim() && !imagePath) throw precheckError('Configure a mensagem e/ou a imagem antes de enviar');
     this.busy = true;
     this.lastSeen = Date.now();
     try {
-      const chatId = await this.resolveWhatsAppNumber(phone);
-      if (!chatId) throw new Error('Número inválido ou sem WhatsApp');
+      const chatId = directChatId || (await this.resolveWhatsAppNumber(phone));
+      if (!chatId) throw Object.assign(new Error('Número inválido ou sem WhatsApp'), { code: 'no_whatsapp' });
       const text = renderText(template, listName);
       const steps = [];
       if (text) steps.push(() => this.sendTextWithWpp(chatId, text));
@@ -409,7 +460,7 @@ class WhatsAppClient {
       }
       return { text };
     } catch (err) {
-      throw err.precheck ? err : new Error(cleanError(err));
+      throw err.precheck ? err : Object.assign(new Error(cleanError(err)), { code: err.code });
     } finally {
       this.busy = false;
       this.lastSeen = Date.now();

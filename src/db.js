@@ -246,6 +246,7 @@ function getSetting(userId, key, fallback = null) {
 
 module.exports = {
   DATA_DIR,
+  raw: db,
   upsertUser,
   createLocalUser,
   userByEmail: (email) => stmts.userByEmail.get(email),

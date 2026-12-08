@@ -1,12 +1,10 @@
-# Envio Manual WhatsApp
+# ZapFuse
 
-Aplicação web **multiusuário com cadastro próprio (e-mail e senha)** para enviar **texto + imagem** pelo WhatsApp Web, **um número por vez, com um clique para cada envio** — nada é disparado automaticamente para a lista toda.
+Aplicação web **multiusuário** (cadastro com e-mail e senha) para **comunicação de qualidade pelo WhatsApp**: poucas mensagens por dia, espalhadas em horário comercial, para quem você quer falar — e mensagens agendadas para grupos. **Não é para envio em massa.**
 
-- **Cadastro e login com e-mail e senha** (senhas com hash scrypt; 10 tentativas erradas bloqueiam por 15 min). Cada usuário tem **seu próprio WhatsApp, mensagem, imagem, lista de números e histórico** — um não vê nada do outro.
-- Conecta ao WhatsApp Web com **Playwright** (um Chromium por usuário conectado) e mostra o **QR Code** na própria página.
-- Você cola a lista de números, e clica em **"Enviar para o próximo pendente"** (ou em "Enviar" numa linha específica).
-- **Banco SQLite** guarda para quem já foi enviado (data/hora), falhas e histórico. A combinação usuário + número é única: importar novamente nunca duplica nem altera o status atual. O botão "próximo pendente" só envia contatos com status **Pendente**; para mandar de novo a quem já recebeu, veja *Reenviar para a mesma lista*.
-- A sessão do WhatsApp fica salva: depois de ler o QR uma vez, não precisa ler de novo ao reiniciar.
+- Conecta ao WhatsApp Web com **Playwright** (um Chromium por usuário) e mostra o **QR Code** na própria página. A sessão fica salva.
+- Cada usuário tem seu próprio WhatsApp, contatos, campanhas, agendamentos e histórico.
+- Tudo roda no servidor: os envios continuam com a página fechada.
 
 ## Requisitos
 
@@ -25,90 +23,60 @@ npx playwright install chromium
 npm start
 ```
 
-Abra http://localhost:3000, crie sua conta em **Criar conta** e:
+Abra http://localhost:3000, crie sua conta e leia o QR Code (botão de conexão no topo → WhatsApp no celular → Aparelhos conectados → Conectar aparelho). A tela tem cinco abas:
 
-1. **Conexão**: leia o QR Code com o celular (WhatsApp → Aparelhos conectados → Conectar aparelho).
-2. **Mensagem**: escreva o texto (é salvo sozinho enquanto você digita). Escolha a imagem (opcional). Texto e imagem vão em **duas mensagens separadas**, na ordem escolhida em *Ordem de envio* (padrão: texto primeiro, depois a imagem).
-   - `{periodo}` vira **"Bom dia"** (5h–11h59), **"Boa tarde"** (12h–17h59) ou **"Boa noite"** (18h–4h59), conforme o horário de Brasília no momento do envio. Ex.: `{periodo}, {nome}! Tudo bem?` → "Boa tarde, Maria! Tudo bem?".
-   - `{nome}` (ou `{primeiro_nome}`) vira o **primeiro nome da lista**, com a primeira letra maiúscula ("MARIA SILVA" → "Maria"); `{nome_completo}` vira o nome inteiro. O nome vem só da lista — coloque nome e número em cada linha. Abaixo do botão de envio aparece a **prévia** exata da próxima mensagem.
-3. **Adicionar números**: um por linha, com ou sem nome, em qualquer ordem e separador:
-   ```
-   11999998888
-   11999997777;Maria Silva
-   Maria Souza 11 99999-6666
-   João - (21) 98888-7777
-   ```
-   Números com DDD sem o código do país recebem `55` automaticamente.
-4. Clique em **Enviar para o próximo pendente** a cada envio. O status muda para *Enviado* quando o WhatsApp confirma a saída da mensagem (sai o reloginho).
+### Hoje
 
-Antes de enviar, a aplicação consulta o próprio WhatsApp para validar e corrigir o identificador do número (inclusive a variação brasileira com nono dígito). Texto e imagem são enviados pela API interna da sessão, sem depender de abrir visualmente a conversa ou localizar a caixa de digitação.
+O painel do dia: quantas mensagens de campanha saíram e qual o limite de hoje, quando sai a próxima, o andamento de cada período do dia, a **saúde do número** (verde, amarelo, vermelho), os agendamentos de hoje e o histórico **"O que aconteceu"** (pausas, pedidos de saída, falhas, agendamentos enviados). O botão **Ligar envio automático** liga e desliga o envio das campanhas.
 
-Qualquer erro durante o envio (número inválido, sem WhatsApp, tempo esgotado...) marca o número como **Falhou** com o motivo e o tira da fila — o próximo clique segue para o número seguinte. O botão **Marcar falha** tira um pendente da fila manualmente; na aba *Falhas* dá para voltá-los para pendente.
+### Campanhas
 
-### Envio automático
+Cada campanha tem **nome, mensagem, imagem opcional, ordem (texto/imagem) e a sua lista**. Só as **ativas** são enviadas, todas juntas dentro do limite diário. Quem recebe: **por etiqueta** (vazio = todos), **colando números** ou pela aba Contatos. A prévia em forma de celular mostra a mensagem como ela vai chegar. Quando todos da lista são atendidos, a campanha fica **Concluída**.
 
-Em **Enviar toda a fila sozinho**, o servidor envia um contato por vez e sorteia a espera entre um envio e outro dentro do intervalo escolhido (padrão: 15 a 60 segundos), com uma pausa maior (1,5 a 4 minutos) a cada 8 a 15 envios. Continua mesmo com a página fechada e para sozinho quando a fila acaba, quando o WhatsApp desconecta ou depois de 3 falhas seguidas. Para interromper, use **Parar envio automático**.
+Variáveis no texto: `{periodo}` vira "Bom dia" / "Boa tarde" / "Boa noite" (horário de Brasília); `{nome}` vira o primeiro nome; `{nome_completo}` o nome inteiro.
 
-### Reenviar para a mesma lista
+### Como o envio automático decide
 
-- **Colar a lista de novo**: com a opção *"Se já recebeu antes, colocar de novo na fila"* marcada (padrão), quem já recebeu ou falhou volta para pendente. O histórico de envios anteriores é mantido.
-- **Nova rodada: todos → pendentes** (abas Enviados, Falhas ou Todos): coloca todo mundo de volta na fila de uma vez. Ou marque alguns e use **Selecionados → pendentes**.
-- **Reimportar quem já recebeu**: traz de volta para a fila todos que já receberam com sucesso (pelo histórico), desta conta ou de **outra conta sua** — para outra conta, informe o e-mail e a senha dela (o cadastro é aberto, então a senha prova que a conta é sua). Os nomes vêm junto e ninguém é duplicado.
-- **Reenviar** numa linha: manda a mensagem atual na hora para aquele contato, depois de confirmar.
+- **Limite por dia** (padrão 30) dividido entre **períodos** (padrão 9h–12h 30%, 13h–17h30 45%, 17h30–20h 25%), **só nos dias permitidos** (padrão segunda a sábado). Nada sai fora dos períodos. O que não sair de manhã passa para a tarde.
+- Dentro do período, as mensagens são **espalhadas até o fim dele, com sorteio**, nunca com menos que o intervalo mínimo (padrão 90 s).
+- **Aquecimento** (ligado por padrão): começa com 5 por dia e sobe 5 a cada dia que correu bem, até o limite.
+- **Descanso**: a mesma pessoa não recebe outra campanha em menos de 7 dias.
+- **Prioridade** para quem já conversou com você (tem conversa aberta, veio de "Das conversas" ou respondeu).
+- **Erros**:
+  - número sem WhatsApp → marcado e nunca mais tentado; segue para o próximo;
+  - **código 463** (WhatsApp impedindo conversas novas) → **pausa até o próximo período do dia seguinte** e corta o limite pela metade; se repetir em 3 dias, pausa 3 dias. Ninguém é marcado como falha;
+  - falha passageira → tenta de novo em 30 min (até 3 vezes);
+  - 3 falhas seguidas → pausa de 2 horas;
+  - WhatsApp desconectado → espera e avisa no painel.
+- **Respostas**: quem responde fica marcado (e conta na campanha). Quem responde **"sair", "parar", "pare", "stop"...** (lista editável) sai de todas as listas e não recebe mais campanhas.
 
-Nada disso dispara envios em lote: cada envio continua sendo um clique.
+### Agendamentos
 
-### Extração de contatos
+Mensagens que saem **sozinhas no horário marcado**, para um **grupo** ou uma **pessoa**, nos dias escolhidos. Ex.: *questões às 8h e respostas às 20h no grupo*. Cada agendamento tem **conteúdos**:
 
-Em **Extrair do WhatsApp**, o botão **Das conversas** percorre somente conversas individuais e **Dos meus contatos** lê a agenda, salvando apenas o primeiro nome. Conversas de grupo não entram nessas duas opções. Para extrair grupos, use **Selecionar grupos**, marque explicitamente um ou mais grupos encontrados e clique em **Extrair dos grupos selecionados**. O resultado aparece no campo no formato `Nome;5511999999999` e os novos números são adicionados automaticamente como pendentes. A tela informa quantos foram encontrados, adicionados e ignorados por já existirem.
+- **Um diferente por dia, em ordem**: sai o próximo ainda não enviado; avisa quando estiverem acabando.
+- **Um por dia, recomeça quando acabar**.
+- **Sempre a mesma mensagem**.
 
-## Configuração (variáveis de ambiente)
+Para cadastrar vários de uma vez, separe cada conteúdo com uma linha só com `---`. Se o WhatsApp ou o servidor estiver fora no horário, o envio sai assim que voltar (até 2 h de atraso); depois disso fica para o próximo dia. Agendamentos não contam no limite das campanhas.
 
-| Variável | Padrão | Descrição |
-|---|---|---|
-| `PORT` | `3000` | Porta do servidor web |
-| `ALLOW_REGISTRATION` | `true` | `false` bloqueia novos cadastros (só quem já tem conta entra) |
-| `GOOGLE_CLIENT_ID` | — | Opcional: mostra também "Entrar com Google" (precisa de Client ID OAuth do Google) |
-| `MAX_BROWSERS` | `4` | Máximo de WhatsApps (Chromium) abertos ao mesmo tempo; quem passar disso fica "Na fila" |
-| `IDLE_MINUTES` | `15` | Fecha o navegador de quem ficou esse tempo sem abrir a página (a sessão continua salva) |
-| `HEADLESS` | `true` | Use `false` para ver a janela do Chromium enquanto envia |
-| `DEFAULT_COUNTRY_CODE` | `55` | Código do país adicionado a números com 10–11 dígitos |
-| `DATA_DIR` | `./data` | Onde ficam o banco (`envios.db`), as imagens e as sessões do WhatsApp de cada usuário |
-| `CHROMIUM_PATH` | — | Caminho de um Chromium/Chrome específico (opcional) |
+### Contatos
 
-Exemplo (Linux/macOS): `HEADLESS=false npm start`
-Exemplo (Windows PowerShell): `$env:HEADLESS="false"; npm start`
+Lista única de contatos com **etiquetas** (clientes, interessados...), situação (já conversou, respondeu, pediu para sair, sem WhatsApp) e data do último envio. Em lote: pôr/tirar etiqueta, colocar numa campanha, apagar. Em **Adicionar contatos**: colar a lista (nome e número em qualquer ordem; números sem o 55 recebem o código), buscar no seu WhatsApp (conversas, agenda, grupos) ou trazer quem já recebeu mensagens (desta conta ou de outra conta sua, com e-mail e senha dela).
 
-## Deploy na VPS (Docker, sem domínio)
+### Ajustes
 
-A imagem é **sempre construída no GitHub Actions** e publicada no GHCR (`ghcr.io/fernandinhomartins40/para2026-whatsapp`). A VPS **nunca compila**: o GitHub entra nela por SSH, faz `pull` e sobe o container.
+Limite diário, intervalo mínimo, dias, períodos e a parte de cada um, aquecimento, dias de descanso e palavras de saída.
 
-| Workflow | Quando roda | O que faz |
-|---|---|---|
-| `.github/workflows/deploy.yml` | push na `main` ou manual | Jobs separados no GitHub: `build-base` (Node + Chromium) e `build-deps` (node_modules) em paralelo → `build-app` (imagem final) → `deploy` (SSH na VPS, pull e sobe) |
-| `.github/workflows/redeploy.yml` | manual | Sobe de novo `latest` ou faz rollback para o SHA de um commit (só pull) |
-
-- Único secret necessário: **`VPS_PASSWORD`** (senha SSH do `root@72.60.10.108`).
-- Porta no host: **47815** (variável `APP_PORT` nos dois workflows). O acesso dos usuários é pelo subdomínio HTTPS (veja *Login com Google*).
-- O script `scripts/vps-deploy.sh` confere antes se a porta está ocupada por outro container/processo e aborta se estiver.
-- Na VPS: arquivos em `/opt/para2026`, container `para2026-whatsapp`, volume `para2026_data` (banco, imagem e sessão do WhatsApp; sobrevive aos deploys).
-- A limpeza remove só versões antigas **desta** imagem (mantém a atual e a anterior); nunca faz `prune -a`.
-- Se a VPS tiver firewall, libere a porta: `ufw allow 47815/tcp`.
-
-## Acesso e contas
-
-Endereço: **https://zap.fuselink.com.br** (definido em `DOMAIN` nos workflows). O deploy configura sozinho o nginx do host e o certificado HTTPS: cria só o arquivo `/etc/nginx/sites-available/para2026`, emite o certificado com `certbot --webroot` (renovação automática) e encaminha para `127.0.0.1:47815`. Toda mudança passa por `nginx -t` antes do `reload` e é desfeita se falhar — os sites das outras aplicações não são tocados.
-
-- Qualquer pessoa pode **criar uma conta** com nome, e-mail e senha. Para fechar novos cadastros, defina `ALLOW_REGISTRATION=false` no `docker-compose.vps.yml`.
-- Cada usuário pode trocar a senha em **Alterar senha**. Não há "esqueci a senha" por e-mail (não há serviço de e-mail configurado).
-- **Primeiro cadastro:** os dados da versão anterior (lista, mensagem, imagem e sessão do WhatsApp já conectada) vão para **a primeira conta criada**. Crie a sua primeiro.
 - Login com Google é opcional: só aparece se `GOOGLE_CLIENT_ID` for preenchido nos workflows.
 
 ## Estrutura
 
 ```
 src/server.js     API Express + arquivos estáticos
-src/whatsapp.js   Automação do WhatsApp Web (Playwright), um cliente por usuário
+src/whatsapp.js   Automação do WhatsApp Web (Playwright), um cliente por usuário; escuta respostas
+src/engine.js     Motor de envio: agendamentos, ritmo das campanhas, aquecimento, pausas e respostas
+src/store.js      Campanhas, agendamentos, etiquetas, eventos e a migração da fila antiga para campanha
 src/db.js         SQLite (usuários, sessões, contatos, histórico e configurações por usuário)
 src/auth.js       Cadastro/login com e-mail e senha (scrypt), limite de tentativas, sessão por cookie e Google opcional
 src/phone.js      Normalização e leitura da lista de números

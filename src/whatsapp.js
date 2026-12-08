@@ -74,17 +74,69 @@ class WhatsAppClient {
     if (this.state !== 'ready' || !this.page) throw precheckError('WhatsApp verificador não está conectado');
     await this.ensureWppInjected();
     this.lastSeen = Date.now();
+    await this.installNameHelper();
     return this.page.evaluate(async (phone) => {
       const r = await WPP.contact.queryExists(phone + '@c.us');
       const id = r?.wid?._serialized || r?.wid?.toString?.() || null;
       if (!id) return { exists: false };
-      // Nome que o WhatsApp mostrar: nome comercial (contas business) ou o nome já conhecido do contato.
-      let c = null;
-      try { c = WPP.contact.get?.(id) || null; } catch {}
-      const clean = (v) => { const t = String(v || '').replace(/\s+/g, ' ').trim(); return t && /\p{L}/u.test(t) && t.length <= 80 ? t : null; };
-      const name = clean(r?.bizInfo?.verifiedName?.name) || clean(c?.name) || clean(c?.pushname) || clean(c?.verifiedName) || clean(c?.notifyName) || null;
-      return { exists: true, name };
+      // Nome comercial (contas business) vale para qualquer um; senão, o nome que este WhatsApp já conhece.
+      const biz = window.__zfCleanName(r?.bizInfo?.verifiedName?.name);
+      return { exists: true, name: biz || (await window.__zfKnownName(phone, [id])) };
     }, phone);
+  }
+
+  // Instala na página uma função que acha o nome que este WhatsApp já conhece para um telefone
+  // (agenda, conversa ou grupo em comum), olhando o id pelo telefone, pelo LID e o número com/sem o 9.
+  async installNameHelper() {
+    await this.ensureWppInjected();
+    await this.page.evaluate(() => {
+      if (window.__zfKnownName) return;
+      window.__zfCleanName = (v) => {
+        const t = String(v || '').replace(/\s+/g, ' ').trim();
+        return t && /\p{L}/u.test(t) && t.length <= 80 ? t : null;
+      };
+      window.__zfKnownName = async (phone, extraIds = []) => {
+        const variants = [phone];
+        if (/^55\d{2}9\d{8}$/.test(phone)) variants.push(phone.slice(0, 4) + phone.slice(5));
+        else if (/^55\d{2}[6-9]\d{7}$/.test(phone)) variants.push(phone.slice(0, 4) + '9' + phone.slice(4));
+        const ids = [...extraIds];
+        const models = [];
+        for (const p of variants) {
+          ids.push(p + '@c.us');
+          const e = await WPP.contact.getPnLidEntry(p + '@c.us').catch(() => null);
+          if (e?.contact) models.push(e.contact);
+          if (e?.lid?._serialized) ids.push(e.lid._serialized);
+        }
+        for (const id of ids) {
+          try { const c = WPP.contact.get(id); if (c) models.push(c); } catch {}
+        }
+        const clean = window.__zfCleanName;
+        for (const c of models) {
+          const n = clean(c?.name) || clean(c?.pushname) || clean(c?.verifiedName) || clean(c?.notifyName);
+          if (n) return n;
+        }
+        return null;
+      };
+    });
+  }
+
+  // Nomes que este WhatsApp já conhece, para vários telefones de uma vez.
+  // Só lê dados locais do WhatsApp Web: não consulta o servidor do WhatsApp, então não traz risco ao número.
+  async knownNames(phones) {
+    if (this.state !== 'ready' || !this.page || !phones.length) return {};
+    try {
+      await this.installNameHelper();
+      return await this.page.evaluate(async (phones) => {
+        const out = {};
+        for (const p of phones) {
+          const n = await window.__zfKnownName(p).catch(() => null);
+          if (n) out[p] = n;
+        }
+        return out;
+      }, phones);
+    } catch {
+      return {};
+    }
   }
 
   // Desliga e apaga a sessão sem abrir de novo (usado para desconectar o verificador).

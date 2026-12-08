@@ -79,6 +79,8 @@ function start(userId) {
       if (client.state !== 'ready') { job.state = 'error'; job.message = 'O WhatsApp verificador desconectou. Conecte de novo e continue.'; break; }
       try {
         const r = await client.checkNumber(row.phone);
+        // Sem nome pelo verificador: o WhatsApp de envio pode conhecer (conversa ou grupo em comum).
+        if (r.exists && !r.name) r.name = (await wa.get(userId).knownNames([row.phone]))[row.phone] || null;
         sql.prepare("UPDATE verify_queue SET status = ?, wa_name = ?, checked_at = datetime('now', 'localtime') WHERE id = ?")
           .run(r.exists ? 'valid' : 'invalid', r.name || null, row.id);
         syncContact(userId, row, r.exists, r.name);
@@ -126,8 +128,41 @@ function saveAsContacts(userId, ids, tags) {
   return { added, existing, total: rows.length };
 }
 
-// Coloca de novo na fila os que têm WhatsApp mas ficaram sem nome (o WhatsApp pode mostrar depois).
-const retryNames = (userId) => sql.prepare("UPDATE verify_queue SET status = 'pending' WHERE user_id = ? AND status = 'valid' AND COALESCE(name, wa_name, '') = ''").run(userId).changes;
+// Nomes conhecidos pelos dois WhatsApps (envio e verificador), só com dados locais: sem consulta ao servidor do WhatsApp.
+async function knownNames(userId, phones) {
+  const out = {};
+  for (const client of [wa.get(userId), wa.get(checkerKey(userId))]) {
+    const left = phones.filter((p) => !out[p]);
+    for (let i = 0; i < left.length; i += 200) Object.assign(out, await client.knownNames(left.slice(i, i + 200)));
+  }
+  return out;
+}
+
+// Sem nome: primeiro tenta os nomes já conhecidos (na hora); quem continuar sem nome volta para a fila,
+// porque o WhatsApp pode mostrar depois (ex.: a pessoa entrou num grupo em comum).
+async function retryNames(userId) {
+  const rows = sql.prepare("SELECT id, phone FROM verify_queue WHERE user_id = ? AND status = 'valid' AND COALESCE(name, wa_name, '') = ''").all(userId);
+  const names = await knownNames(userId, rows.map((r) => r.phone));
+  let found = 0;
+  for (const r of rows) {
+    if (names[r.phone]) {
+      sql.prepare('UPDATE verify_queue SET wa_name = ? WHERE id = ?').run(names[r.phone], r.id);
+      found++;
+    } else sql.prepare("UPDATE verify_queue SET status = 'pending' WHERE id = ?").run(r.id);
+  }
+  return { found, requeued: rows.length - found };
+}
+
+// Contatos sem nome: completa com o nome que os seus WhatsApps conhecem.
+async function fillContactNames(userId, ids) {
+  const rows = ids?.length
+    ? ids.map((id) => sql.prepare("SELECT id, phone FROM contacts WHERE id = ? AND user_id = ? AND COALESCE(name, '') = ''").get(id, userId)).filter(Boolean)
+    : sql.prepare("SELECT id, phone FROM contacts WHERE user_id = ? AND COALESCE(name, '') = ''").all(userId);
+  const names = await knownNames(userId, rows.map((r) => r.phone));
+  let found = 0;
+  for (const r of rows) if (names[r.phone]) found += sql.prepare("UPDATE contacts SET name = ? WHERE id = ? AND COALESCE(name, '') = ''").run(names[r.phone], r.id).changes;
+  return { total: rows.length, found };
+}
 
 function clear(userId, status) {
   if (!['pending', 'valid', 'invalid'].includes(status)) throw new Error('Coluna inválida');
@@ -137,4 +172,4 @@ function clear(userId, status) {
 const rename = (userId, id, name) => sql.prepare('UPDATE verify_queue SET name = ? WHERE user_id = ? AND id = ?').run(String(name || '').trim().slice(0, 80) || null, userId, id).changes;
 const removeOne = (userId, id) => sql.prepare('DELETE FROM verify_queue WHERE user_id = ? AND id = ?').run(userId, id).changes;
 
-module.exports = { checkerKey, getJob, enqueue, enqueueContacts, list, start, stop, saveAsContacts, retryNames, clear, removeOne, rename };
+module.exports = { checkerKey, getJob, enqueue, enqueueContacts, list, start, stop, saveAsContacts, retryNames, fillContactNames, clear, removeOne, rename };

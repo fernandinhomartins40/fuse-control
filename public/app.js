@@ -259,9 +259,32 @@ $('btn-v-save').onclick = async () => {
   loadVerify();
 };
 $('btn-v-names').onclick = async () => {
-  const r = await send('/api/verify/retry-names', 'POST');
-  toast(r.requeued ? `${r.requeued} voltaram para a fila para buscar o nome` : 'Todos já têm nome');
+  const b = $('btn-v-names');
+  b.disabled = true;
+  try {
+    const r = await send('/api/verify/retry-names', 'POST');
+    toast(!r.found && !r.requeued ? 'Todos já têm nome'
+      : `${r.found} nome(s) encontrado(s) agora${r.requeued ? `; ${r.requeued} voltaram para a fila para tentar de novo` : ''}`);
+  } catch (err) { toast(err.message, true); }
+  b.disabled = false;
   loadVerify();
+};
+// Contatos sem nome: procura o nome que os seus WhatsApps já conhecem (marcados ou todos sem nome).
+$('btn-find-names').onclick = async () => {
+  const b = $('btn-find-names');
+  const ids = selectedContacts();
+  const n = ids.length ? contacts.filter((c) => ids.includes(c.id) && !c.name).length : contacts.filter((c) => !c.name).length;
+  if (!n) return toast(ids.length ? 'Os marcados já têm nome' : 'Todos os contatos já têm nome');
+  b.disabled = true;
+  b.textContent = 'Buscando...';
+  try {
+    const r = await send('/api/contacts/find-names', 'POST', { ids });
+    const left = r.total - r.found;
+    toast(`${r.found} de ${r.total} contato(s) sem nome ganharam nome.${left ? ` ${left} continuam sem: o WhatsApp só mostra o nome de quem já falou com você, está num grupo em comum ou é conta comercial.` : ''}`, false);
+    loadContacts();
+  } catch (err) { toast(err.message, true); }
+  b.disabled = false;
+  b.textContent = 'Buscar nomes';
 };
 $('btn-v-copy').onclick = () => {
   const list = verifyItems.filter((i) => i.status === 'invalid').map((i) => i.phone).join('\n');
@@ -1057,7 +1080,7 @@ function renderContacts() {
   const flag = $('flag-filter').value;
   const list = contacts.filter((c) =>
     (!tag || (tag === '__none' ? !c.tags.length : c.tags.includes(tag))) &&
-    (!flag || (flag === 'replied' ? !!c.replied_at : flag === 'checked' ? !!c.checked_at && !c.no_whatsapp : flag === 'unchecked' ? !c.checked_at && !c.no_whatsapp : !!c[flag])));
+    (!flag || (flag === 'replied' ? !!c.replied_at : flag === 'checked' ? !!c.checked_at && !c.no_whatsapp : flag === 'noname' ? !c.name : flag === 'unchecked' ? !c.checked_at && !c.no_whatsapp : !!c[flag])));
   $('contact-rows').innerHTML = list.map((c) => `<tr>
     <td class="select-col"><input type="checkbox" class="contact-select" value="${c.id}" aria-label="Marcar ${esc(c.name || formatPhone(c.phone))}"></td>
     <td class="contact"><b>${esc(c.name || 'Sem nome')}</b><span>${esc(formatPhone(c.phone))}</span></td>

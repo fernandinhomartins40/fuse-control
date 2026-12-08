@@ -187,7 +187,8 @@ const verifyAction = (fn) => (req, res) => { try { res.json(fn(req)); } catch (e
 app.post('/api/verify/start', verifyAction((req) => checker.start(req.user.id)));
 app.post('/api/verify/stop', verifyAction((req) => checker.stop(req.user.id)));
 app.post('/api/verify/save', verifyAction((req) => checker.saveAsContacts(req.user.id, ids(req.body?.ids), req.body?.tags)));
-app.post('/api/verify/retry-names', verifyAction((req) => ({ requeued: checker.retryNames(req.user.id) })));
+app.post('/api/verify/retry-names', wrap(async (req, res) => res.json(await checker.retryNames(req.user.id))));
+app.post('/api/contacts/find-names', wrap(async (req, res) => res.json(await checker.fillContactNames(req.user.id, ids(req.body?.ids)))));
 app.post('/api/verify/clear', verifyAction((req) => ({ removed: checker.clear(req.user.id, req.body?.status) })));
 app.put('/api/verify/:id', verifyAction((req) => ({ changed: checker.rename(req.user.id, Number(req.params.id), req.body?.name) })));
 app.delete('/api/verify/:id', verifyAction((req) => ({ removed: checker.removeOne(req.user.id, Number(req.params.id)) })));

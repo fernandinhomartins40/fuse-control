@@ -422,7 +422,7 @@ app.delete('/api/schedules/:id', (req, res) => {
   res.json({ ok: true });
 });
 app.post('/api/schedules/:id/run', wrap(async (req, res) => {
-  await engine.runScheduleNow(req.user.id, Number(req.params.id));
+  await engine.runScheduleNow(req.user.id, Number(req.params.id), { advance: req.body?.adiantar === true });
   res.json({ ok: true });
 }));
 // Conteúdos: texto e imagem opcional (multipart).
@@ -476,7 +476,20 @@ const saveUploads = (req) => {
   }
   return { saved, errors };
 };
-app.get('/api/media', (req, res) => res.json({ media: media.list(req.user.id).map(media.out), accept: media.ACCEPT }));
+// Biblioteca com o uso de cada mídia (envios programados), totais e lotes, para a página Mídias e para a IA.
+app.get('/api/media', (req, res) => {
+  const uid = req.user.id;
+  const use = media.usage(uid);
+  const list = media.list(uid).map((m) => {
+    const posts = use.get(m.id) || [];
+    const next = posts.find((p) => p.status === 'pending');
+    return { ...media.out(m), posts, pending: posts.filter((p) => p.status === 'pending').length, sent: posts.filter((p) => p.status === 'sent').length, failed: posts.filter((p) => p.status === 'failed').length, next: next?.send_at || null, batches: [...new Set(posts.map((p) => p.batch).filter(Boolean))] };
+  });
+  res.json({ media: list, totalSize: list.reduce((a, m) => a + m.size, 0), accept: media.ACCEPT });
+});
+app.patch('/api/media/:id', (req, res) => {
+  try { res.json(media.out(media.rename(req.user.id, Number(req.params.id), req.body?.name))); } catch (err) { res.status(400).json({ error: err.message }); }
+});
 app.post('/api/media', mediaUpload.array('files', 60), (req, res) => {
   const { saved, errors } = saveUploads(req);
   res.status(saved.size || !errors.length ? 200 : 400).json({ media: [...saved.values()].map(media.out), errors, error: errors.length && !saved.size ? errors[0] : undefined });
@@ -517,6 +530,14 @@ app.post('/api/posts/import', mediaUpload.fields([{ name: 'lote', maxCount: 1 },
   res.status(r.ok ? 200 : 400).json({ ...r, errors: [...uploadErrors, ...r.errors], uploaded: saved.size, error: r.ok ? undefined : `${r.errors.length} erro(s) no lote: ${r.errors[0]}` });
 }));
 app.post('/api/posts/cancel', (req, res) => res.json({ canceled: posts.cancel(req.user.id, { ids: ids(req.body?.ids), batch: req.body?.lote || req.body?.batch }) }));
+app.post('/api/posts/:id/send-now', wrap(async (req, res) => {
+  await engine.runPostNow(req.user.id, Number(req.params.id));
+  res.json({ ok: true });
+}));
+app.post('/api/schedules/:id/skip-today', wrap(async (req, res) => {
+  engine.skipScheduleToday(req.user.id, Number(req.params.id));
+  res.json({ ok: true });
+}));
 app.post('/api/posts/:id/retry', (req, res) => res.json({ changed: posts.retry(req.user.id, Number(req.params.id), req.body?.quando) }));
 
 // ---- Chaves de API (só pela tela, com login normal) ----

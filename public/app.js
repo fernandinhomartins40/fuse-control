@@ -87,14 +87,16 @@ function ask(title, html, okText = 'OK') {
 const confirmBox = (title, text, okText = 'Confirmar') => ask(title, `<p>${esc(text)}</p>`, okText).then((r) => r !== null);
 
 // ---- Navegação ----
-const VIEWS = ['hoje', 'campanhas', 'agendamentos', 'contatos', 'verificar', 'ajustes'];
+const VIEWS = ['hoje', 'campanhas', 'agendamentos', 'midias', 'contatos', 'verificar', 'ajustes'];
 function route() {
-  const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'hoje';
+  const [name, arg] = location.hash.slice(1).split('/');
+  const view = VIEWS.includes(name) ? name : 'hoje';
   VIEWS.forEach((v) => ($('view-' + v).hidden = v !== view));
   document.querySelectorAll('.nav a').forEach((a) => a.setAttribute('aria-current', a.dataset.view === view ? 'page' : 'false'));
   if (view === 'hoje') loadDashboard();
   if (view === 'campanhas') { closeCampaign(); loadCampaigns(); }
   if (view === 'agendamentos') { closeSchedule(); loadSchedules(); loadPosts(); }
+  if (view === 'midias') loadMediaPage(arg ? Number(arg) : null);
   if (view === 'contatos') loadContacts();
   if (view === 'verificar') loadVerify();
   if (view === 'ajustes') { loadSettings(); loadKeys(); }
@@ -400,9 +402,12 @@ async function loadDashboard() {
     const pct = w.quota ? Math.min(100, Math.round((w.sent / w.quota) * 100)) : 0;
     return `<li><span class="w-time">${esc(w.start)}–${esc(w.end)}</span><span class="w-bar"><span style="width:${pct}%"></span></span><span class="w-n">${w.sent} de ${w.quota}</span></li>`;
   }).join('');
+  const todayActions = (kind, id, done) => (done ? '' : `<span class="today-actions">
+      <button class="soft" data-today-send="${kind}:${id}">Enviar agora</button>
+      <button class="quiet danger" data-today-cancel="${kind}:${id}">${kind === 'rec' ? 'Pular hoje' : 'Cancelar'}</button></span>`);
   const todayItems = [
-    ...d.schedulesToday.map((s) => ({ time: s.time, html: `<li><b class="time">${esc(s.time)}</b><span><b>${esc(s.name)}</b><small>${esc(s.target)}${s.mode !== 'fixed' ? ` · ${s.unused} conteúdo(s) restante(s)` : ''}</small></span><span class="pill ${s.sent ? 'ok' : s.skipped ? 'paused' : ''}">${s.sent ? 'Enviado' : s.skipped ? 'Hoje não' : 'Aguardando'}</span></li>` })),
-    ...(d.postsToday || []).map((p) => ({ time: p.time, html: `<li><b class="time">${esc(p.time)}</b><span><b>${esc(p.target)}</b><small>${esc(p.text || '')}${p.media ? ` · ${p.media} mídia(s)` : ''}</small></span><span class="pill ${p.status === 'sent' ? 'ok' : p.status === 'failed' ? 'paused' : ''}">${p.status === 'sent' ? 'Enviado' : p.status === 'failed' ? 'Não saiu' : 'Aguardando'}</span></li>` })),
+    ...d.schedulesToday.map((s) => ({ time: s.time, html: `<li><b class="time">${esc(s.time)}</b><span><b>${esc(s.name)}</b><small>Recorrente · ${esc(s.target)}${s.mode !== 'fixed' ? ` · ${s.unused} conteúdo(s) restante(s)` : ''}</small></span><span class="pill ${s.sent ? 'ok' : s.skipped ? 'paused' : ''}">${s.sent ? 'Enviado' : s.skipped ? 'Hoje não' : 'Aguardando'}</span>${todayActions('rec', s.id, s.sent || s.skipped)}</li>` })),
+    ...(d.postsToday || []).map((p) => ({ time: p.time, html: `<li><b class="time">${esc(p.time)}</b><span><b>${esc(p.target)}</b><small>${esc(p.text || '')}${p.media ? ` · ${p.media} mídia(s)` : ''}</small></span><span class="pill ${p.status === 'sent' ? 'ok' : p.status === 'failed' ? 'paused' : ''}">${p.status === 'sent' ? 'Enviado' : p.status === 'failed' ? 'Não saiu' : 'Aguardando'}</span>${todayActions('post', p.id, p.status !== 'pending')}</li>` })),
   ].sort((a, b) => (a.time < b.time ? -1 : 1));
   $('today-schedules').innerHTML = todayItems.length ? todayItems.map((i) => i.html).join('') : '<li class="empty-line">Nada agendado para hoje.</li>';
   $('events').innerHTML = d.events.length
@@ -431,6 +436,29 @@ function tickNext() {
   else el.textContent = 'Sem horário de envio configurado nos próximos dias. Confira os Ajustes.';
 }
 setInterval(tickNext, 1000);
+// Agendamentos de hoje: adiantar (enviar agora) ou cancelar/pular.
+$('today-schedules').addEventListener('click', async (e) => {
+  const sendBtn = e.target.closest('[data-today-send]');
+  const cancelBtn = e.target.closest('[data-today-cancel]');
+  const btn = sendBtn || cancelBtn;
+  if (!btn) return;
+  const [kind, id] = (btn.dataset.todaySend || btn.dataset.todayCancel).split(':');
+  try {
+    if (sendBtn) {
+      if (!(await confirmBox('Enviar agora', kind === 'rec' ? 'Mandar agora o conteúdo de hoje? Ele não sai de novo no horário marcado.' : 'Mandar este envio agora, antes do horário?', 'Enviar agora'))) return;
+      btn.disabled = true;
+      btn.textContent = 'Enviando...';
+      await send(kind === 'rec' ? `/api/schedules/${id}/run` : `/api/posts/${id}/send-now`, 'POST', kind === 'rec' ? { adiantar: true } : {});
+      toast('✅ Enviado');
+    } else {
+      if (!(await confirmBox(kind === 'rec' ? 'Pular hoje' : 'Cancelar envio', kind === 'rec' ? 'Não mandar este recorrente hoje? Amanhã ele volta normalmente.' : 'Cancelar este envio programado?', kind === 'rec' ? 'Pular hoje' : 'Cancelar envio'))) return;
+      await send(kind === 'rec' ? `/api/schedules/${id}/skip-today` : '/api/posts/cancel', 'POST', kind === 'rec' ? {} : { ids: [Number(id)] });
+      toast(kind === 'rec' ? 'Pulado hoje' : 'Envio cancelado');
+    }
+  } catch (err) { toast(err.message, true); }
+  loadDashboard();
+});
+
 $('btn-auto').onclick = async () => {
   const on = !dash?.autoOn;
   if (on && waState !== 'ready') toast('Atenção: o WhatsApp não está conectado. Os envios começam quando conectar.', true);
@@ -600,8 +628,7 @@ function renderPhone() {
   $('wa-chat').innerHTML = '<span class="wa-day">Hoje</span>' + (parts.join('') || '<p class="wa-hint">Escreva a mensagem ao lado para ver a prévia aqui.</p>');
 }
 // Mesmas regras do servidor (template.js), só para a prévia.
-function renderTemplate(tpl, name) {
-  const h = new Date().getHours();
+function renderTemplate(tpl, name, h = new Date().getHours()) {
   const period = h >= 5 && h < 12 ? 'Bom dia' : h >= 12 && h < 18 ? 'Boa tarde' : 'Boa noite';
   const tidy = (w) => (w && (w === w.toUpperCase() || w === w.toLowerCase()) ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : w || '');
   const full = String(name || '').trim().replace(/\s+/g, ' ');
@@ -917,9 +944,9 @@ $('btn-sched-delete').onclick = async () => {
 };
 
 
-// ---- Programados por data ----
+// ---- Programados por data: cada envio mostrado como vai chegar no WhatsApp ----
 let postFilter = 'pending';
-const KIND_ICON = { image: '🖼', video: '🎬', audio: '🎧', document: '📄' };
+const KIND_LABEL = { image: 'Foto', video: 'Vídeo', audio: 'Áudio', document: 'Documento' };
 const POST_LABEL = { pending: 'Programado', sent: 'Enviado', failed: 'Não saiu', canceled: 'Cancelado' };
 const fmtSize = (b) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 function dayTitle(day) {
@@ -928,7 +955,43 @@ function dayTitle(day) {
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const diff = Math.round((date - today) / 86400000);
   const label = date.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit' });
-  return diff === 0 ? `Hoje, ${label}` : diff === 1 ? `Amanhã, ${label}` : label.charAt(0).toUpperCase() + label.slice(1);
+  return diff === 0 ? `Hoje, ${label}` : diff === 1 ? `Amanhã, ${label}` : diff === -1 ? `Ontem, ${label}` : label.charAt(0).toUpperCase() + label.slice(1);
+}
+// Balão de mídia no estilo do WhatsApp (miniatura real da foto e o primeiro quadro do vídeo).
+function mediaBubble(m, meta) {
+  if (m.kind === 'image') return `<div class="wa-msg wa-img"><img src="${esc(m.url)}" alt="${esc(m.name)}" loading="lazy">${meta}</div>`;
+  if (m.kind === 'video') return `<div class="wa-msg wa-img wa-video"><video src="${esc(m.url)}#t=0.5" preload="metadata" muted playsinline></video><span class="play" aria-hidden="true"></span>${meta}</div>`;
+  if (m.kind === 'audio') return `<div class="wa-msg wa-audio"><span class="play-sm" aria-hidden="true"></span><span class="wave" aria-hidden="true"></span><small>${esc(m.name)}</small>${meta}</div>`;
+  return `<div class="wa-msg wa-doc"><span class="doc-ico" aria-hidden="true">${esc((m.name.split('.').pop() || 'doc').toUpperCase())}</span><span><b>${esc(m.name)}</b><small>${fmtSize(m.size)}</small></span>${meta}</div>`;
+}
+function postCard(p) {
+  const isGroup = !p.target || p.target.endsWith('@g.us');
+  const who = p.target_name || (p.target ? formatPhone(p.target) : '');
+  const hour = Number(p.send_at.slice(11, 13));
+  const time = p.send_at.slice(11);
+  const ticks = p.status === 'sent' ? '<i class="wa-ticks" aria-hidden="true"></i>' : '';
+  const meta = `<span class="wa-meta">${time}${ticks}</span>`;
+  const text = renderTemplate(p.text, isGroup ? null : p.target_name, hour);
+  const bubbles = [];
+  if (text.trim()) bubbles.push(`<div class="wa-msg"><span class="wa-text">${esc(text)}</span>${meta}</div>`);
+  const media = p.media.map((m) => mediaBubble(m, meta));
+  const chat = p.media_first ? [...media, ...bubbles] : [...bubbles, ...media];
+  return `<article class="post-card ${p.status}">
+    <header>
+      <b class="post-time">${esc(time)}</b>
+      <span class="post-avatar ${isGroup ? 'group' : ''}" aria-hidden="true">${isGroup ? '' : esc((p.target_name || '?').charAt(0).toUpperCase())}</span>
+      <span class="post-who"><b>${esc(who)}</b><small>${isGroup ? 'Grupo' : 'Pessoa'}${p.batch ? ` · ${esc(p.batch)}` : ''}</small></span>
+      <span class="pill ${p.status === 'sent' ? 'ok' : p.status === 'pending' ? 'active' : 'paused'}">${POST_LABEL[p.status]}</span>
+    </header>
+    <div class="post-chat">${chat.join('')}</div>
+    ${p.error ? `<p class="err post-err">${esc(p.error)}</p>` : ''}
+    <footer>
+      ${p.media.map((m) => `<a class="media-chip" href="#midias/${m.id}" title="Ver na biblioteca">${esc(KIND_LABEL[m.kind] || 'Arquivo')}: ${esc(m.name)}</a>`).join('')}
+      <span class="spacer"></span>
+      ${p.status === 'pending' ? `<button class="soft" data-send-post="${p.id}">Enviar agora</button><button class="quiet danger" data-cancel-post="${p.id}">Cancelar</button>` : ''}
+      ${p.status === 'failed' || p.status === 'canceled' ? `<button class="quiet" data-retry-post="${p.id}">Programar de novo</button>` : ''}
+    </footer>
+  </article>`;
 }
 async function loadPosts() {
   const batch = $('post-batch').value;
@@ -949,21 +1012,7 @@ async function loadPosts() {
     if (!byDay.has(day)) byDay.set(day, []);
     byDay.get(day).push(p);
   }
-  $('posts').innerHTML = [...byDay].map(([day, list]) => `<section class="post-day"><h3>${esc(dayTitle(day))}</h3><ul>${list.map((p) => `
-    <li class="post ${p.status}">
-      <b class="time">${esc(p.send_at.slice(11))}</b>
-      <div class="post-body">
-        <span class="post-to">${p.target?.endsWith('@g.us') || !p.target ? 'Grupo' : 'Para'} <b>${esc(p.target_name || (p.target ? formatPhone(p.target) : ''))}</b>${p.batch ? ` · <span class="note">${esc(p.batch)}</span>` : ''}</span>
-        ${p.text ? `<p>${esc(p.text)}</p>` : ''}
-        ${p.media.length ? `<div class="post-media">${p.media.map((m) => m.kind === 'image' ? `<img src="${esc(m.url)}" alt="${esc(m.name)}" loading="lazy">` : `<span class="media-chip">${KIND_ICON[m.kind] || '📎'} ${esc(m.name)}</span>`).join('')}</div>` : ''}
-        ${p.error ? `<span class="err">${esc(p.error)}</span>` : ''}
-      </div>
-      <div class="post-side">
-        <span class="pill ${p.status === 'sent' ? 'ok' : p.status === 'pending' ? 'active' : 'paused'}">${POST_LABEL[p.status]}</span>
-        ${p.status === 'pending' ? `<button class="quiet danger" data-cancel-post="${p.id}">Cancelar</button>` : ''}
-        ${p.status === 'failed' || p.status === 'canceled' ? `<button class="quiet" data-retry-post="${p.id}">Programar de novo</button>` : ''}
-      </div>
-    </li>`).join('')}</ul></section>`).join('');
+  $('posts').innerHTML = [...byDay].map(([day, list]) => `<section class="post-day"><h3>${esc(dayTitle(day))} <span class="note">${list.length} envio(s)</span></h3><div class="post-grid">${list.map(postCard).join('')}</div></section>`).join('');
 }
 $('post-tabs').onclick = (e) => {
   const b = e.target.closest('button[data-status]');
@@ -974,6 +1023,14 @@ $('post-tabs').onclick = (e) => {
 };
 $('post-batch').onchange = loadPosts;
 $('posts').onclick = async (e) => {
+  const sendNow = e.target.closest('[data-send-post]');
+  if (sendNow) {
+    if (!(await confirmBox('Enviar agora', 'Mandar este envio agora, antes do horário?', 'Enviar agora'))) return;
+    sendNow.disabled = true;
+    sendNow.textContent = 'Enviando...';
+    try { await send(`/api/posts/${sendNow.dataset.sendPost}/send-now`, 'POST'); toast('✅ Enviado'); } catch (err) { toast(err.message, true); }
+    return loadPosts();
+  }
   const c = e.target.closest('[data-cancel-post]');
   const r = e.target.closest('[data-retry-post]');
   if (c) {
@@ -1035,43 +1092,199 @@ $('form-import').onsubmit = async (e) => {
   }
 };
 
-// ---- Biblioteca de mídia ----
-async function loadMedia() {
-  const { media } = await api('/api/media');
-  $('media-list').innerHTML = media.length ? media.map((m) => `<li>
-    ${m.kind === 'image' ? `<img src="${esc(m.url)}" alt="" loading="lazy">` : `<span class="media-icon">${KIND_ICON[m.kind] || '📎'}</span>`}
-    <span class="m-name"><b>${esc(m.name)}</b><small>#${m.id} · ${fmtSize(m.size)}</small></span>
-    <button class="quiet" data-copy-media="${esc(m.name)}">Copiar nome</button>
-    <button class="quiet danger" data-del-media="${m.id}">Apagar</button>
-  </li>`).join('') : '<li class="empty-line">Nenhum arquivo ainda.</li>';
+// ---- Mídias (página própria) ----
+let mediaAll = [];
+let mediaKind = '';
+let mediaSel = null;
+const mediaChecked = new Set();
+const shortWhen = (s) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)} ${s.slice(11, 16)}` : '');
+function mediaThumb(m, big = false) {
+  if (m.kind === 'image') return `<img src="${esc(m.url)}" alt="" loading="lazy">`;
+  if (m.kind === 'video') return big
+    ? `<video src="${esc(m.url)}" controls preload="metadata" playsinline></video>`
+    : `<video src="${esc(m.url)}#t=0.5" preload="metadata" muted playsinline></video><span class="play" aria-hidden="true"></span>`;
+  if (m.kind === 'audio') return big
+    ? `<div class="thumb-ico audio" aria-hidden="true"></div><audio src="${esc(m.url)}" controls preload="metadata"></audio>`
+    : '<div class="thumb-ico audio" aria-hidden="true"></div>';
+  return `<div class="thumb-ico doc" aria-hidden="true"><span>${esc((m.name.split('.').pop() || 'doc').toUpperCase())}</span></div>`;
 }
-$('btn-media').onclick = async () => { $('media-status').textContent = ''; await loadMedia(); $('dlg-media').showModal(); };
-$('btn-media-upload').onclick = async () => {
-  const files = $('media-files').files;
-  if (!files.length) return toast('Escolha os arquivos', true);
-  const fd = new FormData();
-  for (const f of files) fd.append('files', f);
-  $('media-status').textContent = `Enviando ${files.length} arquivo(s)...`;
-  $('btn-media-upload').disabled = true;
-  try {
-    const r = await fetch('/api/media', { method: 'POST', body: fd }).then((x) => x.json());
-    $('media-status').textContent = `${r.media?.length || 0} arquivo(s) guardado(s).${r.errors?.length ? ' ' + r.errors.join(' ') : ''}`;
-    $('media-files').value = '';
-    loadMedia();
-  } catch (err) { $('media-status').textContent = err.message; }
-  $('btn-media-upload').disabled = false;
+function useBadge(m) {
+  if (m.pending) return `<span class="use pending">${m.pending} programado(s) · ${esc(shortWhen(m.next))}</span>`;
+  if (m.sent) return `<span class="use sent">Enviada ${m.sent}x</span>`;
+  if (m.failed) return `<span class="use failed">${m.failed} falha(s)</span>`;
+  return '<span class="use none">Sem uso</span>';
+}
+async function loadMediaPage(selectId) {
+  const r = await api('/api/media');
+  mediaAll = r.media;
+  $('media-input').accept = r.accept;
+  const counts = { image: 0, video: 0, audio: 0, document: 0 };
+  mediaAll.forEach((m) => counts[m.kind]++);
+  $('media-stats').textContent = mediaAll.length
+    ? `${mediaAll.length} arquivo(s) · ${fmtSize(r.totalSize)} · ${counts.image} foto(s), ${counts.video} vídeo(s), ${counts.audio} áudio(s), ${counts.document} documento(s)`
+    : 'Nenhum arquivo ainda.';
+  const batches = [...new Set(mediaAll.flatMap((m) => m.batches))].sort();
+  const cur = $('media-batch').value;
+  $('media-batch').innerHTML = '<option value="">Todos os lotes</option>' + batches.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('');
+  $('media-batch').value = batches.includes(cur) ? cur : '';
+  if (selectId !== undefined) mediaSel = selectId;
+  renderMediaGrid();
+  renderMediaDetail();
+}
+function filteredMedia() {
+  const q = $('media-search').value.trim().toLowerCase();
+  const use = $('media-use').value;
+  const batch = $('media-batch').value;
+  const list = mediaAll.filter((m) => (!mediaKind || m.kind === mediaKind)
+    && (!q || m.name.toLowerCase().includes(q) || `#${m.id}` === q)
+    && (!use || (use === 'unused' ? !m.posts.length : use === 'pending' ? m.pending : m.sent))
+    && (!batch || m.batches.includes(batch)));
+  const sort = $('media-sort').value;
+  const by = {
+    recent: (a, b) => b.id - a.id,
+    name: (a, b) => a.name.localeCompare(b.name, 'pt-BR'),
+    size: (a, b) => b.size - a.size,
+    next: (a, b) => (a.next || '9999').localeCompare(b.next || '9999') || b.id - a.id,
+  }[sort];
+  return list.sort(by);
+}
+function renderMediaGrid() {
+  const list = filteredMedia();
+  $('media-grid').innerHTML = list.length ? list.map((m) => `<article class="m-card ${m.id === mediaSel ? 'selected' : ''}" data-media="${m.id}">
+      <label class="m-check"><input type="checkbox" value="${m.id}" ${mediaChecked.has(m.id) ? 'checked' : ''} aria-label="Marcar ${esc(m.name)}"></label>
+      <button class="m-thumb ${m.kind}" type="button" data-open-media="${m.id}" aria-label="Ver ${esc(m.name)}">${mediaThumb(m)}<span class="m-kind">${KIND_LABEL[m.kind]}</span></button>
+      <div class="m-info"><b title="${esc(m.name)}">${esc(m.name)}</b><small>#${m.id} · ${fmtSize(m.size)}</small>${useBadge(m)}</div>
+    </article>`).join('')
+    : `<p class="empty">${mediaAll.length ? 'Nenhuma mídia com esses filtros.' : 'Arraste arquivos para cá ou toque em "Enviar arquivos".'}</p>`;
+  $('media-bulk').hidden = mediaChecked.size === 0;
+  $('media-selected').textContent = mediaChecked.size;
+}
+function renderMediaDetail() {
+  const m = mediaAll.find((x) => x.id === mediaSel);
+  const box = $('media-detail');
+  box.hidden = !m;
+  document.querySelector('.media-layout').classList.toggle('has-detail', !!m);
+  if (!m) return;
+  const uses = m.posts.length
+    ? `<ol class="m-uses">${m.posts.map((p) => `<li><span class="when">${esc(shortWhen(p.send_at))}</span><span class="what"><b>${esc(p.target || '')}</b>${p.text ? `<small>${esc(p.text)}</small>` : ''}${p.batch ? `<small>Lote: ${esc(p.batch)}</small>` : ''}</span><span class="pill ${p.status === 'sent' ? 'ok' : p.status === 'pending' ? 'active' : 'paused'}">${POST_LABEL[p.status]}</span></li>`).join('')}</ol>`
+    : '<p class="note">Ainda não está em nenhum envio programado.</p>';
+  box.innerHTML = `
+    <div class="md-head"><h2>Detalhes</h2><button type="button" class="close" data-media-close aria-label="Fechar detalhes">✕</button></div>
+    <div class="md-preview ${m.kind}">${mediaThumb(m, true)}</div>
+    <label for="md-name">Nome (é por ele que o lote e a IA acham o arquivo)</label>
+    <input id="md-name" type="text" value="${esc(m.name)}" maxlength="120">
+    <div class="md-refs">
+      <button class="ref" type="button" data-copy="${esc(m.name)}" title="Copiar">${esc(m.name)} <span>copiar</span></button>
+      <button class="ref" type="button" data-copy="#${m.id}" title="Copiar">#${m.id} <span>copiar</span></button>
+    </div>
+    <dl class="md-info"><dt>Tipo</dt><dd>${KIND_LABEL[m.kind]} (${esc(m.mime || '')})</dd><dt>Tamanho</dt><dd>${fmtSize(m.size)}</dd><dt>Enviada para a biblioteca</dt><dd>${esc(shortDate(m.created_at))}</dd></dl>
+    <h3 class="sub">Onde é usada <span class="opt">${m.posts.length} envio(s)</span></h3>
+    ${uses}
+    ${m.batches.length ? `<p><a class="link" href="#agendamentos" data-goto-batch="${esc(m.batches[0])}">Ver o lote "${esc(m.batches[0])}" em Agendamentos</a></p>` : ''}
+    <div class="dlg-actions">
+      <a class="btn soft" href="${esc(m.url)}" download="${esc(m.name)}">Baixar</a>
+      <button class="soft danger" type="button" data-del-media="${m.id}" ${m.pending ? 'disabled' : ''}>Apagar</button>
+    </div>
+    ${m.pending ? '<p class="note">Para apagar, cancele antes os envios programados que usam este arquivo.</p>' : ''}`;
+}
+$('media-kinds').onclick = (e) => {
+  const b = e.target.closest('button[data-kind]');
+  if (!b) return;
+  mediaKind = b.dataset.kind;
+  document.querySelectorAll('#media-kinds button').forEach((x) => x.classList.toggle('active', x === b));
+  renderMediaGrid();
 };
-$('media-list').onclick = async (e) => {
-  const c = e.target.closest('[data-copy-media]');
-  const d = e.target.closest('[data-del-media]');
-  if (c) { await navigator.clipboard.writeText(c.dataset.copyMedia).catch(() => {}); toast('Nome copiado: ' + c.dataset.copyMedia); }
-  if (d) {
-    if (!(await confirmBox('Apagar arquivo', 'Apagar este arquivo da biblioteca?', 'Apagar'))) { $('dlg-media').showModal(); return; }
-    try { await send('/api/media/' + d.dataset.delMedia, 'DELETE'); } catch (err) { toast(err.message, true); }
-    $('dlg-media').showModal();
-    loadMedia();
+['media-search', 'media-use', 'media-batch', 'media-sort'].forEach((id) => ($(id)[id === 'media-search' ? 'oninput' : 'onchange'] = renderMediaGrid));
+$('media-grid').addEventListener('click', (e) => {
+  const open = e.target.closest('[data-open-media]');
+  if (!open) return;
+  mediaSel = Number(open.dataset.openMedia);
+  history.replaceState(null, '', '#midias/' + mediaSel);
+  renderMediaGrid();
+  renderMediaDetail();
+  if (matchMedia('(max-width: 900px)').matches) $('media-detail').scrollIntoView({ behavior: 'smooth' });
+});
+$('media-grid').addEventListener('change', (e) => {
+  const cb = e.target.closest('.m-check input');
+  if (!cb) return;
+  cb.checked ? mediaChecked.add(Number(cb.value)) : mediaChecked.delete(Number(cb.value));
+  $('media-bulk').hidden = mediaChecked.size === 0;
+  $('media-selected').textContent = mediaChecked.size;
+});
+$('btn-media-clear-sel').onclick = () => { mediaChecked.clear(); renderMediaGrid(); };
+$('btn-media-del-sel').onclick = async () => {
+  const ids = [...mediaChecked];
+  const busy = ids.filter((id) => mediaAll.find((m) => m.id === id)?.pending);
+  if (!(await confirmBox('Apagar mídias', `Apagar ${ids.length - busy.length} arquivo(s)?${busy.length ? ` ${busy.length} ficam, porque estão em envios programados.` : ''}`, 'Apagar'))) return;
+  for (const id of ids.filter((x) => !busy.includes(x))) await send('/api/media/' + id, 'DELETE').catch(() => {});
+  mediaChecked.clear();
+  if (!mediaAll.some((m) => m.id === mediaSel && !busy.includes(m.id))) mediaSel = busy.includes(mediaSel) ? mediaSel : null;
+  loadMediaPage();
+};
+$('media-detail').addEventListener('click', async (e) => {
+  if (e.target.closest('[data-media-close]')) { mediaSel = null; history.replaceState(null, '', '#midias'); renderMediaGrid(); renderMediaDetail(); return; }
+  const copy = e.target.closest('[data-copy]');
+  if (copy) { await navigator.clipboard.writeText(copy.dataset.copy).catch(() => {}); toast('Copiado: ' + copy.dataset.copy); return; }
+  const go = e.target.closest('[data-goto-batch]');
+  if (go) { e.preventDefault(); location.hash = '#agendamentos'; setTimeout(() => { $('post-batch').value = go.dataset.gotoBatch; postFilter = 'pending'; loadPosts(); }, 300); return; }
+  const del = e.target.closest('[data-del-media]');
+  if (del) {
+    if (!(await confirmBox('Apagar mídia', 'Apagar este arquivo da biblioteca?', 'Apagar'))) return;
+    try { await send('/api/media/' + del.dataset.delMedia, 'DELETE'); mediaSel = null; history.replaceState(null, '', '#midias'); loadMediaPage(); } catch (err) { toast(err.message, true); }
   }
-};
+});
+$('media-detail').addEventListener('change', async (e) => {
+  if (e.target.id !== 'md-name') return;
+  try {
+    const m = await send('/api/media/' + mediaSel, 'PATCH', { name: e.target.value });
+    toast('Nome salvo: ' + m.name);
+    loadMediaPage();
+  } catch (err) { toast(err.message, true); }
+});
+
+// Envio de arquivos com progresso (um por vez), por botão ou arrastando para a página.
+function uploadOne(file, li) {
+  return new Promise((resolve) => {
+    const fd = new FormData();
+    fd.append('files', file);
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/media');
+    xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) li.querySelector('.bar span').style.width = `${Math.round((ev.loaded / ev.total) * 100)}%`; };
+    xhr.onload = () => {
+      let r = {};
+      try { r = JSON.parse(xhr.responseText); } catch {}
+      const ok = xhr.status === 200 && r.media?.length;
+      li.className = ok ? 'done' : 'fail';
+      li.querySelector('small').textContent = ok ? 'Guardado' : r.errors?.[0] || r.error || (xhr.status === 413 ? 'Arquivo grande demais (máximo 100 MB)' : `Erro ${xhr.status}`);
+      resolve(ok ? r.media[0].id : null);
+    };
+    xhr.onerror = () => { li.className = 'fail'; li.querySelector('small').textContent = 'Falhou a conexão'; resolve(null); };
+    xhr.send(fd);
+  });
+}
+async function uploadFiles(files) {
+  if (!files.length) return;
+  const queue = $('upload-queue');
+  const items = [...files].map((f) => {
+    const li = document.createElement('li');
+    li.innerHTML = `<span><b>${esc(f.name)}</b><small>${fmtSize(f.size)} · na fila</small></span><span class="bar"><span></span></span>`;
+    queue.prepend(li);
+    return [f, li];
+  });
+  let last = null;
+  for (const [f, li] of items) {
+    li.querySelector('small').textContent = `${fmtSize(f.size)} · enviando...`;
+    last = (await uploadOne(f, li)) || last;
+  }
+  await loadMediaPage(last ?? mediaSel);
+  setTimeout(() => queue.querySelectorAll('li.done').forEach((li) => li.remove()), 6000);
+}
+$('btn-media-pick').onclick = () => $('media-input').click();
+$('media-input').onchange = (e) => { uploadFiles(e.target.files); e.target.value = ''; };
+const viewMedia = $('view-midias');
+viewMedia.addEventListener('dragover', (e) => { e.preventDefault(); $('media-drop').classList.add('over'); });
+viewMedia.addEventListener('dragleave', (e) => { if (!viewMedia.contains(e.relatedTarget)) $('media-drop').classList.remove('over'); });
+viewMedia.addEventListener('drop', (e) => { e.preventDefault(); $('media-drop').classList.remove('over'); uploadFiles(e.dataTransfer.files); });
 
 // ---- Chaves de API ----
 async function loadKeys() {

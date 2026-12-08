@@ -19,6 +19,7 @@
       <a href="#hoje" data-view="hoje">Hoje</a>
       <a href="#campanhas" data-view="campanhas">Campanhas</a>
       <a href="#agendamentos" data-view="agendamentos">Agendamentos</a>
+      <a href="#midias" data-view="midias">Mídias</a>
       <a href="#contatos" data-view="contatos">Contatos</a>
       <a href="#verificar" data-view="verificar">Verificar</a>
       <a href="#ajustes" data-view="ajustes">Ajustes</a>
@@ -173,7 +174,7 @@
         <div class="view-head">
           <h1 id="h-scheds">Agendamentos</h1>
           <div class="head-actions">
-            <button id="btn-media" class="soft" type="button">Biblioteca de mídia</button>
+            <a class="btn soft" href="#midias">Biblioteca de mídia</a>
             <button id="btn-import" class="primary" type="button">Importar lote</button>
           </div>
         </div>
@@ -266,6 +267,64 @@
             </form>
           </section>
         </div>
+      </div>
+    </section>
+
+    <!-- ================= MÍDIAS ================= -->
+    <section id="view-midias" class="view" aria-labelledby="h-media" hidden>
+      <div class="view-head">
+        <div>
+          <h1 id="h-media">Mídias</h1>
+          <p id="media-stats" class="note"></p>
+        </div>
+        <div class="head-actions">
+          <input type="file" id="media-input" multiple hidden>
+          <button id="btn-media-pick" class="primary" type="button">Enviar arquivos</button>
+        </div>
+      </div>
+
+      <div id="media-drop" class="dropzone">
+        <p><b>Arraste fotos, vídeos, áudios e documentos para cá</b> ou use "Enviar arquivos". Até 100 MB cada. Ficam guardados no servidor.</p>
+        <ul id="upload-queue" class="upload-queue"></ul>
+      </div>
+
+      <div class="media-tools">
+        <label for="media-search" class="sr-only">Buscar mídia</label>
+        <input id="media-search" type="search" placeholder="Buscar pelo nome" autocomplete="off">
+        <div class="tabs" id="media-kinds" role="tablist" aria-label="Tipo">
+          <button data-kind="" class="active" role="tab">Todas</button>
+          <button data-kind="image" role="tab">Fotos</button>
+          <button data-kind="video" role="tab">Vídeos</button>
+          <button data-kind="audio" role="tab">Áudios</button>
+          <button data-kind="document" role="tab">Documentos</button>
+        </div>
+        <label for="media-use" class="sr-only">Uso</label>
+        <select id="media-use">
+          <option value="">Qualquer uso</option>
+          <option value="pending">Em envios programados</option>
+          <option value="sent">Já enviadas</option>
+          <option value="unused">Sem uso</option>
+        </select>
+        <label for="media-batch" class="sr-only">Lote</label>
+        <select id="media-batch"><option value="">Todos os lotes</option></select>
+        <label for="media-sort" class="sr-only">Ordenar</label>
+        <select id="media-sort">
+          <option value="recent">Mais recentes</option>
+          <option value="next">Próximo envio</option>
+          <option value="name">Nome</option>
+          <option value="size">Tamanho</option>
+        </select>
+      </div>
+
+      <div id="media-bulk" class="batch-bar" hidden>
+        <span><b id="media-selected">0</b> marcada(s)</span>
+        <button id="btn-media-clear-sel" class="quiet" type="button">Desmarcar</button>
+        <button id="btn-media-del-sel" class="soft danger" type="button">Apagar marcadas</button>
+      </div>
+
+      <div class="media-layout">
+        <div id="media-grid" class="media-grid" aria-live="polite"></div>
+        <aside id="media-detail" class="media-detail card" aria-label="Detalhes da mídia" hidden></aside>
       </div>
     </section>
 
@@ -560,20 +619,6 @@
       </div>
       <div id="imp-result" class="feedback" role="status" aria-live="polite" hidden></div>
     </form>
-  </dialog>
-
-  <dialog id="dlg-media" class="wide" aria-labelledby="h-media">
-    <div class="dlg-head">
-      <h2 id="h-media">Biblioteca de mídia</h2>
-      <button type="button" class="close" data-close aria-label="Fechar">✕</button>
-    </div>
-    <p class="note">Fica guardada no servidor. No lote, use o nome do arquivo (ex.: <b>aula-03.mp4</b>) ou o número (ex.: <b>#12</b>). Até 100 MB por arquivo.</p>
-    <div class="row">
-      <input id="media-files" type="file" multiple aria-label="Escolher arquivos">
-      <button id="btn-media-upload" class="primary" type="button">Enviar arquivos</button>
-    </div>
-    <p id="media-status" class="note" aria-live="polite"></p>
-    <ul id="media-list" class="media-list"></ul>
   </dialog>
 
   <dialog id="dlg-key" class="wide" aria-labelledby="h-key">

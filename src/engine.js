@@ -190,12 +190,19 @@ async function groupsCached(userId, st, client) {
   return st.groups.list;
 }
 
-async function runPost(userId, p, st) {
+// manual: botão "Enviar agora" — manda na hora, sem limite de atraso, e devolve o erro para a tela.
+async function runPost(userId, p, st, { manual = false } = {}) {
   const client = wa.get(userId);
   const label = `Programado de ${p.send_at.slice(8, 10)}/${p.send_at.slice(5, 7)} ${p.send_at.slice(11)} para ${p.target_name || p.target}`;
+  if (client.state !== 'ready' && manual) throw new Error('Conecte o WhatsApp antes de enviar');
   if (client.state !== 'ready') return warnOnce(userId, st, 'offline', 'error', `${label} está na hora, mas o WhatsApp não está conectado. Ele sai assim que conectar (até 6 h de atraso).`);
-  const fail = (msg) => { posts.markFailed(p.id, msg); st.postRetry.delete(p.id); store.event(userId, 'error', `${label} não saiu: ${msg}`); };
-  if (Date.now() - posts.parseWhen(p.send_at).getTime() > 6 * 3600000) return fail('passou mais de 6 h do horário (WhatsApp ou servidor fora do ar).');
+  const fail = (msg) => {
+    posts.markFailed(p.id, msg);
+    st.postRetry.delete(p.id);
+    store.event(userId, 'error', `${label} não saiu: ${msg}`);
+    if (manual) throw new Error(msg);
+  };
+  if (!manual && Date.now() - posts.parseWhen(p.send_at).getTime() > 6 * 3600000) return fail('passou mais de 6 h do horário (WhatsApp ou servidor fora do ar).');
   let target = p.target;
   if (!target) {
     const g = posts.findGroup(await groupsCached(userId, st, client).catch(() => null), p.target_name);
@@ -217,11 +224,12 @@ async function runPost(userId, p, st) {
     posts.markSent(p.id);
     st.postRetry.delete(p.id);
     store.logSend(userId, { kind: 'post', contactId: contact?.id, target, status: 'sent', message: r.text });
-    store.event(userId, 'ok', `${label}: enviado.`);
+    store.event(userId, 'ok', `${label}: enviado${manual ? ' agora (adiantado)' : ''}.`);
   } catch (err) {
     store.logSend(userId, { kind: 'post', contactId: contact?.id, target, status: 'failed', error: err.message });
     if (err.code === 'no_whatsapp') return fail('o número não tem WhatsApp.');
     if (err.code === 'restricted') return fail('o WhatsApp está impedindo este número de iniciar conversas novas (463).');
+    if (manual) throw err; // na tela: mostra o erro; o envio continua programado
     if (err.precheck) return; // desconectou/ocupado: tenta no próximo ciclo
     const retry = st.postRetry.get(p.id);
     const count = (retry?.count || 0) + 1;
@@ -438,7 +446,8 @@ async function sendItemNow(userId, itemId) {
   }
 }
 
-async function runScheduleNow(userId, scheduleId) {
+// advance: "Enviar agora" do painel — adianta o de hoje (não sai de novo no horário).
+async function runScheduleNow(userId, scheduleId, { advance = false } = {}) {
   const s = store.getSchedule(userId, scheduleId);
   if (!s) throw new Error('Agendamento não encontrado');
   const st = state(userId);
@@ -446,9 +455,30 @@ async function runScheduleNow(userId, scheduleId) {
   st.working = true;
   try {
     await runSchedule(userId, s, new Date(), st, { manual: true });
+    if (advance) store.markScheduleRun(s.id, dayKey(new Date()));
   } finally {
     st.working = false;
   }
+}
+
+async function runPostNow(userId, postId) {
+  const p = posts.list(userId, { status: 'pending' }).find((x) => x.id === postId);
+  if (!p) throw new Error('Envio não encontrado ou já enviado');
+  const st = state(userId);
+  if (st.working) throw new Error('Há um envio em andamento. Tente em alguns segundos.');
+  st.working = true;
+  try {
+    await runPost(userId, p, st, { manual: true });
+  } finally {
+    st.working = false;
+  }
+}
+
+function skipScheduleToday(userId, scheduleId) {
+  const s = store.getSchedule(userId, scheduleId);
+  if (!s) throw new Error('Agendamento não encontrado');
+  store.markScheduleRun(s.id, dayKey(new Date()));
+  store.event(userId, 'info', `"${s.name}" pulado hoje. Volta no próximo dia marcado.`);
 }
 
 function start() {
@@ -457,4 +487,4 @@ function start() {
   }, TICK_MS);
 }
 
-module.exports = { start, tick, dashboard, sendItemNow, runScheduleNow, slot, windowPlan, nextOpening, gapAfterSend, isOptOut, state, dayKey };
+module.exports = { start, tick, dashboard, sendItemNow, runScheduleNow, runPostNow, skipScheduleToday, slot, windowPlan, nextOpening, gapAfterSend, isOptOut, state, dayKey };

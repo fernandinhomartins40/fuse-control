@@ -137,6 +137,31 @@ function remove(userId, id) {
   return true;
 }
 
+// Onde cada mídia é usada: envios programados (menos os cancelados), do próximo para o mais antigo.
+function usage(userId) {
+  const map = new Map();
+  const rows = sql.prepare("SELECT id, batch, target, target_name, send_at, status, text, media_ids FROM posts WHERE user_id = ? AND media_ids != '' AND status != 'canceled' ORDER BY send_at").all(userId);
+  for (const p of rows) {
+    for (const id of p.media_ids.split(',').map(Number)) {
+      if (!map.has(id)) map.set(id, []);
+      map.get(id).push({ id: p.id, batch: p.batch, target: p.target_name || p.target, send_at: p.send_at, status: p.status, text: String(p.text || '').slice(0, 120) });
+    }
+  }
+  return map;
+}
+
+// Renomeia mantendo a extensão (o lote se refere à mídia pelo nome).
+function rename(userId, id, name) {
+  const m = get(userId, id);
+  if (!m) throw new Error('Mídia não encontrada');
+  const ext = require('path').extname(m.name).toLowerCase();
+  let base = cleanName(String(name || '').trim());
+  if (!base || base === 'arquivo') throw new Error('Informe um nome');
+  if (require('path').extname(base).toLowerCase() !== ext) base = base.replace(/\.[^.]*$/, '') + ext;
+  sql.prepare('UPDATE media SET name = ? WHERE id = ? AND user_id = ?').run(base, id, userId);
+  return get(userId, id);
+}
+
 const out = (m) => m && { id: m.id, name: m.name, kind: m.kind, mime: m.mime, size: m.size, created_at: m.created_at, url: `/api/media/${m.id}/file` };
 
-module.exports = { MAX_BYTES, ACCEPT, typeOf, addUploaded, addBuffer, addFromUrl, get, list, fullPath, findByRef, remove, out, userDir };
+module.exports = { usage, rename, MAX_BYTES, ACCEPT, typeOf, addUploaded, addBuffer, addFromUrl, get, list, fullPath, findByRef, remove, out, userDir };

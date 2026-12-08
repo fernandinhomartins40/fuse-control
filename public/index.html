@@ -101,20 +101,17 @@
               <button type="button" class="chip" data-var="{nome}">Primeiro nome</button>
               <button type="button" class="chip" data-var="{nome_completo}">Nome completo</button>
             </div>
-            <h3 class="sub">Imagem <span class="opt">opcional</span></h3>
-            <div class="image-box">
-              <img id="camp-image" alt="Imagem da campanha" hidden>
-              <p id="camp-no-image">Nenhuma imagem. Vai só o texto.</p>
-              <div class="image-actions">
-                <input type="file" id="camp-image-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
-                <button id="btn-camp-pick" class="soft" type="button">Escolher imagem</button>
-                <button id="btn-camp-remove" class="soft danger" type="button" hidden>Remover</button>
-              </div>
+            <h3 class="sub">Fotos, vídeos e arquivos <span class="opt">opcional</span></h3>
+            <ul id="camp-media" class="camp-media"></ul>
+            <div class="image-actions left">
+              <input type="file" id="camp-image-input" multiple hidden>
+              <button id="btn-camp-library" class="soft" type="button">Escolher da biblioteca</button>
+              <button id="btn-camp-pick" class="soft" type="button">Enviar arquivo</button>
             </div>
             <label for="camp-order" class="sub">O que vai primeiro</label>
             <select id="camp-order">
-              <option value="0">Texto, depois a imagem</option>
-              <option value="1">Imagem, depois o texto</option>
+              <option value="0">Texto, depois as mídias</option>
+              <option value="1">Mídias, depois o texto</option>
             </select>
           </section>
 

@@ -236,7 +236,11 @@ app.post('/api/auto', (req, res) => {
 });
 
 // ---- Campanhas ----
-const campaignOut = (c) => c && { ...c, imageUrl: c.image ? `/api/files/${encodeURIComponent(c.image)}` : null };
+const campaignOut = (c) => c && {
+  ...c,
+  imageUrl: c.image ? `/api/files/${encodeURIComponent(c.image)}` : null,
+  media: String(c.media_ids || '').split(',').filter(Boolean).map((id) => media.out(media.get(c.user_id, Number(id)))).filter(Boolean),
+};
 app.get('/api/campaigns', (req, res) => res.json({ campaigns: store.listCampaigns(req.user.id).map(campaignOut) }));
 app.post('/api/campaigns', (req, res) => res.json(campaignOut(store.createCampaign(req.user.id, { name: req.body?.name }))));
 app.get('/api/campaigns/:id', (req, res) => {
@@ -246,8 +250,8 @@ app.get('/api/campaigns/:id', (req, res) => {
 });
 app.put('/api/campaigns/:id', (req, res) => {
   try {
-    const { name, text, imageFirst, status } = req.body || {};
-    res.json(campaignOut(store.updateCampaign(req.user.id, req.params.id, { name, text, imageFirst, status })));
+    const { name, text, imageFirst, status, mediaIds } = req.body || {};
+    res.json(campaignOut(store.updateCampaign(req.user.id, req.params.id, { name, text, imageFirst, status, mediaIds })));
   } catch (err) {
     res.status(400).json({ error: err.message });
   }

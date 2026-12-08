@@ -28,6 +28,7 @@ addColumn('contacts', 'checked_at', 'TEXT'); // conferido pelo WhatsApp verifica
 addColumn('send_log', 'campaign_id', 'INTEGER');
 addColumn('send_log', 'schedule_id', 'INTEGER');
 addColumn('send_log', 'kind', "TEXT NOT NULL DEFAULT 'campaign'");
+// campanhas e conteúdos recorrentes também usam mídias da biblioteca (ids "3,7")
 
 sql.exec(`
   CREATE TABLE IF NOT EXISTS campaigns (
@@ -85,6 +86,8 @@ sql.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_events_user ON events(user_id, id);
 `);
+addColumn('campaigns', 'media_ids', "TEXT NOT NULL DEFAULT ''");
+addColumn('schedule_items', 'media_id', 'INTEGER');
 
 // ---- Ajustes do envio automático ----
 const DEFAULTS = {
@@ -234,9 +237,9 @@ const campaignStats = `
 const listCampaigns = (userId) => q(`${campaignStats} WHERE c.user_id = ? ORDER BY c.status = 'done', c.id DESC`).all(userId);
 const getCampaign = (userId, id) => q(`${campaignStats} WHERE c.user_id = ? AND c.id = ?`).get(userId, id);
 
-function createCampaign(userId, { name, text = '', image = null, imageFirst = false, status = 'paused' }) {
-  const r = q('INSERT INTO campaigns (user_id, name, text, image, image_first, status) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(userId, String(name || 'Nova campanha').trim().slice(0, 80) || 'Nova campanha', text, image, imageFirst ? 1 : 0, status);
+function createCampaign(userId, { name, text = '', image = null, imageFirst = false, status = 'paused', mediaIds = '' }) {
+  const r = q('INSERT INTO campaigns (user_id, name, text, image, image_first, status, media_ids) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(userId, String(name || 'Nova campanha').trim().slice(0, 80) || 'Nova campanha', String(text || '').slice(0, 4000), image, imageFirst ? 1 : 0, status, cleanMediaIds(userId, mediaIds));
   return getCampaign(userId, r.lastInsertRowid);
 }
 
@@ -249,10 +252,17 @@ function updateCampaign(userId, id, fields) {
     image: fields.image !== undefined ? fields.image : c.image,
     image_first: fields.imageFirst !== undefined ? (fields.imageFirst ? 1 : 0) : c.image_first,
     status: ['active', 'paused', 'done'].includes(fields.status) ? fields.status : c.status,
+    media_ids: fields.mediaIds !== undefined ? cleanMediaIds(userId, fields.mediaIds) : c.media_ids,
   };
-  q('UPDATE campaigns SET name = ?, text = ?, image = ?, image_first = ?, status = ? WHERE id = ? AND user_id = ?')
-    .run(next.name, next.text, next.image, next.image_first, next.status, id, userId);
+  q('UPDATE campaigns SET name = ?, text = ?, image = ?, image_first = ?, status = ?, media_ids = ? WHERE id = ? AND user_id = ?')
+    .run(next.name, next.text, next.image, next.image_first, next.status, next.media_ids, id, userId);
   return getCampaign(userId, id);
+}
+
+// Só ids de mídias deste usuário, sem repetir, na ordem dada.
+function cleanMediaIds(userId, v) {
+  const ids = (Array.isArray(v) ? v : String(v || '').split(',')).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0);
+  return [...new Set(ids)].filter((id) => q('SELECT 1 FROM media WHERE id = ? AND user_id = ?').get(id, userId)).join(',');
 }
 
 const deleteCampaign = (userId, id) => q('DELETE FROM campaigns WHERE id = ? AND user_id = ?').run(id, userId).changes;
@@ -314,7 +324,7 @@ function removeItems(userId, campaignId, ids) {
   return n;
 }
 
-const getItem = (userId, itemId) => q(`SELECT i.*, c.phone, c.name, c.opted_out, c.no_whatsapp, c.last_sent_at, c.warm, k.user_id, k.text, k.image, k.image_first, k.name AS campaign_name
+const getItem = (userId, itemId) => q(`SELECT i.*, c.phone, c.name, c.opted_out, c.no_whatsapp, c.last_sent_at, c.warm, k.user_id, k.text, k.image, k.image_first, k.media_ids, k.name AS campaign_name
   FROM campaign_items i JOIN campaigns k ON k.id = i.campaign_id JOIN contacts c ON c.id = i.contact_id
   WHERE i.id = ? AND k.user_id = ?`).get(itemId, userId);
 
@@ -433,10 +443,10 @@ function saveSchedule(userId, id, input) {
 const deleteSchedule = (userId, id) => q('DELETE FROM schedules WHERE id = ? AND user_id = ?').run(id, userId).changes;
 const getScheduleItem = (userId, itemId) => q(`SELECT i.* FROM schedule_items i JOIN schedules s ON s.id = i.schedule_id WHERE i.id = ? AND s.user_id = ?`).get(itemId, userId);
 
-function addScheduleItem(userId, scheduleId, { text, image }) {
+function addScheduleItem(userId, scheduleId, { text, image, mediaId }) {
   if (!getSchedule(userId, scheduleId)) throw new Error('Agendamento não encontrado');
   const pos = q('SELECT COALESCE(MAX(position), 0) + 1 AS p FROM schedule_items WHERE schedule_id = ?').get(scheduleId).p;
-  const r = q('INSERT INTO schedule_items (schedule_id, position, text, image) VALUES (?, ?, ?, ?)').run(scheduleId, pos, String(text || '').slice(0, 4000), image || null);
+  const r = q('INSERT INTO schedule_items (schedule_id, position, text, image, media_id) VALUES (?, ?, ?, ?, ?)').run(scheduleId, pos, String(text || '').slice(0, 4000), image || null, mediaId || null);
   return q('SELECT * FROM schedule_items WHERE id = ?').get(r.lastInsertRowid);
 }
 function updateScheduleItem(userId, itemId, { text, image, used }) {

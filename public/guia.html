@@ -148,19 +148,35 @@ curl -X POST https://zap.fuselink.com.br/api/media/url -H "Authorization: Bearer
   }
 }</code></pre>
     <h3>Ferramentas que a IA recebe</h3>
-    <ul>
-      <li><code>painel</code>: conexão, saúde do número e o que sai hoje</li>
-      <li><code>listar_grupos</code>: nomes exatos dos grupos</li>
-      <li><code>listar_midias</code>, <code>subir_midia_por_link</code>, <code>subir_midia_base64</code>: biblioteca</li>
-      <li><code>agendar_lote</code> (com <code>simular</code>), <code>listar_programados</code>, <code>listar_lotes</code>, <code>cancelar_programados</code></li>
-      <li><code>guia_formato</code>: este formato, para a IA consultar</li>
-    </ul>
-    <h3>Exemplo de pedido para a IA</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Área</th><th>Ferramentas</th></tr></thead>
+        <tbody>
+          <tr><td>Visão geral</td><td><code>painel</code>, <code>historico</code>, <code>listar_grupos</code>, <code>guia_formato</code></td></tr>
+          <tr><td>Mídias</td><td><code>listar_midias</code> (com onde cada uma é usada), <code>subir_midia_por_link</code>, <code>subir_midia_base64</code>, <code>renomear_midia</code>, <code>apagar_midia</code></td></tr>
+          <tr><td>Programados por data</td><td><code>agendar_lote</code> (com <code>simular</code>), <code>listar_programados</code>, <code>listar_lotes</code>, <code>cancelar_programados</code>, <code>enviar_programado_agora</code>, <code>reprogramar</code></td></tr>
+          <tr><td>Recorrentes</td><td><code>listar_recorrentes</code>, <code>criar_recorrente</code> (com conteúdos e mídias), <code>editar_recorrente</code>, <code>adicionar_conteudos_recorrente</code>, <code>apagar_recorrente</code>, <code>recorrente_agora</code> (enviar, adiantar ou pular hoje)</td></tr>
+          <tr><td>Campanhas</td><td><code>listar_campanhas</code>, <code>ver_campanha</code>, <code>criar_campanha</code> (texto, mídias e público de uma vez), <code>editar_campanha</code>, <code>publico_campanha</code>, <code>status_campanha</code>, <code>apagar_campanha</code></td></tr>
+          <tr><td>Contatos</td><td><code>listar_contatos</code>, <code>adicionar_contatos</code>, <code>editar_contato</code>, <code>etiquetar_contatos</code>, <code>apagar_contatos</code></td></tr>
+          <tr><td>Ajustes</td><td><code>ver_ajustes</code>, <code>alterar_ajustes</code> (limite, dias, períodos, aquecimento...), <code>envio_automatico</code>, <code>retomar_envios</code></td></tr>
+          <tr><td>Verificação</td><td><code>verificar_numeros</code>, <code>status_verificacao</code>, <code>salvar_verificados</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h3>Vídeos que estão no seu computador</h3>
+    <p>Pelo MCP só passam arquivos de até 8 MB. Para vídeos maiores criados no seu computador, a IA pode subir pela API com a mesma chave e depois usar o nome no lote:</p>
+<pre><code>curl -X POST https://zap.fuselink.com.br/api/media -H "Authorization: Bearer zf_SUA_CHAVE" \
+  -F "files=@questao-15.mp4" -F "files=@resposta-15.mp4"</code></pre>
+    <h3>Exemplos de pedido para a IA</h3>
 <pre><code>Leia a pasta "Fuse à Prova - semana 50" com as questões e respostas de cada dia.
 Suba os vídeos e fotos para o ZapFuse e agende no grupo "Fuse à Prova":
 questão às 08:00 e resposta às 20:00, de segunda a sábado.
-Simule primeiro, me mostre o resumo e só depois agende.</code></pre>
-    <p class="tip">A IA só faz o que a chave permite: agendar, subir mídia, listar e cancelar. Ela não troca senha nem gera outras chaves. Revogue a chave em Ajustes a qualquer momento.</p>
+Simule primeiro, me mostre o resumo e só depois agende.
+
+Crie a campanha "Lançamento do curso" com o vídeo lancamento.mp4 e este texto: ...
+Público: contatos com a etiqueta "interessados". Ative, ligue o envio automático
+com limite de 25 por dia, de segunda a sábado, e me mostre o painel.</code></pre>
+    <p class="tip">Com a chave, a IA gerencia o app inteiro (campanhas, contatos, ajustes, agendamentos e mídias), mas não troca sua senha nem gera outras chaves. Revogue a chave em Ajustes a qualquer momento.</p>
   </main>
 </body>
 </html>

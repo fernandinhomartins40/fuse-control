@@ -78,7 +78,9 @@ function ask(title, html, okText = 'OK') {
     dlg.returnValue = '';
     dlg.onclose = () => {
       if (dlg.returnValue !== 'ok') return resolve(null);
-      resolve(Object.fromEntries(new FormData($('form-ask'))));
+      // Campos simples como texto; r.all(nome) devolve todos os marcados de um campo (caixas de seleção).
+      const fd = new FormData($('form-ask'));
+      resolve({ ...Object.fromEntries(fd), all: (name) => fd.getAll(name) });
     };
     dlg.showModal();
     dlg.querySelector('input, select, textarea')?.focus();
@@ -532,14 +534,79 @@ function renderCampaignHead() {
   $('btn-camp-toggle').textContent = c.status === 'active' ? 'Pausar' : 'Ativar';
   $('camp-counts').textContent = `${c.total} na campanha: ${c.pending} na fila, ${c.sent} enviados${c.replied ? `, ${c.replied} responderam` : ''}${c.failed ? `, ${c.failed} não enviados` : ''}.`;
 }
+// Mídias da campanha: as da biblioteca (na ordem) e, em campanhas antigas, a imagem de antes.
+function campaignMediaList() {
+  const c = currentCampaign;
+  const list = (c.media || []).map((m) => ({ ...m, lib: true }));
+  if (c.imageUrl) list.unshift({ id: 'old', kind: 'image', name: 'Imagem (versão anterior)', url: c.imageUrl, size: 0 });
+  return list;
+}
 function showCampaignImage() {
-  const url = currentCampaign.imageUrl;
-  $('camp-image').hidden = !url;
-  $('camp-no-image').hidden = !!url;
-  $('btn-camp-remove').hidden = !url;
-  if (url) $('camp-image').src = url;
+  const list = campaignMediaList();
+  $('camp-media').innerHTML = list.length ? list.map((m, i) => `<li>
+      <span class="cm-thumb ${m.kind}">${mediaThumb(m)}</span>
+      <span class="cm-name"><b>${esc(m.name)}</b><small>${KIND_LABEL[m.kind] || 'Arquivo'}${m.size ? ' · ' + fmtSize(m.size) : ''}</small></span>
+      ${m.lib && i > (c0(list)) ? `<button class="quiet" type="button" data-cm-up="${m.id}" aria-label="Subir">↑</button>` : ''}
+      <button class="quiet danger" type="button" data-cm-remove="${m.id}">Tirar</button>
+    </li>`).join('') : '<li class="empty-line">Sem mídia: vai só o texto.</li>';
   renderPhone();
 }
+const c0 = (list) => (list[0]?.id === 'old' ? 1 : 0);
+const campMediaIds = () => (currentCampaign.media || []).map((m) => m.id);
+async function setCampaignMedia(ids) {
+  currentCampaign = await send('/api/campaigns/' + currentCampaign.id, 'PUT', { mediaIds: ids });
+  showCampaignImage();
+}
+$('camp-media').onclick = async (e) => {
+  const rm = e.target.closest('[data-cm-remove]');
+  const up = e.target.closest('[data-cm-up]');
+  if (rm) {
+    if (rm.dataset.cmRemove === 'old') { currentCampaign = await send(`/api/campaigns/${currentCampaign.id}/image`, 'DELETE'); showCampaignImage(); return; }
+    await setCampaignMedia(campMediaIds().filter((id) => id !== Number(rm.dataset.cmRemove)));
+  }
+  if (up) {
+    const ids = campMediaIds();
+    const i = ids.indexOf(Number(up.dataset.cmUp));
+    if (i > 0) { [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]]; await setCampaignMedia(ids); }
+  }
+};
+$('btn-camp-pick').onclick = () => $('camp-image-input').click();
+// Arquivo novo: vai para a biblioteca e entra na campanha.
+$('camp-image-input').onchange = async (e) => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  if (!files.length) return;
+  toast(`Enviando ${files.length} arquivo(s)...`);
+  const ids = campMediaIds();
+  for (const f of files) {
+    const fd = new FormData();
+    fd.append('files', f);
+    try {
+      const r = await fetch('/api/media', { method: 'POST', body: fd }).then((x) => x.json());
+      if (r.media?.[0]) ids.push(r.media[0].id);
+      else toast(r.errors?.[0] || r.error || 'Não deu para enviar ' + f.name, true);
+    } catch (err) { toast(err.message, true); }
+  }
+  await setCampaignMedia(ids);
+  toast('Mídia adicionada à campanha');
+};
+// Escolher da biblioteca: marcar várias e incluir no fim da lista.
+$('btn-camp-library').onclick = async () => {
+  const { media: all } = await api('/api/media');
+  const have = new Set(campMediaIds());
+  const options = all.filter((m) => !have.has(m.id));
+  if (!options.length) return toast(all.length ? 'Todas as mídias da biblioteca já estão nesta campanha' : 'A biblioteca está vazia: use "Enviar arquivo"', true);
+  const pending = ask('Escolher da biblioteca', `<input type="search" id="pick-search" placeholder="Buscar pelo nome" autocomplete="off">
+      <div class="pick-grid">${options.map((m) => `<label class="pick" data-name="${esc(m.name.toLowerCase())}"><input type="checkbox" name="media" value="${m.id}"><span class="cm-thumb ${m.kind}">${mediaThumb(m)}</span><small>${esc(m.name)}</small></label>`).join('')}</div>`, 'Incluir');
+  $('pick-search').oninput = (ev) => {
+    const q = ev.target.value.trim().toLowerCase();
+    document.querySelectorAll('#ask-body .pick').forEach((el) => (el.hidden = q && !el.dataset.name.includes(q)));
+  };
+  const r = await pending;
+  const picked = r ? r.all('media').map(Number) : [];
+  if (!picked.length) return;
+  await setCampaignMedia([...campMediaIds(), ...picked]);
+};
 
 let campSaveTimer = null;
 async function saveCampaign() {
@@ -575,28 +642,11 @@ $('camp-order').onchange = async () => {
   currentCampaign = await send('/api/campaigns/' + currentCampaign.id, 'PUT', { imageFirst: $('camp-order').value === '1' });
   renderPhone();
 };
-$('btn-camp-pick').onclick = () => $('camp-image-input').click();
-$('camp-image-input').onchange = async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  const fd = new FormData();
-  fd.append('image', file);
-  try {
-    currentCampaign = await send(`/api/campaigns/${currentCampaign.id}/image`, 'POST', fd);
-    showCampaignImage();
-    toast('Imagem salva');
-  } catch (err) { toast(err.message, true); }
-  e.target.value = '';
-};
-$('btn-camp-remove').onclick = async () => {
-  currentCampaign = await send(`/api/campaigns/${currentCampaign.id}/image`, 'DELETE');
-  showCampaignImage();
-};
 $('btn-camp-toggle').onclick = async () => {
   await saveCampaign();
   const c = currentCampaign;
   const status = c.status === 'active' ? 'paused' : 'active';
-  if (status === 'active' && !c.text.trim() && !c.image) return toast('Escreva a mensagem antes de ativar', true);
+  if (status === 'active' && !c.text.trim() && !c.image && !c.media_ids) return toast('Escreva a mensagem ou ponha uma mídia antes de ativar', true);
   if (status === 'active' && !c.pending) return toast('Coloque pessoas na fila antes de ativar', true);
   currentCampaign = await send('/api/campaigns/' + c.id, 'PUT', { status });
   renderCampaignHead();
@@ -623,8 +673,8 @@ function renderPhone() {
   const text = renderTemplate($('camp-text').value, previewContact?.name);
   const parts = [];
   if (text.trim()) parts.push(`<div class="wa-msg"><span class="wa-text">${esc(text)}</span>${meta}</div>`);
-  if (currentCampaign.imageUrl) parts.push(`<div class="wa-msg wa-img"><img src="${esc(currentCampaign.imageUrl)}" alt="">${meta}</div>`);
-  if ($('camp-order').value === '1') parts.reverse();
+  for (const m of campaignMediaList()) parts.push(mediaBubble(m, meta));
+  if ($('camp-order').value === '1' && text.trim()) parts.push(parts.shift()); // mídias antes do texto
   $('wa-chat').innerHTML = '<span class="wa-day">Hoje</span>' + (parts.join('') || '<p class="wa-hint">Escreva a mensagem ao lado para ver a prévia aqui.</p>');
 }
 // Mesmas regras do servidor (template.js), só para a prévia.
@@ -725,16 +775,11 @@ function tagOptions(selected = []) {
 }
 $('btn-aud-tags').onclick = async () => {
   await loadTags();
-  const dlg = $('dlg-ask');
-  const r = await new Promise((resolve) => {
-    ask('Adicionar por etiqueta', `<p class="note">Entram os contatos com qualquer uma das etiquetas marcadas. Sem nenhuma marcada, entram <b>todos</b> os contatos. Quem pediu para sair ou não tem WhatsApp fica de fora.</p>
+  const r = await ask('Adicionar por etiqueta', `<p class="note">Entram os contatos com qualquer uma das etiquetas marcadas. Sem nenhuma marcada, entram <b>todos</b> os contatos. Quem pediu para sair ou não tem WhatsApp fica de fora.</p>
       <div class="tag-pick">${tagOptions()}</div>
-      <label class="check"><input type="checkbox" name="requeue" value="1"> Quem já recebeu esta campanha volta para a fila</label>`, 'Adicionar').then(resolve);
-    // FormData com várias "tag": lê direto do formulário antes de fechar.
-    dlg.addEventListener('close', () => { dlg._tags = [...dlg.querySelectorAll('input[name=tag]:checked')].map((i) => i.value); }, { once: true });
-  });
+      <label class="check"><input type="checkbox" name="requeue" value="1"> Quem já recebeu esta campanha volta para a fila</label>`, 'Adicionar');
   if (!r) return;
-  const res = await send(`/api/campaigns/${currentCampaign.id}/audience`, 'POST', { tags: dlg._tags, requeue: r.requeue === '1' });
+  const res = await send(`/api/campaigns/${currentCampaign.id}/audience`, 'POST', { tags: r.all('tag'), requeue: r.requeue === '1' });
   toast(`${res.added} entraram${res.requeued ? `, ${res.requeued} voltaram para a fila` : ''}${res.skipped ? `, ${res.skipped} ficaram de fora (saíram da lista ou sem WhatsApp)` : ''}`);
   loadItems();
 };

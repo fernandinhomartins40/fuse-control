@@ -75,6 +75,13 @@ function isOptOut(body, words) {
   return list.some((w) => (w.includes(' ') ? (' ' + text + ' ').includes(' ' + w + ' ') : tokens.length <= 4 && tokens.includes(w)));
 }
 
+// Mídias da biblioteca (ids "3,7") no formato que o WhatsApp recebe.
+function libraryFiles(userId, ids) {
+  return String(ids || '').split(',').filter(Boolean).map((id) => media.get(userId, Number(id))).filter(Boolean)
+    .map((m) => ({ path: media.fullPath(userId, m), kind: m.kind, mime: m.mime, name: m.name }))
+    .filter((x) => fs.existsSync(x.path));
+}
+
 function imagePath(userId, file) {
   if (!file) return null;
   const full = path.join(db.DATA_DIR, 'uploads', String(userId), path.basename(file));
@@ -150,6 +157,7 @@ async function runSchedule(userId, s, now, st, { manual = false } = {}) {
   const isGroup = s.target.endsWith('@g.us');
   const contact = isGroup ? null : store.contactByPhone(userId, s.target);
   const image = imagePath(userId, content.image);
+  const files = content.media_id ? libraryFiles(userId, String(content.media_id)) : [];
   try {
     const r = await client.sendMessage({
       chatId: isGroup ? s.target : undefined,
@@ -157,6 +165,7 @@ async function runSchedule(userId, s, now, st, { manual = false } = {}) {
       template: content.text,
       listName: contact?.name || null,
       imagePath: image,
+      files,
       imageFirst: false,
     });
     if (s.mode !== 'fixed') store.markScheduleContentUsed(content.id);
@@ -266,6 +275,7 @@ async function sendItem(userId, item, cfg, st, { manual = false } = {}) {
       template: item.text,
       listName: item.name,
       imagePath: imagePath(userId, item.image),
+      files: libraryFiles(userId, item.media_ids),
       imageFirst: !!item.image_first,
     });
     store.markItemSent(userId, item, r.text);

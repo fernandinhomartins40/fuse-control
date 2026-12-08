@@ -1,94 +1,362 @@
 // Servidor MCP (Model Context Protocol) por HTTP: POST /mcp com "Authorization: Bearer zf_...".
-// Sem estado (cada requisição traz a chave); respostas em JSON. Permite que uma IA consulte o painel,
-// suba mídias e agende lotes de envios sem ninguém mexer na tela.
+// Sem estado; respostas em JSON. Dá a uma IA (ex.: Claude Code) o controle do app inteiro: mídias, envios
+// programados, recorrentes, campanhas, contatos, ajustes do envio automático e verificação de números.
+const db = require('./db');
 const wa = require('./whatsapp');
 const posts = require('./posts');
 const media = require('./media');
 const engine = require('./engine');
 const store = require('./store');
+const checker = require('./checker');
+const { parseList } = require('./phone');
 const { FORMAT_GUIDE } = require('./guide');
 
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
-const INSTRUCTIONS = `ZapFuse agenda mensagens de WhatsApp (texto, fotos, vídeos, áudios, documentos) para grupos e pessoas.
-Fluxo recomendado: 1) listar_grupos para ver os nomes exatos; 2) subir mídias com subir_midia_por_link (ou subir_midia_base64 para arquivos pequenos) e use o nome devolvido;
-3) agendar_lote com simular=true para validar; 4) agendar_lote de verdade; 5) listar_programados para conferir. Horários são de Brasília, formato "AAAA-MM-DD HH:MM".
-Use guia_formato para ver o formato completo do lote. Não use para envio em massa a desconhecidos.`;
+const INSTRUCTIONS = `ZapFuse gerencia mensagens de WhatsApp: envios programados por data (grupos e pessoas), recorrentes (todo dia no mesmo horário),
+campanhas para contatos (poucas por dia, com proteção do número), contatos com etiquetas, biblioteca de mídia e verificação de números.
+Fluxo típico para conteúdo do dia (ex.: questões às 8h e respostas às 20h): listar_grupos -> subir mídias (subir_midia_por_link ou subir_midia_base64)
+-> agendar_lote com simular=true -> agendar_lote -> listar_programados. Para campanhas: adicionar_contatos (com etiquetas) -> criar_campanha
+(texto, midias, publico) -> ativar com status_campanha -> envio_automatico ligado=true. Horários de Brasília, "AAAA-MM-DD HH:MM".
+Mídias são citadas pelo nome do arquivo na biblioteca ou por "#id". Comece por painel para ver o estado. Não é para envio em massa a desconhecidos.`;
 
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
+const str = (description) => ({ type: 'string', ...(description && { description }) });
+const int = (description) => ({ type: 'integer', ...(description && { description }) });
+const bool = (description) => ({ type: 'boolean', ...(description && { description }) });
+const arr = (items, description) => ({ type: 'array', items, ...(description && { description }) });
+const MIDIAS = arr(str(), 'Nomes na biblioteca, "#id" ou links http(s) públicos (são baixados)');
+const DIAS = str('"todos", "seg-sab", "seg-sex", "dias uteis", "fim de semana", lista como "seg,qua,sex" ou dígitos 0-6 (0 = domingo)');
+const ENVIO = obj({
+  quando: str('"AAAA-MM-DD HH:MM" (Brasília)'), grupo: str('Nome ou id do grupo'), para: str('Telefone com DDD'),
+  texto: str('Aceita {periodo} e, para pessoas, {nome}'), midias: MIDIAS, midia_primeiro: bool(),
+}, ['quando']);
+const CONTEUDO = obj({ texto: str(), midia: str('Nome na biblioteca ou "#id" (opcional)') });
+
 const TOOLS = [
-  { name: 'painel', description: 'Resumo de hoje: conexão do WhatsApp, saúde do número, envios de campanha, agendamentos e programados do dia, últimos eventos.', inputSchema: obj({}) },
-  { name: 'listar_grupos', description: 'Lista os grupos do WhatsApp conectado (id, nome, número de participantes). Use o nome exato no lote.', inputSchema: obj({}) },
-  { name: 'listar_midias', description: 'Lista as mídias guardadas na biblioteca (id, nome, tipo, tamanho). No lote, refira-se a elas pelo nome ou por "#id".', inputSchema: obj({ busca: { type: 'string', description: 'Parte do nome' } }) },
-  { name: 'subir_midia_por_link', description: 'Baixa um arquivo público (foto, vídeo, áudio ou documento, até 100 MB) para a biblioteca e devolve o nome a usar no lote.', inputSchema: obj({ url: { type: 'string' }, nome: { type: 'string', description: 'Nome com extensão (ex.: aula-03.mp4). Opcional.' } }, ['url']) },
-  { name: 'subir_midia_base64', description: 'Guarda um arquivo pequeno (até 8 MB) enviado em base64 na biblioteca.', inputSchema: obj({ nome: { type: 'string', description: 'Nome com extensão' }, base64: { type: 'string' } }, ['nome', 'base64']) },
-  {
-    name: 'agendar_lote',
-    description: 'Agenda vários envios de uma vez. Valida tudo antes; se houver erro nada é gravado e os erros voltam por envio. Use simular=true para só validar.',
-    inputSchema: obj({
-      lote: { type: 'string', description: 'Nome do lote (para achar e cancelar depois)' },
-      padrao: obj({ grupo: { type: 'string' }, para: { type: 'string' }, midia_primeiro: { type: 'boolean' } }),
-      envios: {
-        type: 'array',
-        items: obj({
-          quando: { type: 'string', description: '"AAAA-MM-DD HH:MM" (Brasília)' },
-          grupo: { type: 'string', description: 'Nome ou id do grupo' },
-          para: { type: 'string', description: 'Telefone com DDD (para mandar a uma pessoa)' },
-          texto: { type: 'string' },
-          midias: { type: 'array', items: { type: 'string' }, description: 'Nomes da biblioteca, "#id" ou links http(s)' },
-          midia_primeiro: { type: 'boolean' },
-        }, ['quando']),
-      },
-      simular: { type: 'boolean' },
-    }, ['envios']),
-  },
-  { name: 'listar_programados', description: 'Lista envios programados.', inputSchema: obj({ status: { type: 'string', enum: ['pending', 'sent', 'failed', 'canceled', 'all'] }, lote: { type: 'string' }, de: { type: 'string', description: 'AAAA-MM-DD' }, ate: { type: 'string', description: 'AAAA-MM-DD' } }) },
+  // visão geral
+  { name: 'painel', description: 'Estado de hoje: WhatsApp conectado (número), saúde do número, envios de campanha, agendamentos e programados do dia, pausas e últimos eventos.', inputSchema: obj({}) },
+  { name: 'historico', description: 'Últimos envios feitos (campanha, programado, recorrente), com situação e erro.', inputSchema: obj({ limite: int('Padrão 50, máx. 300') }) },
+  { name: 'listar_grupos', description: 'Grupos do WhatsApp conectado (id, nome, participantes).', inputSchema: obj({}) },
+  { name: 'guia_formato', description: 'Formato completo do lote de envios programados, com exemplo.', inputSchema: obj({}) },
+  // mídias
+  { name: 'listar_midias', description: 'Biblioteca de mídia, com onde cada arquivo é usado.', inputSchema: obj({ busca: str('Parte do nome'), tipo: { type: 'string', enum: ['image', 'video', 'audio', 'document'] } }) },
+  { name: 'subir_midia_por_link', description: 'Baixa um arquivo público (até 100 MB) para a biblioteca. Devolve o nome a usar.', inputSchema: obj({ url: str(), nome: str('Nome com extensão, ex.: aula-03.mp4') }, ['url']) },
+  { name: 'subir_midia_base64', description: 'Guarda um arquivo pequeno (até 8 MB) enviado em base64. Para arquivos locais maiores, use a API POST /api/media (multipart) com a mesma chave.', inputSchema: obj({ nome: str('Nome com extensão'), base64: str() }, ['nome', 'base64']) },
+  { name: 'renomear_midia', description: 'Renomeia uma mídia (mantém a extensão).', inputSchema: obj({ midia: str('Nome ou "#id"'), nome: str() }, ['midia', 'nome']) },
+  { name: 'apagar_midia', description: 'Apaga uma mídia que não está em envio programado pendente.', inputSchema: obj({ midia: str('Nome ou "#id"') }, ['midia']) },
+  // programados por data
+  { name: 'agendar_lote', description: 'Agenda vários envios com data e hora. Valida tudo antes; se houver erro nada é gravado. simular=true só valida.', inputSchema: obj({ lote: str('Nome do lote'), padrao: obj({ grupo: str(), para: str(), midia_primeiro: bool() }), envios: arr(ENVIO), simular: bool() }, ['envios']) },
+  { name: 'listar_programados', description: 'Envios programados por data.', inputSchema: obj({ status: { type: 'string', enum: ['pending', 'sent', 'failed', 'canceled', 'all'] }, lote: str(), de: str('AAAA-MM-DD'), ate: str('AAAA-MM-DD') }) },
   { name: 'listar_lotes', description: 'Lotes com contagem de pendentes, enviados e falhas.', inputSchema: obj({}) },
-  { name: 'cancelar_programados', description: 'Cancela envios ainda não enviados, por ids ou por lote inteiro.', inputSchema: obj({ ids: { type: 'array', items: { type: 'integer' } }, lote: { type: 'string' } }) },
-  { name: 'guia_formato', description: 'Explica o formato completo do lote, com exemplo.', inputSchema: obj({}) },
+  { name: 'cancelar_programados', description: 'Cancela envios ainda não enviados, por ids ou lote inteiro.', inputSchema: obj({ ids: arr(int()), lote: str() }) },
+  { name: 'enviar_programado_agora', description: 'Adianta um envio programado: manda agora.', inputSchema: obj({ id: int() }, ['id']) },
+  { name: 'reprogramar', description: 'Programa de novo um envio que falhou ou foi cancelado.', inputSchema: obj({ id: int(), quando: str('"AAAA-MM-DD HH:MM"') }, ['id', 'quando']) },
+  // recorrentes
+  { name: 'listar_recorrentes', description: 'Recorrentes (mesmo horário nos dias marcados) com seus conteúdos.', inputSchema: obj({}) },
+  { name: 'criar_recorrente', description: 'Cria um recorrente para um grupo ou pessoa. modo: sequence (um diferente por dia), loop (recomeça no fim) ou fixed (sempre o mesmo).', inputSchema: obj({ nome: str(), grupo: str(), para: str(), horario: str('"HH:MM"'), dias: DIAS, modo: { type: 'string', enum: ['sequence', 'loop', 'fixed'] }, ativo: bool(), conteudos: arr(CONTEUDO) }, ['nome', 'horario']) },
+  { name: 'editar_recorrente', description: 'Altera nome, destino, horário, dias, modo ou liga/desliga um recorrente.', inputSchema: obj({ id: int(), nome: str(), grupo: str(), para: str(), horario: str(), dias: DIAS, modo: { type: 'string', enum: ['sequence', 'loop', 'fixed'] }, ativo: bool() }, ['id']) },
+  { name: 'adicionar_conteudos_recorrente', description: 'Acrescenta conteúdos (texto e/ou mídia) ao fim da lista de um recorrente.', inputSchema: obj({ id: int(), conteudos: arr(CONTEUDO) }, ['id', 'conteudos']) },
+  { name: 'apagar_recorrente', description: 'Apaga um recorrente e seus conteúdos.', inputSchema: obj({ id: int() }, ['id']) },
+  { name: 'recorrente_agora', description: 'Manda agora o próximo conteúdo de um recorrente. adiantar=true marca o de hoje como feito; pular_hoje=true só pula o de hoje sem enviar.', inputSchema: obj({ id: int(), adiantar: bool(), pular_hoje: bool() }, ['id']) },
+  // campanhas
+  { name: 'listar_campanhas', description: 'Campanhas com contagens (na fila, enviados, falhas, respostas).', inputSchema: obj({}) },
+  { name: 'ver_campanha', description: 'Detalhes de uma campanha, mídias e os primeiros da fila.', inputSchema: obj({ id: int() }, ['id']) },
+  { name: 'criar_campanha', description: 'Cria campanha (texto com {periodo}/{nome}, mídias) e já define o público. Fica pausada, a não ser que ativar=true.', inputSchema: obj({ nome: str(), texto: str(), midias: MIDIAS, midia_primeiro: bool(), etiquetas: arr(str(), 'Contatos com qualquer destas etiquetas entram'), todos_contatos: bool(), telefones: str('Um por linha, com ou sem nome; também entram nos contatos'), ativar: bool() }, ['nome']) },
+  { name: 'editar_campanha', description: 'Altera nome, texto, mídias (lista completa) ou a ordem de uma campanha.', inputSchema: obj({ id: int(), nome: str(), texto: str(), midias: MIDIAS, midia_primeiro: bool() }, ['id']) },
+  { name: 'publico_campanha', description: 'Coloca mais gente na campanha (por etiquetas, todos ou telefones). reenviar=true volta para a fila quem já recebeu esta campanha.', inputSchema: obj({ id: int(), etiquetas: arr(str()), todos_contatos: bool(), telefones: str(), reenviar: bool() }, ['id']) },
+  { name: 'status_campanha', description: 'Ativa (entra no envio automático) ou pausa uma campanha.', inputSchema: obj({ id: int(), status: { type: 'string', enum: ['active', 'paused'] } }, ['id', 'status']) },
+  { name: 'apagar_campanha', description: 'Apaga uma campanha (os contatos continuam).', inputSchema: obj({ id: int() }, ['id']) },
+  // contatos
+  { name: 'listar_contatos', description: 'Contatos com etiquetas e situação.', inputSchema: obj({ busca: str(), etiqueta: str(), situacao: { type: 'string', enum: ['sem_nome', 'respondeu', 'saiu', 'sem_whatsapp', 'quente', 'verificado', 'nao_verificado'] }, limite: int('Padrão 200, máx. 2000') }) },
+  { name: 'adicionar_contatos', description: 'Adiciona contatos (lista ou texto com um por linha) e põe etiquetas. Quem já existe não duplica.', inputSchema: obj({ contatos: arr(obj({ nome: str(), telefone: str() }, ['telefone'])), texto: str(), etiquetas: arr(str()) }) },
+  { name: 'editar_contato', description: 'Altera nome, etiquetas (lista completa) ou marca que pediu para sair.', inputSchema: obj({ telefone: str(), id: int(), nome: str(), etiquetas: arr(str()), saiu_da_lista: bool() }) },
+  { name: 'etiquetar_contatos', description: 'Põe ou tira etiquetas de vários contatos (por telefones ou ids).', inputSchema: obj({ telefones: arr(str()), ids: arr(int()), adicionar: arr(str()), remover: arr(str()) }) },
+  { name: 'apagar_contatos', description: 'Apaga contatos (saem também das campanhas).', inputSchema: obj({ telefones: arr(str()), ids: arr(int()) }) },
+  // ajustes
+  { name: 'ver_ajustes', description: 'Ajustes do envio automático das campanhas.', inputSchema: obj({}) },
+  { name: 'alterar_ajustes', description: 'Altera os ajustes do envio automático. Só os campos enviados mudam.', inputSchema: obj({
+    limite_diario: int('Mensagens de campanha por dia (1-200)'), intervalo_minimo_s: int('Segundos mínimos entre duas (30-3600)'), dias: DIAS,
+    periodos: arr(obj({ inicio: str('"HH:MM"'), fim: str('"HH:MM"'), parte: int('Porcentagem do dia') }, ['inicio', 'fim', 'parte'])),
+    aquecimento: bool(), limite_aquecimento: int(), aumento_por_dia: int(), dias_descanso: int(), palavras_saida: str('Separadas por vírgula'),
+  }) },
+  { name: 'envio_automatico', description: 'Liga ou desliga o envio automático das campanhas ativas.', inputSchema: obj({ ligado: bool() }, ['ligado']) },
+  { name: 'retomar_envios', description: 'Tira a pausa de proteção antes da hora (use com cuidado: a pausa existe porque o WhatsApp reclamou).', inputSchema: obj({}) },
+  // verificação
+  { name: 'verificar_numeros', description: 'Põe números na fila do WhatsApp verificador (que nunca envia) e começa a conferir. Precisa do verificador conectado.', inputSchema: obj({ texto: str('Um por linha, com ou sem nome'), contatos_nao_verificados: bool('Põe na fila os contatos ainda não verificados'), iniciar: bool('Padrão true') }) },
+  { name: 'status_verificacao', description: 'Andamento e resultado da verificação (com WhatsApp, sem WhatsApp, na fila).', inputSchema: obj({}) },
+  { name: 'salvar_verificados', description: 'Salva como contatos os números com WhatsApp da verificação.', inputSchema: obj({ etiquetas: arr(str()) }) },
 ];
 
+// ---- ajudantes ----
+const DAY_WORDS = { dom: 0, domingo: 0, seg: 1, segunda: 1, ter: 2, terca: 2, qua: 3, quarta: 3, qui: 4, quinta: 4, sex: 5, sexta: 5, sab: 6, sabado: 6 };
+const norm = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
+function parseDays(v) {
+  if (v === undefined || v === null || v === '') return undefined;
+  const t = norm(Array.isArray(v) ? v.join(',') : v);
+  if (/^[0-6]+$/.test(t)) return t;
+  if (/todos|todo dia|diario/.test(t)) return '0123456';
+  if (/uteis|seg.*sex/.test(t)) return '12345';
+  if (/seg.*sab/.test(t)) return '123456';
+  if (/fim de semana|fds/.test(t)) return '06';
+  const days = t.split(/[^a-z0-9]+/).map((w) => (/^[0-6]$/.test(w) ? Number(w) : DAY_WORDS[w])).filter((d) => d !== undefined);
+  if (!days.length) throw new Error(`Não entendi os dias "${v}". Use "seg-sab", "todos" ou "seg,qua,sex"`);
+  return [...new Set(days)].sort().join('');
+}
 async function groupsOf(userId) {
   const c = wa.get(userId);
   return c.state === 'ready' ? c.listGroups() : null;
 }
+async function targetOf(userId, { grupo, para }) {
+  if (grupo) {
+    const groups = await groupsOf(userId);
+    const g = posts.findGroup(groups, grupo);
+    if (!g) throw new Error(groups ? `Não achei o grupo "${grupo}"` : 'Conecte o WhatsApp para eu achar o grupo pelo nome (ou informe o id ...@g.us)');
+    return { target: g.id, targetName: g.name };
+  }
+  if (para) {
+    const p = require('./phone').normalizePhone(para);
+    if (!p) throw new Error(`Telefone "${para}" inválido`);
+    return { target: p, targetName: store.contactByPhone(userId, p)?.name || null };
+  }
+  return {};
+}
+async function mediaIds(userId, refs) {
+  const ids = [];
+  for (const ref of [].concat(refs || [])) {
+    const m = /^https?:\/\//i.test(ref) ? await media.addFromUrl(userId, ref) : media.findByRef(userId, ref);
+    if (!m) throw new Error(`Mídia "${ref}" não encontrada na biblioteca`);
+    ids.push(m.id);
+  }
+  return ids;
+}
+const findMedia = (userId, ref) => {
+  const m = media.findByRef(userId, ref);
+  if (!m) throw new Error(`Mídia "${ref}" não encontrada`);
+  return m;
+};
+function contactIdsFrom(userId, { telefones, ids }) {
+  const out = [...(ids || []).map(Number)];
+  for (const t of telefones || []) {
+    const p = require('./phone').normalizePhone(t);
+    const c = p && store.contactByPhone(userId, p);
+    if (c) out.push(c.id);
+  }
+  return [...new Set(out)];
+}
+function audience(userId, campaignId, { etiquetas, todos_contatos: all, telefones, reenviar }) {
+  let ids = [];
+  let invalid = [];
+  if (telefones) {
+    const parsed = parseList(telefones);
+    invalid = parsed.invalid;
+    db.addContacts(userId, parsed.valid);
+    ids.push(...parsed.valid.map((c) => store.contactByPhone(userId, c.phone)?.id).filter(Boolean));
+  }
+  if (etiquetas?.length || all) ids.push(...store.contactIdsByTags(userId, all ? [] : etiquetas));
+  ids = [...new Set(ids)];
+  if (!ids.length) return { added: 0, requeued: 0, skipped: 0, invalid };
+  return { ...store.addToCampaign(userId, campaignId, ids, { requeue: !!reenviar }), invalid };
+}
+const campaignView = (userId, c) => c && ({
+  id: c.id, nome: c.name, status: c.status, texto: c.text, midia_primeiro: !!c.image_first,
+  midias: String(c.media_ids || '').split(',').filter(Boolean).map((id) => media.get(userId, Number(id))?.name).filter(Boolean),
+  imagem_antiga: c.image || undefined, total: c.total, na_fila: c.pending, enviados: c.sent, falhas: c.failed, respostas: c.replied,
+});
+const scheduleView = (userId, s) => ({
+  id: s.id, nome: s.name, destino: s.target_name || s.target, horario: s.time, dias: s.days, modo: s.mode, ativo: !!s.active,
+  conteudos: store.scheduleItems(s.id).map((i) => ({ id: i.id, texto: i.text, midia: i.media_id ? media.get(userId, i.media_id)?.name : i.image || undefined, ja_enviado: !!i.used_at })),
+});
 
-async function callTool(user, name, args = {}) {
+async function callTool(user, name, a = {}) {
   const uid = user.id;
   switch (name) {
     case 'painel': {
       const d = engine.dashboard(uid);
       const c = wa.get(uid).getStatus();
-      return { whatsapp: { estado: c.state, numero: c.me }, ...d, events: d.events.slice(0, 15) };
+      const v = wa.get(checker.checkerKey(uid)).getStatus();
+      return { whatsapp_envio: { estado: c.state, numero: c.me }, whatsapp_verificador: { estado: v.state, numero: v.me }, ...d, events: d.events.slice(0, 15) };
     }
+    case 'historico':
+      return db.raw.prepare('SELECT created_at AS quando, kind AS tipo, phone AS destino, status, error AS erro, substr(message, 1, 120) AS texto FROM send_log WHERE user_id = ? ORDER BY id DESC LIMIT ?')
+        .all(uid, Math.min(Number(a.limite) || 50, 300));
     case 'listar_grupos': {
       const g = await groupsOf(uid);
       if (!g) throw new Error('O WhatsApp de envio não está conectado');
       return g;
     }
+    case 'guia_formato': return FORMAT_GUIDE;
+
     case 'listar_midias': {
-      const q = String(args.busca || '').toLowerCase();
-      return media.list(uid).filter((m) => !q || m.name.toLowerCase().includes(q)).slice(0, 300).map(media.out);
+      const q = String(a.busca || '').toLowerCase();
+      const use = media.usage(uid);
+      return media.list(uid).filter((m) => (!q || m.name.toLowerCase().includes(q)) && (!a.tipo || m.kind === a.tipo)).slice(0, 300)
+        .map((m) => ({ ...media.out(m), usada_em: (use.get(m.id) || []).map((p) => ({ id: p.id, quando: p.send_at, destino: p.target, status: p.status })) }));
     }
-    case 'subir_midia_por_link': return media.out(await media.addFromUrl(uid, args.url, args.nome));
+    case 'subir_midia_por_link': return media.out(await media.addFromUrl(uid, a.url, a.nome));
     case 'subir_midia_base64': {
-      const buf = Buffer.from(String(args.base64 || '').replace(/^data:[^,]*,/, ''), 'base64');
-      if (buf.length > 8 * 1024 * 1024) throw new Error('Arquivo maior que 8 MB: use subir_midia_por_link');
-      return media.out(media.addBuffer(uid, args.nome, buf));
+      const buf = Buffer.from(String(a.base64 || '').replace(/^data:[^,]*,/, ''), 'base64');
+      if (buf.length > 8 * 1024 * 1024) throw new Error('Arquivo maior que 8 MB: use subir_midia_por_link ou a API POST /api/media');
+      return media.out(media.addBuffer(uid, a.nome, buf));
     }
+    case 'renomear_midia': return media.out(media.rename(uid, findMedia(uid, a.midia).id, a.nome));
+    case 'apagar_midia': return { apagada: media.remove(uid, findMedia(uid, a.midia).id) };
+
     case 'agendar_lote': {
-      const { simular, ...data } = args;
-      return posts.importBatch(uid, data, { groups: await groupsOf(uid).catch(() => null), dryRun: !!simular });
+      const { simular, ...data } = a;
+      const r = await posts.importBatch(uid, data, { groups: await groupsOf(uid).catch(() => null), dryRun: !!simular });
+      if (r.created && !r.dryRun) store.event(uid, 'info', `Lote "${r.batch}": ${r.created} envio(s) programado(s) pela IA.`);
+      return r;
     }
     case 'listar_programados':
-      return posts.list(uid, { status: args.status || 'pending', batch: args.lote, from: args.de, to: args.ate, limit: 300 })
+      return posts.list(uid, { status: a.status || 'pending', batch: a.lote, from: a.de, to: a.ate, limit: 300 })
         .map((p) => ({ id: p.id, lote: p.batch, quando: p.send_at, destino: p.target_name || p.target, texto: p.text, midias: p.media.map((m) => m.name), status: p.status, erro: p.error }));
     case 'listar_lotes': return posts.batches(uid);
     case 'cancelar_programados': {
-      const n = posts.cancel(uid, { ids: (args.ids || []).map(Number), batch: args.lote });
-      if (n) store.event(uid, 'info', `${n} envio(s) programado(s) cancelado(s) pela API.`);
+      const n = posts.cancel(uid, { ids: (a.ids || []).map(Number), batch: a.lote });
+      if (n) store.event(uid, 'info', `${n} envio(s) programado(s) cancelado(s) pela IA.`);
       return { cancelados: n };
     }
-    case 'guia_formato': return FORMAT_GUIDE;
+    case 'enviar_programado_agora': await engine.runPostNow(uid, Number(a.id)); return { enviado: true };
+    case 'reprogramar': {
+      if (!posts.parseWhen(a.quando)) throw new Error('"quando" inválido');
+      return { alterado: posts.retry(uid, Number(a.id), a.quando) };
+    }
+
+    case 'listar_recorrentes': return store.listSchedules(uid).map((s) => scheduleView(uid, s));
+    case 'criar_recorrente': {
+      const t = await targetOf(uid, a);
+      if (!t.target) throw new Error('Informe "grupo" ou "para"');
+      const s = store.saveSchedule(uid, null, { name: a.nome, target: t.target, targetName: t.targetName, time: a.horario, days: parseDays(a.dias) || '0123456', mode: a.modo, active: a.ativo !== false });
+      for (const c of a.conteudos || []) store.addScheduleItem(uid, s.id, { text: c.texto, mediaId: c.midia ? findMedia(uid, c.midia).id : null });
+      return scheduleView(uid, store.getSchedule(uid, s.id));
+    }
+    case 'editar_recorrente': {
+      const t = await targetOf(uid, a);
+      const s = store.saveSchedule(uid, Number(a.id), { name: a.nome, target: t.target, targetName: t.targetName, time: a.horario, days: parseDays(a.dias), mode: a.modo, active: a.ativo });
+      return scheduleView(uid, s);
+    }
+    case 'adicionar_conteudos_recorrente': {
+      const s = store.getSchedule(uid, Number(a.id));
+      if (!s) throw new Error('Recorrente não encontrado');
+      for (const c of a.conteudos || []) {
+        if (!String(c.texto || '').trim() && !c.midia) throw new Error('Cada conteúdo precisa de texto ou mídia');
+        store.addScheduleItem(uid, s.id, { text: c.texto, mediaId: c.midia ? findMedia(uid, c.midia).id : null });
+      }
+      return scheduleView(uid, store.getSchedule(uid, s.id));
+    }
+    case 'apagar_recorrente': return { apagado: store.deleteSchedule(uid, Number(a.id)) };
+    case 'recorrente_agora': {
+      if (a.pular_hoje) { engine.skipScheduleToday(uid, Number(a.id)); return { pulado_hoje: true }; }
+      await engine.runScheduleNow(uid, Number(a.id), { advance: !!a.adiantar });
+      return { enviado: true };
+    }
+
+    case 'listar_campanhas': return store.listCampaigns(uid).map((c) => campaignView(uid, c));
+    case 'ver_campanha': {
+      const c = store.getCampaign(uid, Number(a.id));
+      if (!c) throw new Error('Campanha não encontrada');
+      const fila = store.listItems(uid, c.id, 'pending').slice(0, 30).map((i) => ({ nome: i.name, telefone: i.phone }));
+      return { ...campaignView(uid, c), primeiros_da_fila: fila };
+    }
+    case 'criar_campanha': {
+      const c = store.createCampaign(uid, { name: a.nome, text: a.texto || '', imageFirst: !!a.midia_primeiro, mediaIds: await mediaIds(uid, a.midias) });
+      const pub = audience(uid, c.id, a);
+      if (a.ativar) {
+        if (!store.getCampaign(uid, c.id).pending) throw new Error('Campanha criada, mas sem ninguém na fila: não ativei');
+        store.updateCampaign(uid, c.id, { status: 'active' });
+      }
+      store.event(uid, 'info', `Campanha "${c.name}" criada pela IA.`);
+      return { ...campaignView(uid, store.getCampaign(uid, c.id)), publico: pub, aviso: store.getConfig(uid).autoOn ? undefined : 'O envio automático está desligado: use envio_automatico ligado=true para começar.' };
+    }
+    case 'editar_campanha': {
+      const fields = { name: a.nome, text: a.texto, imageFirst: a.midia_primeiro };
+      if (a.midias !== undefined) fields.mediaIds = await mediaIds(uid, a.midias);
+      return campaignView(uid, store.updateCampaign(uid, Number(a.id), fields));
+    }
+    case 'publico_campanha': return audience(uid, Number(a.id), a);
+    case 'status_campanha': {
+      const c = store.getCampaign(uid, Number(a.id));
+      if (!c) throw new Error('Campanha não encontrada');
+      if (a.status === 'active' && !c.text.trim() && !c.image && !c.media_ids) throw new Error('A campanha não tem texto nem mídia');
+      if (a.status === 'active' && !c.pending) throw new Error('A campanha não tem ninguém na fila');
+      return campaignView(uid, store.updateCampaign(uid, c.id, { status: a.status }));
+    }
+    case 'apagar_campanha': return { apagada: store.deleteCampaign(uid, Number(a.id)) };
+
+    case 'listar_contatos': {
+      const q = norm(a.busca);
+      const digits = String(a.busca || '').replace(/\D/g, '');
+      const sit = {
+        sem_nome: (c) => !c.name, respondeu: (c) => !!c.replied_at, saiu: (c) => !!c.opted_out, sem_whatsapp: (c) => !!c.no_whatsapp,
+        quente: (c) => !!c.warm, verificado: (c) => !!c.checked_at && !c.no_whatsapp, nao_verificado: (c) => !c.checked_at && !c.no_whatsapp,
+      }[a.situacao] || (() => true);
+      return store.listContacts(uid).filter((c) => (!a.etiqueta || c.tags.includes(store.parseTags(a.etiqueta)[0])) && sit(c)
+        && (!q || norm(c.name).includes(q) || (digits && c.phone.includes(digits))))
+        .slice(0, Math.min(Number(a.limite) || 200, 2000))
+        .map((c) => ({ id: c.id, nome: c.name, telefone: c.phone, etiquetas: c.tags, saiu: !!c.opted_out, sem_whatsapp: !!c.no_whatsapp, respondeu_em: c.replied_at, ultimo_envio: c.last_sent_at }));
+    }
+    case 'adicionar_contatos': {
+      const lines = [...(a.contatos || []).map((c) => `${c.nome || ''} ${c.telefone}`), ...String(a.texto || '').split(/\r?\n/)].join('\n');
+      const { valid, invalid } = parseList(lines);
+      const r = db.addContacts(uid, valid);
+      const tags = store.parseTags(a.etiquetas);
+      if (tags.length) store.updateContactTags(uid, valid.map((c) => store.contactByPhone(uid, c.phone)?.id).filter(Boolean), tags, []);
+      return { novos: r.added, ja_existiam: r.existing, invalidos: invalid };
+    }
+    case 'editar_contato': {
+      const id = a.id || contactIdsFrom(uid, { telefones: [a.telefone] })[0];
+      if (!id) throw new Error('Contato não encontrado');
+      store.updateContact(uid, Number(id), { name: a.nome, tags: a.etiquetas, optedOut: a.saiu_da_lista });
+      if (a.saiu_da_lista) store.closeBlockedItems(uid);
+      return { ok: true };
+    }
+    case 'etiquetar_contatos': return { alterados: store.updateContactTags(uid, contactIdsFrom(uid, a), store.parseTags(a.adicionar), store.parseTags(a.remover)) };
+    case 'apagar_contatos': return { apagados: store.deleteContacts(uid, contactIdsFrom(uid, a)) };
+
+    case 'ver_ajustes': {
+      const { warmupDay, strikes, lastRestrictedDay, ...cfg } = store.getConfig(uid);
+      return cfg;
+    }
+    case 'alterar_ajustes': {
+      const input = {};
+      const map = { limite_diario: 'dailyLimit', intervalo_minimo_s: 'minGap', aquecimento: 'warmup', limite_aquecimento: 'warmupLevel', aumento_por_dia: 'warmupStep', dias_descanso: 'cooldownDays', palavras_saida: 'optoutWords' };
+      for (const [k, v] of Object.entries(map)) if (a[k] !== undefined) input[v] = a[k];
+      if (a.dias !== undefined) input.days = parseDays(a.dias);
+      if (a.periodos) input.windows = a.periodos.map((p) => ({ start: p.inicio, end: p.fim, share: p.parte }));
+      const cfg = store.saveConfig(uid, store.sanitizeConfig(input, store.getConfig(uid)));
+      store.event(uid, 'info', 'Ajustes do envio automático alterados pela IA.');
+      const { warmupDay, strikes, lastRestrictedDay, ...out } = cfg;
+      return out;
+    }
+    case 'envio_automatico': {
+      const cfg = store.getConfig(uid);
+      cfg.autoOn = !!a.ligado;
+      store.saveConfig(uid, cfg);
+      engine.state(uid).nextAt = null;
+      store.event(uid, 'info', `Envio automático de campanhas ${cfg.autoOn ? 'ligado' : 'desligado'} pela IA.`);
+      return engine.dashboard(uid);
+    }
+    case 'retomar_envios': {
+      store.saveConfig(uid, store.sanitizeConfig({ clearPause: true }, store.getConfig(uid)));
+      return { ok: true };
+    }
+
+    case 'verificar_numeros': {
+      let r = {};
+      if (a.texto) {
+        const { valid, invalid } = parseList(a.texto);
+        r = { ...checker.enqueue(uid, valid.map((c) => ({ phone: c.phone, name: c.name }))), invalidos: invalid };
+      }
+      if (a.contatos_nao_verificados) r.contatos = checker.enqueueContacts(uid);
+      if (a.iniciar !== false) r.verificacao = checker.start(uid);
+      return r;
+    }
+    case 'status_verificacao': {
+      const items = checker.list(uid);
+      const pick = (s) => items.filter((i) => i.status === s).map((i) => ({ nome: i.name || i.contact_name || i.wa_name, telefone: i.phone }));
+      return { andamento: checker.getJob(uid), na_fila: pick('pending').length, com_whatsapp: pick('valid'), sem_whatsapp: pick('invalid') };
+    }
+    case 'salvar_verificados': return checker.saveAsContacts(uid, [], a.etiquetas);
     default: throw Object.assign(new Error(`Ferramenta desconhecida: ${name}`), { rpc: -32602 });
   }
 }
@@ -104,7 +372,7 @@ async function handleMessage(user, msg) {
       return reply({
         protocolVersion: VERSIONS.includes(params?.protocolVersion) ? params.protocolVersion : VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'zapfuse', version: '1.0.0' },
+        serverInfo: { name: 'zapfuse', version: '2.0.0' },
         instructions: INSTRUCTIONS,
       });
     case 'ping': return reply({});
@@ -132,4 +400,4 @@ async function handle(req, res) {
   return out ? res.json(out) : res.status(202).end();
 }
 
-module.exports = { handle, TOOLS, callTool };
+module.exports = { handle, TOOLS, callTool, parseDays };

@@ -211,6 +211,11 @@ class WhatsAppClient {
       console.log(`[envio ${this.userId}] detalhes:`, String(r?.detail || '').replace(/\d{6,}/g, '<num>'));
       console.log(`[envio ${this.userId}] console do WhatsApp Web:\n  ` + (this.consoleErrors || []).join('\n  '));
     }
+    // 463: o WhatsApp bloqueou o número de iniciar conversas novas (restrição temporária da conta).
+    // Erro de pré-checagem: o contato continua na fila e o envio automático para.
+    if (r?.code === 463) {
+      throw precheckError('O WhatsApp está impedindo este número de iniciar conversas novas (restrição temporária, código 463). Ninguém foi marcado como falha; espere a restrição acabar e tente de novo');
+    }
     if (r?.result && r.result !== 'OK') {
       throw new Error(`O WhatsApp recusou a mensagem (${result}). Se continuar com outros contatos, o número pode estar restrito pelo WhatsApp`);
     }
@@ -221,7 +226,7 @@ class WhatsAppClient {
     const r = await this.page.evaluate(async ({ chatId, text }) => {
       const s = await WPP.chat.sendTextMessage(chatId, text, { createChat: true, waitForAck: true });
       const res = s?.sendMsgResult;
-      return { ack: s?.ack, result: res?.messageSendResult ?? (typeof res === 'string' ? res : null), server: chatId.split('@')[1],
+      return { ack: s?.ack, result: res?.messageSendResult ?? (typeof res === 'string' ? res : null), server: chatId.split('@')[1], code: res?.ackErrorCode,
         detail: (() => { try { return JSON.stringify(res); } catch { return String(res); } })()?.slice(0, 600) };
     }, { chatId, text });
     this.checkSent(r, 'texto');
@@ -244,7 +249,7 @@ class WhatsAppClient {
         waitForAck: true,
       });
       const res = s?.sendMsgResult;
-      return { ack: s?.ack, result: res?.messageSendResult ?? (typeof res === 'string' ? res : null), server: chatId.split('@')[1],
+      return { ack: s?.ack, result: res?.messageSendResult ?? (typeof res === 'string' ? res : null), server: chatId.split('@')[1], code: res?.ackErrorCode,
         detail: (() => { try { return JSON.stringify(res); } catch { return String(res); } })()?.slice(0, 600) };
     }, payload);
     this.checkSent(r, 'imagem');
@@ -404,7 +409,7 @@ class WhatsAppClient {
       }
       return { text };
     } catch (err) {
-      throw new Error(cleanError(err));
+      throw err.precheck ? err : new Error(cleanError(err));
     } finally {
       this.busy = false;
       this.lastSeen = Date.now();

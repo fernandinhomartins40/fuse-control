@@ -83,6 +83,11 @@ class WhatsAppClient {
         clearInterval(this.pollTimer);
       });
       this.page = this.context.pages()[0] || (await this.context.newPage());
+      // Guarda os últimos erros do console do WhatsApp Web para explicar envios recusados (sem números).
+      this.consoleErrors = [];
+      const keep = (t) => this.consoleErrors.push(String(t).replace(/\d{6,}/g, '<num>').slice(0, 400)) > 15 && this.consoleErrors.shift();
+      this.page.on('console', (m) => m.type() === 'error' && keep(m.text()));
+      this.page.on('pageerror', (e) => keep('pageerror: ' + (e.stack || e.message)));
       await this.page.goto('https://web.whatsapp.com/', { waitUntil: 'domcontentloaded', timeout: 60000 });
       this.state = 'loading';
       this.pollTimer = setInterval(() => this.poll().catch(() => {}), 2000);
@@ -202,6 +207,10 @@ class WhatsAppClient {
   checkSent(r, kind) {
     const result = r?.result || 'sem resposta';
     console.log(`[envio ${this.userId}] ${kind} ack=${r?.ack} resultado=${result} destino=${r?.server}`);
+    if (r?.result !== 'OK') {
+      console.log(`[envio ${this.userId}] detalhes:`, String(r?.detail || '').replace(/\d{6,}/g, '<num>'));
+      console.log(`[envio ${this.userId}] console do WhatsApp Web:\n  ` + (this.consoleErrors || []).join('\n  '));
+    }
     if (r?.result && r.result !== 'OK') {
       throw new Error(`O WhatsApp recusou a mensagem (${result}). Se continuar com outros contatos, o número pode estar restrito pelo WhatsApp`);
     }
@@ -212,7 +221,8 @@ class WhatsAppClient {
     const r = await this.page.evaluate(async ({ chatId, text }) => {
       const s = await WPP.chat.sendTextMessage(chatId, text, { createChat: true, waitForAck: true });
       const res = s?.sendMsgResult;
-      return { ack: s?.ack, result: res?.messageSendResult ?? (typeof res === 'string' ? res : null), server: chatId.split('@')[1] };
+      return { ack: s?.ack, result: res?.messageSendResult ?? (typeof res === 'string' ? res : null), server: chatId.split('@')[1],
+        detail: (() => { try { return JSON.stringify(res); } catch { return String(res); } })()?.slice(0, 600) };
     }, { chatId, text });
     this.checkSent(r, 'texto');
   }
@@ -234,7 +244,8 @@ class WhatsAppClient {
         waitForAck: true,
       });
       const res = s?.sendMsgResult;
-      return { ack: s?.ack, result: res?.messageSendResult ?? (typeof res === 'string' ? res : null), server: chatId.split('@')[1] };
+      return { ack: s?.ack, result: res?.messageSendResult ?? (typeof res === 'string' ? res : null), server: chatId.split('@')[1],
+        detail: (() => { try { return JSON.stringify(res); } catch { return String(res); } })()?.slice(0, 600) };
     }, payload);
     this.checkSent(r, 'imagem');
   }

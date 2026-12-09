@@ -74,6 +74,16 @@ jobs:
             if (cfg) { const c = JSON.parse(cfg.value); delete c.optoutWords; console.log('ajustes do motor:', JSON.stringify(c)); }
             // Redes sociais: só se está preenchido (nunca o valor do ID, da chave ou dos tokens).
             if (has('social_apps')) for (const r of db.prepare('SELECT user_id, app_id, app_secret, config_id, base_url FROM social_apps').all()) console.log('meta app conta', r.user_id, '| id preenchido:', /^\d+$/.test(r.app_id || ''), '| chave preenchida (32):', (r.app_secret || '').length === 32, '| config:', !!r.config_id, '| site:', r.base_url, '| contas:', JSON.stringify(db.prepare('SELECT network, COUNT(*) n FROM social_accounts WHERE user_id = ? GROUP BY network').all(r.user_id)));
+            if (has('outreach_campaigns')) {
+              console.log('campanhas de canal (id, canal, situação, por dia, criada, itens por status):');
+              for (const c of db.prepare('SELECT id, channel, status, per_day, created_at FROM outreach_campaigns').all()) console.log(' ', c.id, c.channel, c.status, c.per_day, c.created_at, JSON.stringify(db.prepare('SELECT status, COUNT(*) n FROM outreach_items WHERE campaign_id = ? GROUP BY status').all(c.id)));
+              console.log('motivos de falha/pulo das campanhas de canal:');
+              for (const r of db.prepare("SELECT campaign_id, status, error, COUNT(*) n FROM outreach_items WHERE status IN ('failed','skipped') GROUP BY 1, 2, 3").all()) console.log(' ', r.campaign_id, r.status, r.n, 'x', String(r.error || '').replace(/[w.+-]+@[w.-]+/g, '<email>'));
+              if (has('email_settings')) for (const r of db.prepare('SELECT * FROM email_settings').all()) console.log('e-mail conta', r.user_id, '| chave preenchida:', !!r.api_key, '| remetente:', !!r.from_email, '| site:', r.base_url || null, '| por minuto:', r.per_minute);
+            }
+            console.log('campanhas WhatsApp criadas (id, situação, criada):', JSON.stringify(db.prepare('SELECT id, status, created_at FROM campaigns ORDER BY id DESC LIMIT 15').all()));
+            console.log('eventos de envio recentes (sem nomes):');
+            for (const r of db.prepare("SELECT created_at, level, message FROM events WHERE created_at >= datetime('now','localtime','-2 days') AND level IN ('warn','error','info') ORDER BY id DESC LIMIT 25").all()) if (!/pediu para sair|+d/.test(r.text)) console.log(' ', r.created_at, r.level, r.text.replace(/"[^"]*"/g, '"…"'));
             console.log('eventos por nível (últimos 2 dias):', JSON.stringify(db.prepare("SELECT level, COUNT(*) n FROM events WHERE created_at >= datetime('now','localtime','-2 days') GROUP BY level").all()));
           }
           JS

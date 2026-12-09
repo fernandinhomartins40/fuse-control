@@ -614,6 +614,7 @@ app.post('/api/social/token', noKey, wrap(async (req, res) => {
   social.saveApp(req.user.id, { baseUrl: baseUrl(req) });
   res.json(await social.importPages(req.user.id, req.body?.token || ''));
 }));
+app.post('/api/social/refresh', wrap(async (req, res) => res.json(await social.refreshAccounts(req.user.id))));
 app.get('/api/social/page/:id', wrap(async (req, res) => res.json(await social.pageInfo(req.user.id, req.params.id))));
 app.post('/api/social/page-image', wrap(async (req, res) => {
   const r = await social.setPageImage(req.user.id, req.body?.page, media.get(req.user.id, Number(req.body?.mediaId)), req.body?.kind === 'capa' ? 'capa' : 'perfil');

@@ -130,6 +130,25 @@ async function importPages(userId, userToken) {
   return { pages, instagram: ig, accounts: accounts(userId) };
 }
 
+// Busca de novo, com os tokens das Páginas já salvos, nome, foto e o Instagram ligado a cada uma
+// (para quando você liga um Instagram a uma Página depois de conectar, sem gerar token novo).
+async function refreshAccounts(userId) {
+  const pages = sql.prepare("SELECT * FROM social_accounts WHERE user_id = ? AND network = 'facebook'").all(userId);
+  if (!pages.length) throw new Error('Nenhuma Página conectada ainda');
+  const up = sql.prepare(`INSERT INTO social_accounts (user_id, network, ext_id, page_id, name, username, picture, token) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (user_id, network, ext_id) DO UPDATE SET page_id = excluded.page_id, name = excluded.name, username = excluded.username, picture = excluded.picture, token = excluded.token`);
+  let ig = 0, failed = 0;
+  for (const p of pages) {
+    try {
+      const r = await graph(`/${p.ext_id}`, { token: p.token, params: { fields: 'name,picture{url},instagram_business_account{id,username,name,profile_picture_url}' } });
+      up.run(userId, 'facebook', p.ext_id, p.ext_id, r.name || p.name, null, r.picture?.data?.url || p.picture, p.token);
+      const i = r.instagram_business_account;
+      if (i?.id) { up.run(userId, 'instagram', i.id, p.ext_id, i.name || i.username, i.username || null, i.profile_picture_url || null, p.token); ig++; }
+    } catch { failed++; }
+  }
+  return { pages: pages.length, instagram: ig, failed, accounts: accounts(userId) };
+}
+
 const accounts = (userId) => sql.prepare('SELECT id, network, ext_id, page_id, name, username, picture, created_at FROM social_accounts WHERE user_id = ? ORDER BY network DESC, name')
   .all(userId).map((a) => ({ ...a, target: `${PREFIX[a.network]}:${a.ext_id}`, label: accountLabel(a) }));
 const accountLabel = (a) => `${a.username ? '@' + a.username : a.name} (${NET_LABEL[a.network]})`;
@@ -296,4 +315,4 @@ async function publish(userId, p) {
   return network === 'instagram' ? publishInstagram(userId, acc, files, text, p.format) : publishFacebook(userId, acc, files, text);
 }
 
-module.exports = { pageInfo, updatePageInfo, setPageImage, SCOPES, NET_LABEL, PREFIX, isSocial, getApp, saveApp, appOut, connectUrl, finishConnect, importPages, accounts, accountLabel, removeAccount, findAccount, check, publicUrl, verifyPublic, publish };
+module.exports = { refreshAccounts, pageInfo, updatePageInfo, setPageImage, SCOPES, NET_LABEL, PREFIX, isSocial, getApp, saveApp, appOut, connectUrl, finishConnect, importPages, accounts, accountLabel, removeAccount, findAccount, check, publicUrl, verifyPublic, publish };

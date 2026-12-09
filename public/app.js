@@ -1401,6 +1401,18 @@ $('form-social-token').onsubmit = async (e) => {
     loadSocial();
   } catch (err) { toast(err.message, true); }
 };
+async function refreshSocial(btn) {
+  btn.disabled = true;
+  const old = btn.textContent;
+  btn.textContent = 'Buscando na Meta...';
+  try {
+    const r = await send('/api/social/refresh', 'POST');
+    toast(`${r.pages} Página(s) e ${r.instagram} Instagram${r.failed ? ` · ${r.failed} Página(s) sem resposta` : ''}`);
+  } catch (err) { toast(err.message, true); }
+  btn.disabled = false;
+  btn.textContent = old;
+}
+$('btn-social-refresh').onclick = async (e) => { await refreshSocial(e.currentTarget); loadSocial(); };
 $('btn-copy-redirect').onclick = () => navigator.clipboard.writeText($('social-redirect').textContent).then(() => toast('Endereço copiado'));
 $('social-accounts').onclick = async (e) => {
   const b = e.target.closest('[data-unlink]');
@@ -1481,10 +1493,11 @@ function buildNet(n) {
   const N = NETS[n];
   const v = $(n === 'ig' ? 'view-instagram' : 'view-facebook');
   v.innerHTML = `
-    <div class="view-head"><h1 id="h-net-${n}"><i class="brand ${n} big" aria-hidden="true"></i>${N.name}</h1><div class="net-accounts" data-accounts></div></div>
+    <div class="view-head"><h1 id="h-net-${n}"><i class="brand ${n} big" aria-hidden="true"></i>${N.name}</h1><div class="net-accounts"><span data-accounts class="net-accounts"></span><button class="quiet" type="button" data-refresh>Atualizar contas</button></div></div>
     <section class="card net-empty" data-empty hidden>
       <h2>Nenhuma conta do ${N.name} conectada</h2>
       <p class="note">Conecte em Ajustes, no cartão "Instagram e Facebook". Depois disso, você publica e programa por aqui.</p>
+      <p class="note">Já ligou o Instagram à Página? Toque em "Atualizar contas", no alto.</p>
       <a class="btn primary" href="#ajustes">Ir para Ajustes</a>
     </section>
     <div data-body>
@@ -1599,6 +1612,7 @@ function buildNet(n) {
     loadNetPosts(n);
   };
   q('[data-posts]').onclick = (e) => onPostClick(e, () => loadNet(n));
+  q('[data-refresh]').onclick = async (e) => { await refreshSocial(e.currentTarget); loadNet(n); };
   if (n === 'fb') {
     q('[data-page]').onchange = () => loadPageLook();
     v.querySelectorAll('[data-set]').forEach((b) => (b.onclick = () => setPageImage(b.dataset.set)));

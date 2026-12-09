@@ -1,0 +1,68 @@
+name: Apagar um lote de contatos importados (VPS)
+
+# Apaga os contatos de uma conta criados num minuto exato (um lote de importação).
+# Sem "aplicar", só mostra o que seria apagado. Com "aplicar", faz cópia do banco antes e apaga numa transação.
+# O repositório é público: só contagens são impressas (números longos são mascarados).
+
+"on":
+  workflow_dispatch:
+    inputs:
+      conta:
+        description: "id da conta (usuário)"
+        required: true
+        default: "1"
+      minuto:
+        description: 'minuto do lote, "AAAA-MM-DD HH:MM" (horário de Brasília)'
+        required: true
+      aplicar:
+        description: "apagar de verdade (desmarcado = só conferir)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  VPS_HOST: 72.60.10.108
+  VPS_USER: root
+  SSH_OPTS: -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR
+
+jobs:
+  apagar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Instalar sshpass
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+
+      - name: Conferir e apagar
+        env:
+          SSHPASS: ${{ secrets.VPS_PASSWORD }}
+          CONTA: ${{ inputs.conta }}
+          MINUTO: ${{ inputs.minuto }}
+          APLICAR: ${{ inputs.aplicar }}
+        run: |
+          [[ "$CONTA" =~ ^[0-9]+$ ]] || { echo "conta inválida"; exit 1; }
+          [[ "$MINUTO" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}$ ]] || { echo "minuto inválido"; exit 1; }
+          sshpass -e ssh $SSH_OPTS "${VPS_USER}@${VPS_HOST}" "CONTA='$CONTA' MINUTO='$MINUTO' APLICAR='$APLICAR' bash -s" <<'EOF' | sed -E 's/[0-9]{8,}/<num>/g'
+          set -e
+          C=para2026-whatsapp
+          docker exec -i -e CONTA="$CONTA" -e MINUTO="$MINUTO" -e APLICAR="$APLICAR" "$C" node - <<'JS'
+          const db = new (require('better-sqlite3'))('/app/data/envios.db');
+          db.pragma('foreign_keys = ON');
+          db.pragma('busy_timeout = 10000');
+          const { CONTA, MINUTO, APLICAR } = process.env;
+          const around = db.prepare(`SELECT created_at t, COUNT(*) n FROM contacts WHERE user_id = ? AND created_at >= datetime(?, '-2 minutes') AND created_at < datetime(?, '+3 minutes') GROUP BY 1 ORDER BY 1`).all(CONTA, MINUTO + ':00', MINUTO + ':00');
+          console.log('contatos por segundo perto do lote:'); for (const r of around) console.log('  ', r.t, r.n);
+          const where = 'user_id = ? AND substr(created_at, 1, 16) = ?';
+          const n = db.prepare(`SELECT COUNT(*) n FROM contacts WHERE ${where}`).get(CONTA, MINUTO).n;
+          const inCamp = db.prepare('SELECT COUNT(*) n FROM campaign_items i JOIN contacts c ON c.id = i.contact_id WHERE c.user_id = ? AND substr(c.created_at, 1, 16) = ?').get(CONTA, MINUTO).n;
+          console.log(`lote ${MINUTO}: ${n} contato(s); em campanha: ${inCamp}; total da conta: ${db.prepare('SELECT COUNT(*) n FROM contacts WHERE user_id = ?').get(CONTA).n}`);
+          if (APLICAR !== 'true') { console.log('Só conferência: nada foi apagado.'); process.exit(0); }
+          if (!n) { console.log('Nada para apagar.'); process.exit(0); }
+          const backup = `/app/data/backup-antes-apagar-lote-${new Date().toISOString().replace(/[:.]/g, '-')}.db`;
+          db.exec(`VACUUM INTO '${backup}'`);
+          console.log('cópia de segurança:', backup);
+          const removed = db.transaction(() => db.prepare(`DELETE FROM contacts WHERE ${where}`).run(CONTA, MINUTO).changes)();
+          console.log(`apagados: ${removed}; total da conta agora: ${db.prepare('SELECT COUNT(*) n FROM contacts WHERE user_id = ?').get(CONTA).n}`);
+          JS
+          EOF

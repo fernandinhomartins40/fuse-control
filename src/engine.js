@@ -465,6 +465,74 @@ function dashboard(userId) {
   };
 }
 
+// ---- Por que não está enviando? Lista tudo que impede uma campanha do WhatsApp de enviar agora ----
+const WA_TEXT = {
+  qr: 'O WhatsApp está desconectado: leia o QR Code na tela WhatsApp do ZapFuse.',
+  starting: 'O WhatsApp está abrindo. Espere 1 ou 2 minutos.',
+  loading: 'O WhatsApp está carregando as conversas. Espere 1 ou 2 minutos.',
+  waiting: 'O servidor está no limite de conexões; o WhatsApp entra quando abrir uma vaga.',
+  error: 'O WhatsApp deu erro ao abrir. O ZapFuse tenta de novo sozinho; se continuar, abra a tela WhatsApp e reconecte.',
+  stopped: 'O WhatsApp está fechado; o ZapFuse está abrindo.',
+};
+function diagnose(userId) {
+  const cfg = store.getConfig(userId);
+  const now = new Date();
+  const st = state(userId);
+  const client = wa.get(userId);
+  const sentToday = store.sentOn(userId, dayKey(now));
+  const s = slot(cfg, now, sentToday);
+  const f = store.queueStats(userId, cfg.cooldownDays);
+  const bloqueios = [];
+  if (!cfg.autoOn) bloqueios.push('O envio automático das campanhas está desligado.');
+  if (cfg.pauseUntil > Date.now()) bloqueios.push(`Pausa de segurança até ${clock(cfg.pauseUntil)}: ${cfg.pauseReason || ''} Só retome se tiver certeza (retomar_envios).`.trim());
+  if (client.state !== 'ready') bloqueios.push(WA_TEXT[client.state] || `O WhatsApp não está pronto (${client.state}).` + (client.lastError ? ` Erro: ${client.lastError}` : ''));
+  if (!f.ativas.length) bloqueios.push(f.pausadas.length ? `Nenhuma campanha ativa. Pausadas com gente na fila: ${f.pausadas.map((c) => `#${c.id} "${c.name}" (${c.pending})`).join(', ')}.` : 'Nenhuma campanha com gente na fila.');
+  else if (!f.prontos) {
+    const motivos = [];
+    if (f.descanso) motivos.push(`${f.descanso} receberam mensagem nos últimos ${cfg.cooldownDays} dias (descanso; a primeira fica livre em ${clock(new Date(f.livreEm.replace(' ', 'T')).getTime())})`);
+    if (f.reenvio) motivos.push(`${f.reenvio} esperam nova tentativa depois de uma falha`);
+    bloqueios.push(`Ninguém da fila pode receber agora: ${motivos.join('; ') || 'fila vazia'}.`);
+  }
+  if (!s.canSend) {
+    const why = !cfg.days.includes(String(now.getDay())) ? 'Hoje não é dia de envio de campanha'
+      : sentToday >= s.limit ? `O limite de hoje já foi atingido (${sentToday} de ${s.limit}${cfg.warmup ? ', aquecimento do número' : ''})`
+      : s.window ? `A cota deste período já foi usada (${sentToday} enviados)` : 'Fora do horário de envio';
+    bloqueios.push(`${why}.${s.nextOpen ? ` Volta a enviar em ${clock(s.nextOpen)}.` : ''}`);
+  }
+  return {
+    pode_enviar: !bloqueios.length,
+    bloqueios,
+    whatsapp: client.state,
+    envio_automatico: cfg.autoOn,
+    enviados_hoje: sentToday,
+    limite_hoje: s.limit,
+    horarios: cfg.windows.map((w) => `${w.start}-${w.end}`).join(', '),
+    fila: { campanhas_ativas: f.ativas.map((c) => ({ id: c.id, nome: c.name, na_fila: c.pending })), prontos_para_receber: f.prontos, em_descanso: f.descanso },
+    proximo_envio: !bloqueios.length && st.nextAt ? clock(st.nextAt) : null,
+  };
+}
+
+// "Iniciar envios": ativa as campanhas pedidas, liga o automático, abre/reconecta o WhatsApp, roda o motor e diz o que falta.
+async function startSending(userId, campaignIds = []) {
+  for (const id of campaignIds) {
+    const c = store.getCampaign(userId, Number(id));
+    if (!c) throw new Error(`Campanha #${id} não encontrada`);
+    if (!String(c.text || '').trim() && !c.image && !c.media_ids) throw new Error(`A campanha "${c.name}" não tem texto nem mídia`);
+    if (!c.pending) throw new Error(`A campanha "${c.name}" não tem ninguém na fila`);
+    if (c.status !== 'active') store.updateCampaign(userId, c.id, { status: 'active' });
+  }
+  const cfg = store.getConfig(userId);
+  if (!cfg.autoOn) { cfg.autoOn = true; store.saveConfig(userId, cfg); }
+  const st = state(userId);
+  st.warned = {};
+  const client = wa.get(userId);
+  await wa.ensureStarted(userId, { force: client.state === 'error' });
+  st.lastForce = Date.now();
+  await tick(userId);
+  store.event(userId, 'info', 'Envios das campanhas iniciados.');
+  return diagnose(userId);
+}
+
 // Envio manual de um item de campanha (botão "Enviar agora"): fora do ritmo, mas com as mesmas regras de erro.
 async function sendItemNow(userId, itemId) {
   const item = store.getItem(userId, itemId);
@@ -525,4 +593,4 @@ function start() {
   }, TICK_MS);
 }
 
-module.exports = { start, tick, dashboard, sendItemNow, runScheduleNow, runPostNow, skipScheduleToday, slot, windowPlan, nextOpening, gapAfterSend, isOptOut, state, dayKey };
+module.exports = { start, tick, diagnose, startSending, dashboard, sendItemNow, runScheduleNow, runPostNow, skipScheduleToday, slot, windowPlan, nextOpening, gapAfterSend, isOptOut, state, dayKey };

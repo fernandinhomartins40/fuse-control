@@ -525,6 +525,7 @@ async function openCampaign(id) {
   itemFilter = 'pending';
   setItemTab();
   await loadItems();
+  refreshCampDiag();
   window.scrollTo(0, 0);
 }
 function closeCampaign() {
@@ -534,11 +535,38 @@ function closeCampaign() {
 }
 $('btn-camp-back').onclick = async () => { await saveCampaign(); closeCampaign(); loadCampaigns(); };
 
+// Caixa "por que não está enviando" (WhatsApp e canais). started: resposta do botão Iniciar envios.
+function renderSendDiag(el, d, started = false) {
+  el.hidden = false;
+  const ok = d.pode_enviar;
+  const quando = d.proximo_envio ? ` Próximo envio por volta de ${esc(d.proximo_envio)}.` : '';
+  el.className = 'send-diag ' + (ok ? 'ok' : 'warn');
+  el.innerHTML = ok
+    ? `<p><i class="fa-solid fa-circle-check" aria-hidden="true"></i> <b>${started ? 'Envios iniciados.' : 'Enviando.'}</b>${d.enviados_hoje != null ? ` ${esc(d.enviados_hoje)} de ${esc(d.limite_hoje)} hoje.` : ''}${quando}</p>`
+    : `<p><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> <b>${started ? 'Pedi para começar, mas ainda falta:' : 'Os envios não estão saindo porque:'}</b></p><ul>${d.bloqueios.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>`;
+}
+async function refreshCampDiag() {
+  const c = currentCampaign;
+  if (!c || c.status !== 'active') { $('camp-diag').hidden = true; return; }
+  try { renderSendDiag($('camp-diag'), await api('/api/send-diagnosis')); } catch { /* só informativo */ }
+}
+$('btn-camp-start').onclick = async () => {
+  const b = $('btn-camp-start');
+  b.disabled = true;
+  try {
+    await saveCampaign();
+    const d = await send(`/api/campaigns/${currentCampaign.id}/start`, 'POST');
+    currentCampaign = await api('/api/campaigns/' + currentCampaign.id);
+    renderCampaignHead();
+    renderSendDiag($('camp-diag'), d, true);
+  } catch (err) { toast(err.message, true); } finally { b.disabled = false; }
+};
 function renderCampaignHead() {
   const c = currentCampaign;
   $('camp-status').textContent = CAMP_LABEL[c.status];
   $('camp-status').className = 'pill ' + c.status;
   $('btn-camp-toggle').textContent = c.status === 'active' ? 'Pausar' : 'Ativar';
+  $('btn-camp-start').hidden = !c.pending;
   $('camp-counts').textContent = `${c.total} na campanha: ${c.pending} na fila, ${c.sent} enviados${c.replied ? `, ${c.replied} responderam` : ''}${c.failed ? `, ${c.failed} não enviados` : ''}.`;
 }
 // Mídias da campanha: as da biblioteca (na ordem) e, em campanhas antigas, a imagem de antes.
@@ -657,6 +685,7 @@ $('btn-camp-toggle').onclick = async () => {
   if (status === 'active' && !c.pending) return toast('Coloque pessoas na fila antes de ativar', true);
   currentCampaign = await send('/api/campaigns/' + c.id, 'PUT', { status });
   renderCampaignHead();
+  refreshCampDiag();
   const d = await api('/api/dashboard');
   toast(status === 'active' ? (d.autoOn ? 'Campanha ativa. Ela entra no ritmo do envio automático.' : 'Campanha ativa. Ligue o envio automático na aba Hoje para começar.') : 'Campanha pausada.');
 };
@@ -2635,9 +2664,11 @@ async function openChannelCampaign(id) {
     <div class="view-head">
       <button class="quiet" type="button" data-ch-back>‹ Campanhas de ${esc(C.name)}</button>
       <div class="head-actions">${c ? `<span class="pill ${c.status}">${OUT_LABEL[c.status]}</span>
-        <button class="primary" type="button" data-ch-toggle>${c.status === 'active' ? 'Pausar' : 'Ativar'}</button>
+        ${c.na_fila ? '<button class="primary" type="button" data-ch-start><i class="fa-solid fa-play" aria-hidden="true"></i> Iniciar envios</button>' : ''}
+        <button class="soft" type="button" data-ch-toggle>${c.status === 'active' ? 'Pausar' : 'Ativar'}</button>
         <button class="quiet danger" type="button" data-ch-del>Apagar</button>` : ''}</div>
     </div>
+    <div class="send-diag" data-ch-diag hidden aria-live="polite"></div>
     <div class="editor-grid">
       <form class="card" data-ch-form>
         <h2><i class="${C.icon}" aria-hidden="true"></i> ${c ? 'Mensagem' : 'Nova campanha de ' + esc(C.name)}</h2>
@@ -2662,6 +2693,7 @@ async function openChannelCampaign(id) {
       </section>` : ''}
     </div>`;
   renderChMedia();
+  if (c?.status === 'active') api(`/api/outreach/campaigns/${c.id}/diagnosis`).then((d) => { if (chState.camp?.id === c.id) renderSendDiag(ed.querySelector('[data-ch-diag]'), d); }).catch(() => {});
 }
 function renderChMedia() {
   const box = $('ch-editor').querySelector('[data-ce-media]');
@@ -2675,6 +2707,16 @@ $('ch-editor').addEventListener('click', async (e) => {
   if (e.target.closest('[data-ch-back]')) { $('ch-editor').hidden = true; $('campaign-list-view').hidden = false; return loadChannel(); }
   if (e.target.closest('[data-ce-media-pick]')) { const [m] = await pickLibrary((x) => x.kind !== 'document'); if (m) { chState.media = m; renderChMedia(); } return; }
   if (e.target.closest('[data-ce-media-x]')) { chState.media = null; return renderChMedia(); }
+  if (e.target.closest('[data-ch-start]')) {
+    const b = e.target.closest('[data-ch-start]');
+    b.disabled = true;
+    try {
+      const d = await send(`/api/outreach/campaigns/${c.id}/start`, 'POST');
+      await openChannelCampaign(c.id);
+      renderSendDiag($('ch-editor').querySelector('[data-ch-diag]'), d, d.iniciada);
+    } catch (err) { toast(err.message, true); b.disabled = false; }
+    return;
+  }
   if (e.target.closest('[data-ch-toggle]')) {
     try { await send(`/api/outreach/campaigns/${c.id}/status`, 'POST', { status: c.status === 'active' ? 'paused' : 'active' }); openChannelCampaign(c.id); } catch (err) { toast(err.message, true); }
     return;

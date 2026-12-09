@@ -363,6 +363,9 @@ app.post('/api/campaigns/:id/audience', (req, res) => {
     res.status(400).json({ error: err.message });
   }
 });
+// Iniciar envios (botão nas campanhas): ativa, liga o automático, reconecta o WhatsApp e diz o que ainda impede.
+app.post('/api/campaigns/:id/start', wrap(async (req, res) => res.json(await engine.startSending(req.user.id, [Number(req.params.id)]))));
+app.get('/api/send-diagnosis', (req, res) => res.json(engine.diagnose(req.user.id)));
 app.post('/api/campaigns/:id/items/reset', (req, res) => {
   try {
     res.json({ changed: store.resetItems(req.user.id, req.params.id, ids(req.body?.ids), req.body?.all === true) });
@@ -662,6 +665,8 @@ app.post('/api/outreach/campaigns/:id/audience', (req, res) => {
 app.post('/api/outreach/campaigns/:id/status', (req, res) => {
   try { res.json(outreach.setStatus(req.user.id, req.params.id, req.body?.status)); } catch (err) { res.status(400).json({ error: err.message }); }
 });
+app.get('/api/outreach/campaigns/:id/diagnosis', (req, res) => { try { res.json(outreach.diagnose(req.user.id, req.params.id)); } catch (err) { res.status(400).json({ error: err.message }); } });
+app.post('/api/outreach/campaigns/:id/start', wrap(async (req, res) => res.json(await outreach.startCampaign(req.user.id, req.params.id))));
 app.delete('/api/outreach/campaigns/:id', (req, res) => res.json({ ok: outreach.removeCampaign(req.user.id, req.params.id) }));
 
 // ---- Métricas (Instagram, Facebook) e anúncios ----

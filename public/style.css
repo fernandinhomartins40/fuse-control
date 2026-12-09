@@ -1069,3 +1069,11 @@ body.studio-mode .main { max-width: none; padding: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .sx-canvas.generating::after, #st-mic.rec { animation: none; } }
 .sx-empty .primary { background: var(--sun); color: var(--ink); }
+
+/* Por que não está enviando (campanhas) */
+.send-diag { border-radius: var(--r-md); padding: 12px 16px; margin: 0 0 14px; }
+.send-diag p { margin: 0; }
+.send-diag ul { margin: 6px 0 0; padding-left: 22px; }
+.send-diag li { margin: 2px 0; }
+.send-diag.ok { background: var(--mint-soft); color: var(--mint); }
+.send-diag.warn { background: #fff4d1; color: #5a4200; }

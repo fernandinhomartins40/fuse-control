@@ -389,6 +389,22 @@ function candidates(userId, cooldownDays, limit = 25) {
     .all(userId, Date.now(), `-${Number(cooldownDays) || 0} days`, limit).map((r) => getItem(userId, r.id));
 }
 
+// Fila das campanhas para o diagnóstico: quem pode receber agora e por que o resto não pode.
+function queueStats(userId, cooldownDays) {
+  const camp = q(`SELECT k.id, k.name, k.status, COUNT(i.id) AS pending FROM campaigns k JOIN campaign_items i ON i.campaign_id = k.id AND i.status = 'pending'
+    WHERE k.user_id = ? GROUP BY k.id`).all(userId);
+  const cut = `-${Number(cooldownDays) || 0} days`;
+  const r = q(`SELECT
+      SUM(CASE WHEN (i.retry_at IS NULL OR i.retry_at <= @now) AND (c.last_sent_at IS NULL OR c.last_sent_at <= datetime('now', 'localtime', @cut)) THEN 1 ELSE 0 END) AS prontos,
+      SUM(CASE WHEN c.last_sent_at > datetime('now', 'localtime', @cut) THEN 1 ELSE 0 END) AS descanso,
+      SUM(CASE WHEN i.retry_at > @now THEN 1 ELSE 0 END) AS reenvio,
+      datetime(MIN(CASE WHEN c.last_sent_at > datetime('now', 'localtime', @cut) THEN c.last_sent_at END), @fim) AS livreEm
+    FROM campaign_items i JOIN campaigns k ON k.id = i.campaign_id JOIN contacts c ON c.id = i.contact_id
+    WHERE k.user_id = @uid AND k.status = 'active' AND i.status = 'pending' AND c.opted_out = 0 AND c.no_whatsapp = 0`)
+    .get({ uid: userId, now: Date.now(), cut, fim: `+${Number(cooldownDays) || 0} days` });
+  return { ativas: camp.filter((c) => c.status === 'active'), pausadas: camp.filter((c) => c.status !== 'active'), prontos: r.prontos || 0, descanso: r.descanso || 0, reenvio: r.reenvio || 0, livreEm: r.livreEm };
+}
+
 // Pendentes que não podem sair (pediu para sair / sem WhatsApp) saem da fila com o motivo.
 function closeBlockedItems(userId) {
   q(`UPDATE campaign_items SET status = 'failed', error = CASE WHEN (SELECT opted_out FROM contacts WHERE id = contact_id) = 1 THEN 'Pediu para sair da lista' ELSE 'Número sem WhatsApp' END
@@ -558,6 +574,7 @@ const migrateUser = sql.transaction((userId) => {
 for (const { id } of sql.prepare('SELECT id FROM users').all()) migrateUser(id);
 
 module.exports = {
+  queueStats,
   DEFAULTS, getConfig, sanitizeConfig, saveConfig,
   event, events,
   parseTags, listContacts, filterContacts, renameTag, allTags, updateContactTags, updateContact, deleteContacts, contactByPhone, phoneVariants,

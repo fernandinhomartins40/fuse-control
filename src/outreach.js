@@ -344,7 +344,11 @@ async function tick() {
         const person = sql.prepare('SELECT * FROM outreach_people WHERE id = ?').get(item.person_id);
         if (person.opted_out) { sql.prepare("UPDATE outreach_items SET status = 'skipped', error = 'pediu para sair' WHERE id = ?").run(item.id); continue; }
         if (c.channel !== 'email' && !inWindow(person)) { sql.prepare("UPDATE outreach_items SET status = 'skipped', error = 'fora da janela de 24h da Meta' WHERE id = ?").run(item.id); continue; }
-        if (c.channel === 'email' && !base) break;
+        if (c.channel === 'email' && !base) {
+          sql.prepare("UPDATE outreach_campaigns SET status = 'paused' WHERE id = ?").run(c.id);
+          store.event(c.user_id, 'error', `Campanha de E-mail "${c.name}" pausada: falta o endereço público do ZapFuse em Ajustes > E-mail.`);
+          break;
+        }
         try {
           const mid = await sendOne(c.user_id, c, item, person, base);
           sql.prepare("UPDATE outreach_items SET status = 'sent', message_id = ?, sent_at = ?, error = NULL WHERE id = ?").run(mid, nowStamp(), item.id);
@@ -369,6 +373,35 @@ function start() {
   setInterval(tick, 60000).unref();
 }
 
+// Por que esta campanha não envia? (e "Iniciar envios": ativa, se nada impedir, e roda o motor na hora)
+function diagnose(userId, id) {
+  const c = getCampaign(userId, id);
+  if (!c) throw new Error('Campanha não encontrada');
+  const bloqueios = [];
+  if (c.channel === 'email') {
+    const e = emailSettings(userId);
+    if (!e.api_key) bloqueios.push('Falta a chave do Velomail (Ajustes > E-mail).');
+    if (!e.from_email) bloqueios.push('Falta o e-mail remetente (Ajustes > E-mail).');
+    if (!baseUrlOf(userId)) bloqueios.push('Falta o endereço público do ZapFuse (Ajustes > E-mail): vai no link de descadastro.');
+    if (!c.subject.trim()) bloqueios.push('A campanha não tem assunto.');
+  } else if (!sql.prepare('SELECT 1 FROM social_accounts WHERE user_id = ? AND ext_id = ?').get(userId, c.account)) bloqueios.push('A conta desta campanha foi desconectada: escolha outra conta na campanha.');
+  if (!c.body.trim() && !c.media_id) bloqueios.push('A campanha não tem mensagem.');
+  const pend = sql.prepare("SELECT p.* FROM outreach_items i JOIN outreach_people p ON p.id = i.person_id WHERE i.campaign_id = ? AND i.status = 'pending'").all(c.id);
+  if (!pend.length) bloqueios.push('Ninguém na fila: ponha público na campanha.');
+  const fora = c.channel === 'email' ? 0 : pend.filter((p) => !inWindow(p)).length;
+  if (fora && fora === pend.length) bloqueios.push(`As ${fora} pessoas da fila não falaram com a conta nas últimas 24 horas: a Meta não deixa mandar (seriam puladas).`);
+  const hoje = sentToday(c);
+  if (hoje >= c.per_day) bloqueios.push(`O limite de ${c.per_day} por dia já foi atingido hoje.`);
+  return { campanha: c.id, canal: CHANNELS[c.channel], status: c.status, pode_enviar: !bloqueios.length && c.status === 'active', bloqueios, na_fila: pend.length, fora_da_janela_24h: fora || undefined, enviados_hoje: hoje };
+}
+async function startCampaign(userId, id) {
+  const d = diagnose(userId, id);
+  if (d.bloqueios.length) return { ...d, iniciada: false };
+  setStatus(userId, id, 'active');
+  await tick();
+  return { ...diagnose(userId, id), iniciada: true };
+}
+
 // Eventos do Velomail (assinatura HMAC SHA256 do corpo bruto).
 function velomailEvent(userId, raw, signature) {
   const s = emailSettings(userId);
@@ -387,4 +420,4 @@ function velomailEvent(userId, raw, signature) {
   return true;
 }
 
-module.exports = { CHANNELS, emailSettings, emailOut, saveEmailSettings, sendTestEmail, addEmails, syncConversations, people, removePeople, unsubscribe, createCampaign, updateCampaign, addAudience, setStatus, removeCampaign, campaigns, campaignOut, getCampaign, campaignItems, tick, start, velomailEvent };
+module.exports = { diagnose, startCampaign, CHANNELS, emailSettings, emailOut, saveEmailSettings, sendTestEmail, addEmails, syncConversations, people, removePeople, unsubscribe, createCampaign, updateCampaign, addAudience, setStatus, removeCampaign, campaigns, campaignOut, getCampaign, campaignItems, tick, start, velomailEvent };

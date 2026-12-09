@@ -30,7 +30,7 @@ Campanhas por canal (além do WhatsApp): e-mail pelo Velomail (adicionar_emails 
 Métricas: melhores_conteudos (o que engaja por formato, dia e hora) e metricas_posts/metricas_conta antes de sugerir conteúdo;
 anúncios (gestão de tráfego): contas_anuncio -> metricas_anuncios (nivel campaign/ad) -> alterar_anuncio só com confirmação do usuário.
 Mídias são citadas pelo nome do arquivo na biblioteca ou por "#id". Mantenha a biblioteca organizada em pastas: ao subir, passe "pasta"
-(ex.: "Instagram - Reels", "Aulas de março"); para arrumar o que já existe, listar_pastas + listar_midias -> mover_midias / renomear_pasta. Marcas (Estúdio): antes de criar peças para um app/produto, ver_marca traz o guia e o acervo (logo e referências, por id); nunca altere o logo. Configurar uma marca: salvar_marca + acervo_marca (o logo pode ir direto em base64 ou url). Os agentes do Estúdio (Claude Code e Codex na VPS): estudio_entrar, uso_agentes, estudio_pedir e estudio_mensagens. Comece por painel para ver o estado. Não é para envio em massa a desconhecidos.`;
+(ex.: "Instagram - Reels", "Aulas de março"); para arrumar o que já existe, listar_pastas + listar_midias -> mover_midias / renomear_pasta. Marcas (Estúdio): antes de criar peças para um app/produto, ver_marca traz o guia e o acervo (logo e referências, por id); nunca altere o logo. Configurar uma marca: salvar_marca + acervo_marca (o logo pode ir direto em base64 ou url). Os agentes do Estúdio (Claude Code e Codex na VPS): estudio_entrar, uso_agentes, estudio_pedir e estudio_mensagens. Comece por painel para ver o estado. Depois de criar campanhas, use iniciar_envios e leia os bloqueios (diagnostico_envios explica por que não sai). Não é para envio em massa a desconhecidos.`;
 
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const str = (description) => ({ type: 'string', ...(description && { description }) });
@@ -157,6 +157,8 @@ const TOOLS = [
     periodos: arr(obj({ inicio: str('"HH:MM"'), fim: str('"HH:MM"'), parte: int('Porcentagem do dia') }, ['inicio', 'fim', 'parte'])),
     aquecimento: bool(), limite_aquecimento: int(), aumento_por_dia: int(), dias_descanso: int(), palavras_saida: str('Separadas por vírgula'),
   }) },
+  { name: 'iniciar_envios', description: 'Começa os envios das campanhas e diz o que ainda impede. WhatsApp (campanhas): ativa as campanhas pedidas, liga o envio automático, abre/reconecta o WhatsApp e roda o motor na hora. E-mail/Direct/Messenger (campanhas_canal): ativa se nada impedir e envia já. Sempre use depois de criar campanhas e leia bloqueios.', inputSchema: obj({ campanhas: arr(int(), 'Ids das campanhas do WhatsApp (opcional: sem ids só liga o automático e reconecta)'), campanhas_canal: arr(int(), 'Ids das campanhas de e-mail/Direct/Messenger') }) },
+  { name: 'diagnostico_envios', description: 'Por que não está enviando? WhatsApp: conexão, envio automático, pausa, horário, limite do dia, fila e descanso de 7 dias. Com campanha_canal, também a campanha de e-mail/Direct/Messenger.', inputSchema: obj({ campanha_canal: int() }) },
   { name: 'envio_automatico', description: 'Liga ou desliga o envio automático das campanhas ativas.', inputSchema: obj({ ligado: bool() }, ['ligado']) },
   { name: 'retomar_envios', description: 'Tira a pausa de proteção antes da hora (use com cuidado: a pausa existe porque o WhatsApp reclamou).', inputSchema: obj({}) },
   // verificação
@@ -285,13 +287,13 @@ async function callTool(user, name, a = {}) {
       const c = outreach.createCampaign(uid, { channel, name: a.nome, subject: a.assunto, body: a.texto, account: a.conta, perDay: a.por_dia, mediaId: a.midia ? findMedia(uid, a.midia).id : null });
       let r = c;
       if (a.etiquetas?.length || a.todos) r = outreach.addAudience(uid, c.id, { tags: a.etiquetas, all: a.todos }).campanha;
-      if (a.ativar) r = outreach.setStatus(uid, c.id, 'active');
+      if (a.ativar) { const envio = await outreach.startCampaign(uid, c.id); r = { ...outreach.campaignOut(uid, outreach.getCampaign(uid, c.id)), envio }; }
       store.event(uid, 'info', `Campanha de ${outreach.CHANNELS[channel]} "${c.nome}" criada pela IA.`);
       return r;
     }
     case 'editar_campanha_canal': return outreach.updateCampaign(uid, a.id, { name: a.nome, subject: a.assunto, body: a.texto, perDay: a.por_dia, mediaId: a.midia !== undefined ? (a.midia ? findMedia(uid, a.midia).id : null) : undefined });
     case 'publico_campanha_canal': return outreach.addAudience(uid, a.id, { tags: a.etiquetas, all: a.todos });
-    case 'status_campanha_canal': return outreach.setStatus(uid, a.id, a.status);
+    case 'status_campanha_canal': return a.status === 'active' ? outreach.startCampaign(uid, a.id) : outreach.setStatus(uid, a.id, a.status);
     case 'ver_campanha_canal': { const c = outreach.getCampaign(uid, a.id); if (!c) throw new Error('Campanha não encontrada'); return { ...outreach.campaignOut(uid, c), pessoas: outreach.campaignItems(uid, c.id, { status: a.status, limit: 200 }) }; }
     case 'apagar_campanha_canal': return { apagada: outreach.removeCampaign(uid, a.id) };
     case 'metricas_conta': return a.rede === 'facebook' ? insights.fbPage(uid, a.conta, a.dias) : insights.igAccount(uid, a.conta, a.dias);
@@ -492,7 +494,7 @@ async function callTool(user, name, a = {}) {
         store.updateCampaign(uid, c.id, { status: 'active' });
       }
       store.event(uid, 'info', `Campanha "${c.name}" criada pela IA.`);
-      return { ...campaignView(uid, store.getCampaign(uid, c.id)), publico: pub, aviso: store.getConfig(uid).autoOn ? undefined : 'O envio automático está desligado: use envio_automatico ligado=true para começar.' };
+      return { ...campaignView(uid, store.getCampaign(uid, c.id)), publico: pub, envio: a.ativar ? engine.diagnose(uid) : undefined, aviso: a.ativar ? undefined : 'Campanha pausada. Para começar: iniciar_envios com campanhas=[id].' };
     }
     case 'editar_campanha': {
       const fields = { name: a.nome, text: a.texto, imageFirst: a.midia_primeiro };
@@ -505,7 +507,8 @@ async function callTool(user, name, a = {}) {
       if (!c) throw new Error('Campanha não encontrada');
       if (a.status === 'active' && !c.text.trim() && !c.image && !c.media_ids) throw new Error('A campanha não tem texto nem mídia');
       if (a.status === 'active' && !c.pending) throw new Error('A campanha não tem ninguém na fila');
-      return campaignView(uid, store.updateCampaign(uid, c.id, { status: a.status }));
+      const view = campaignView(uid, store.updateCampaign(uid, c.id, { status: a.status }));
+      return a.status === 'active' ? { ...view, envio: engine.diagnose(uid) } : view;
     }
     case 'apagar_campanha': return { apagada: store.deleteCampaign(uid, Number(a.id)) };
 
@@ -624,6 +627,14 @@ async function callTool(user, name, a = {}) {
       const { warmupDay, strikes, lastRestrictedDay, ...out } = cfg;
       return out;
     }
+    case 'iniciar_envios': {
+      const out = {};
+      if (a.campanhas?.length || !a.campanhas_canal?.length) out.whatsapp = await engine.startSending(uid, a.campanhas || []);
+      if (a.campanhas_canal?.length) out.canais = [];
+      for (const id of a.campanhas_canal || []) out.canais.push(await outreach.startCampaign(uid, id));
+      return out;
+    }
+    case 'diagnostico_envios': return { whatsapp: engine.diagnose(uid), ...(a.campanha_canal ? { canal: outreach.diagnose(uid, a.campanha_canal) } : {}) };
     case 'envio_automatico': {
       const cfg = store.getConfig(uid);
       cfg.autoOn = !!a.ligado;

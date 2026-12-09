@@ -458,36 +458,32 @@
       </div>
 
       <div id="st-pane-contas" class="st-pane" hidden>
+        <p class="note">Os agentes rodam na sua VPS, como as extensões do VS Code: entram com a sua assinatura do Claude e a sua conta do ChatGPT. Sem chave de API.</p>
         <p id="st-not-owner" class="note" hidden>O Estúdio roda os agentes dentro do servidor. Por segurança, só a conta dona do ZapFuse pode usar.</p>
         <section class="card">
           <h2><i class="fa-solid fa-asterisk" aria-hidden="true"></i> Claude Code <span id="st-claude-state" class="pill"></span></h2>
-          <ol class="steps">
-            <li>No seu computador, abra o <b>Terminal</b> (ou o terminal do VS Code).</li>
-            <li>Digite <code>claude setup-token</code> e aperte Enter.</li>
-            <li>O navegador abre: entre na sua conta Claude e autorize.</li>
-            <li>Volte ao terminal: ele mostra um código que começa com <code>sk-ant-oat</code>. Copie e cole abaixo.</li>
-          </ol>
-          <form id="st-claude-form" class="row">
-            <div><label for="st-claude-token">Token do Claude Code</label><input id="st-claude-token" type="password" autocomplete="off" placeholder="sk-ant-oat01-..."></div>
-            <button class="primary" type="submit">Salvar</button>
-            <button id="st-claude-off" class="quiet danger" type="button">Desconectar</button>
-          </form>
+          <div class="row"><button id="st-claude-login" class="primary" type="button">Entrar com Claude</button><button id="st-claude-off" class="quiet danger" type="button">Sair da conta</button></div>
+          <div id="st-claude-flow" class="st-device" hidden>
+            <ol class="steps">
+              <li>Abra <a id="st-claude-url" href="#" target="_blank" rel="noopener">a página de login do Claude</a> (pode ser no celular).</li>
+              <li>Entre na sua conta Claude e clique em <b>Autorizar</b>.</li>
+              <li>A página mostra um código. Copie e cole aqui:</li>
+            </ol>
+            <form id="st-claude-code-form" class="row">
+              <div><label for="st-claude-code">Código do Claude</label><input id="st-claude-code" type="text" autocomplete="off" spellcheck="false"></div>
+              <button class="primary" type="submit">Confirmar</button>
+            </form>
+          </div>
         </section>
         <section class="card">
           <h2><i class="fa-solid fa-terminal" aria-hidden="true"></i> Codex (gera as imagens) <span id="st-codex-state" class="pill"></span></h2>
           <p class="note">Entra com a sua conta do ChatGPT. As imagens saem da cota do seu plano.</p>
-          <div class="row"><button id="st-codex-login" class="primary" type="button">Entrar com ChatGPT</button><button id="st-codex-off" class="quiet danger" type="button">Desconectar</button></div>
+          <div class="row"><button id="st-codex-login" class="primary" type="button">Entrar com ChatGPT</button><button id="st-codex-off" class="quiet danger" type="button">Sair da conta</button></div>
           <div id="st-codex-device" class="st-device" hidden></div>
-          <details class="st-alt">
-            <summary>Outra forma: colar o auth.json</summary>
-            <p class="note">No computador, abra <code>%USERPROFILE%\.codex\auth.json</code> no Bloco de Notas e copie tudo. Atenção: usar o mesmo login nos dois lugares pode desconectar o Codex do computador.</p>
-            <form id="st-codex-form"><label for="st-codex-auth">Conteúdo do auth.json</label><textarea id="st-codex-auth" rows="3" autocomplete="off"></textarea><div class="dlg-actions"><button class="soft" type="submit">Salvar</button></div></form>
-          </details>
         </section>
         <p id="st-install" class="note" hidden></p>
       </div>
     </section>
-
     <!-- ================= MÍDIAS ================= -->
     <section id="view-midias" class="view" aria-labelledby="h-media" hidden>
       <div class="view-head">

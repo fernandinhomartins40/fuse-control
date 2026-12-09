@@ -3,6 +3,7 @@
 // geradas pelo Codex) vai sozinho para Mídias, na pasta "Estúdio - <marca>".
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { spawn } = require('child_process');
 const db = require('./db');
 const media = require('./media');
@@ -47,7 +48,7 @@ sql.exec(`
   );
   CREATE TABLE IF NOT EXISTS studio_creds (
     user_id      INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    claude_token TEXT,
+    claude_token TEXT,                 -- sem uso (era o token do setup-token)
     zf_key       TEXT
   );
 `);
@@ -71,53 +72,150 @@ const codexHome = (uid) => mk(path.join(root(uid), 'codex'));
 const workDir = (uid, brandId) => mk(path.join(root(uid), 'marcas', String(brandId)));
 const folderOf = (brand) => media.cleanFolder(`Estúdio - ${brand.name}`);
 
-// ---- Acesso às contas (Claude e ChatGPT) ----
+// ---- Contas: o mesmo login das extensões do VS Code (assinatura Claude e conta ChatGPT), feito no servidor ----
+// Claude Code: "claude auth login" (abre o link, você entra e cola o código). Codex: "codex app-server", o processo
+// que a extensão do Codex usa, com login por código (chatgptDeviceCode). Nada de chave de API.
 const creds = (uid) => sql.prepare('SELECT * FROM studio_creds WHERE user_id = ?').get(uid) || {};
-const codexLogged = (uid) => fs.existsSync(path.join(codexHome(uid), 'auth.json'));
+const claudeDir = (uid) => mk(path.join(homeDir(uid), '.claude'));
+const LOGIN_MARK = '.zapfuse-login';
+const claudeLogged = (uid) => ['.credentials.json', LOGIN_MARK].some((f) => fs.existsSync(path.join(claudeDir(uid), f)));
 function onPath(bin) {
   return (process.env.PATH || '').split(path.delimiter).some((d) => ['', '.cmd', '.exe'].some((x) => fs.existsSync(path.join(d, bin + x))));
 }
-function credsOut(uid) {
-  return { owner: isOwner(uid), claude: !!creds(uid).claude_token, codex: codexLogged(uid), installed: { claude: onPath('claude'), codex: onPath('codex') } };
-}
-function saveCreds(uid, { claudeToken, codexAuth }) {
-  assertOwner(uid);
-  sql.prepare('INSERT OR IGNORE INTO studio_creds (user_id) VALUES (?)').run(uid);
-  if (claudeToken !== undefined) {
-    const t = String(claudeToken || '').trim();
-    if (t && !/^sk-ant-oat\d+-[\w-]{20,}$/.test(t)) throw new Error('Cole o token que o comando "claude setup-token" mostra no final (começa com sk-ant-oat).');
-    sql.prepare('UPDATE studio_creds SET claude_token = ? WHERE user_id = ?').run(t || null, uid);
+// Ambiente mínimo dos agentes: não herdam as variáveis do servidor.
+const agentEnv = (uid) => ({
+  PATH: process.env.PATH, HOME: homeDir(uid), CLAUDE_CONFIG_DIR: claudeDir(uid), CODEX_HOME: codexHome(uid),
+  LANG: 'C.UTF-8', TZ: process.env.TZ || 'America/Sao_Paulo', IS_SANDBOX: '1', ZAPFUSE_KEY: agentKey(uid),
+});
+const stripAnsi = (s) => String(s).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
+const lastLines = (s, n = 3) => stripAnsi(s).split('\n').map((l) => l.trim()).filter(Boolean).slice(-n).join(' ');
+const waitFor = async (fn, ms) => { const t = Date.now(); while (!fn() && Date.now() - t < ms) await new Promise((r) => setTimeout(r, 200)); return fn(); };
+
+async function credsOut(uid) {
+  const owner = isOwner(uid);
+  const out = { owner, installed: { claude: onPath('claude'), codex: onPath('codex') }, claude: { ok: owner && claudeLogged(uid) }, codex: { ok: false } };
+  if (owner && out.installed.codex) {
+    try {
+      const a = await (await codexServer(uid)).req('account/read', {});
+      out.codex = { ok: !!a.account, email: a.account?.email || null, plan: a.account?.planType || null };
+    } catch (err) { out.codex.error = err.message; }
   }
-  if (codexAuth !== undefined) {
-    const file = path.join(codexHome(uid), 'auth.json');
-    const s = String(codexAuth || '').trim();
-    if (!s) fs.rmSync(file, { force: true });
-    else {
-      let j;
-      try { j = JSON.parse(s); } catch { throw new Error('O conteúdo do auth.json não é um JSON válido. Copie o arquivo inteiro.'); }
-      if (!j || (!j.tokens && !j.OPENAI_API_KEY)) throw new Error('Este auth.json não tem login. Entre no Codex no seu computador e copie o arquivo de novo.');
-      fs.writeFileSync(file, JSON.stringify(j, null, 2), { mode: 0o600 });
-    }
-  }
-  return credsOut(uid);
+  return out;
 }
-// Login do Codex no próprio servidor ("codex login --device-auth"): mostra um link e um código para abrir no celular/PC.
-// Melhor que copiar o auth.json do computador: cada um renova o próprio acesso sem derrubar o outro.
-let login = null;
-const loginOut = (uid) => (login ? { text: login.out.trim(), url: (login.out.match(/https:\/\/\S+/) || [])[0] || null, code: (login.out.match(/\b[A-Z0-9]{4,5}-[A-Z0-9]{4,6}\b/) || [])[0] || null, done: login.done, ok: codexLogged(uid) && login.done && login.code === 0 } : null);
-function codexLogin(uid) {
+
+let claudeLogin = null;
+async function claudeLoginStart(uid) {
   assertOwner(uid);
-  if (login && !login.done) return Promise.resolve(loginOut(uid));
-  const child = spawn('codex', ['login', '--device-auth'], { env: { PATH: process.env.PATH, HOME: homeDir(uid), CODEX_HOME: codexHome(uid), LANG: 'C.UTF-8' }, stdio: ['ignore', 'pipe', 'pipe'] });
-  const cur = (login = { out: '', done: false, code: null });
-  const add = (d) => { cur.out = (cur.out + d).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '').slice(-4000); };
+  if (claudeLogin && !claudeLogin.done) claudeLogin.child.kill('SIGTERM');
+  const child = spawn('claude', ['auth', 'login', '--claudeai'], { cwd: homeDir(uid), env: { ...agentEnv(uid), BROWSER: 'false' }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const cur = (claudeLogin = { child, out: '', done: false, code: null });
+  const add = (d) => { cur.out = (cur.out + d).slice(-6000); };
   child.stdout.on('data', add);
   child.stderr.on('data', add);
-  child.on('error', (err) => { cur.done = true; cur.out += `
-Não consegui abrir o Codex: ${err.message}`; });
+  child.on('error', (err) => { cur.done = true; cur.out += `\n${err.message}`; });
   child.on('close', (code) => { cur.done = true; cur.code = code; });
   setTimeout(() => cur.done || child.kill('SIGTERM'), 15 * 60 * 1000);
-  return new Promise((r) => setTimeout(() => r(loginOut(uid)), 3000)); // tempo de o Codex mostrar o código
+  const url = () => (stripAnsi(cur.out).match(/https:\/\/\S+/) || [])[0];
+  await waitFor(() => url() || cur.done, 20000);
+  if (!url()) throw new Error(`O Claude Code não mostrou o link de login. ${lastLines(cur.out)}`.trim());
+  return { url: url() };
+}
+async function claudeLoginCode(uid, code) {
+  assertOwner(uid);
+  const cur = claudeLogin;
+  const c = String(code || '').trim();
+  if (!c) throw new Error('Cole o código que apareceu depois de entrar na conta Claude');
+  if (!cur || cur.done) throw new Error('O pedido de login expirou. Clique em "Entrar com Claude" de novo.');
+  cur.child.stdin.write(c + '\n');
+  await waitFor(() => cur.done, 45000);
+  if (cur.done && cur.code === 0) {
+    fs.writeFileSync(path.join(claudeDir(uid), LOGIN_MARK), new Date().toISOString());
+    return { ok: true };
+  }
+  if (!cur.done) cur.child.kill('SIGTERM');
+  throw new Error(`O Claude não aceitou o código. ${lastLines(cur.out.split('Paste code here').pop(), 2)}`.trim());
+}
+function claudeLogout(uid) {
+  assertOwner(uid);
+  for (const f of ['.credentials.json', LOGIN_MARK]) fs.rmSync(path.join(claudeDir(uid), f), { force: true });
+  return { ok: true };
+}
+
+// codex app-server: um processo por conta, falando JSON-RPC por linha (stdin/stdout), como a extensão do Codex.
+const servers = new Map();
+function codexServer(uid) {
+  const old = servers.get(uid);
+  if (old && !old.dead) return old.ready;
+  fs.writeFileSync(path.join(codexHome(uid), 'config.toml'),
+    `[mcp_servers.zapfuse]\nurl = "http://127.0.0.1:${PORT}/mcp"\nbearer_token_env_var = "ZAPFUSE_KEY"\ndefault_tools_approval_mode = "approve"\n`);
+  const child = spawn('codex', ['app-server'], { cwd: root(uid), env: agentEnv(uid), stdio: ['pipe', 'pipe', 'ignore'] });
+  const s = { child, id: 0, pending: new Map(), watchers: new Map(), loaded: new Set(), dead: false, login: null };
+  servers.set(uid, s);
+  const write = (m) => { if (!s.dead) child.stdin.write(JSON.stringify(m) + '\n'); };
+  s.req = (method, params) => new Promise((ok, no) => {
+    if (s.dead) return no(new Error('O Codex parou. Tente de novo.'));
+    const id = ++s.id;
+    s.pending.set(id, { ok, no });
+    write({ id, method, params });
+  });
+  const answer = (m) => {
+    const p = m.params || {};
+    let result;
+    if (/requestApproval$/.test(m.method)) result = { decision: 'accept' };
+    else if (m.method === 'mcpServer/elicitation/request') result = p.serverName === 'zapfuse' ? { action: 'accept', content: p.mode === 'url' ? null : {} } : { action: 'decline' };
+    if (result) write({ id: m.id, result });
+    else write({ id: m.id, error: { code: -32601, message: `O ZapFuse não responde ${m.method}` } });
+  };
+  const notify = (m) => {
+    const p = m.params || {};
+    if (m.method === 'account/login/completed' && s.login) Object.assign(s.login, { done: true, ok: !!p.success, error: p.error || null });
+    if (p.threadId) s.watchers.get(p.threadId)?.(m.method, p);
+  };
+  let buf = '';
+  child.stdout.on('data', (d) => {
+    buf += d;
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      let m;
+      try { m = JSON.parse(line); } catch { continue; }
+      if (m.id != null && !m.method) {
+        const p = s.pending.get(m.id);
+        s.pending.delete(m.id);
+        if (p) m.error ? p.no(new Error(m.error.message || 'Erro no Codex')) : p.ok(m.result);
+      } else if (m.id != null) answer(m);
+      else notify(m);
+    }
+  });
+  const died = (why) => {
+    if (s.dead) return;
+    s.dead = true;
+    if (servers.get(uid) === s) servers.delete(uid);
+    for (const p of s.pending.values()) p.no(new Error(why));
+    for (const w of s.watchers.values()) w('exit', {});
+  };
+  child.on('error', (err) => died(`Não consegui abrir o Codex: ${err.message}`));
+  child.on('exit', () => died('O Codex parou. Tente de novo.'));
+  s.ready = s.req('initialize', { clientInfo: { name: 'zapfuse', title: 'ZapFuse Estúdio', version: '1' } })
+    .then(() => { write({ method: 'initialized' }); return s; });
+  return s.ready;
+}
+async function codexLogin(uid) {
+  assertOwner(uid);
+  const s = await codexServer(uid);
+  const r = await s.req('account/login/start', { type: 'chatgptDeviceCode' });
+  s.login = { url: r.verificationUrl, code: r.userCode, done: false, ok: false };
+  return s.login;
+}
+async function codexLoginStatus(uid) {
+  const l = servers.get(uid)?.login;
+  return l ? { ...l, text: l.error || '' } : {};
+}
+async function codexLogout(uid) {
+  assertOwner(uid);
+  await (await codexServer(uid)).req('account/logout', {});
+  return { ok: true };
 }
 
 // Chave do MCP do ZapFuse que os agentes usam (criada uma vez; se for revogada na tela, cria outra).
@@ -255,7 +353,9 @@ function createChat(uid, brandId, engine) {
 }
 function removeChat(uid, id) {
   const c = chat(uid, id);
-  running.get(c.id)?.kill('SIGTERM');
+  const run = running.get(c.id);
+  running.delete(c.id);
+  run?.kill();
   sql.prepare('DELETE FROM studio_chats WHERE id = ?').run(c.id);
   return { ok: true };
 }
@@ -266,12 +366,15 @@ function messages(uid, chatId, after = 0) {
   return { chat: { ...c, running: running.has(c.id), engineLabel: ENGINES[c.engine] }, messages: rows.map((m) => msgOut(uid, m)) };
 }
 const addMsg = (chatId, role, text, mediaIds = []) => {
-  sql.prepare('INSERT INTO studio_msgs (chat_id, role, text, media_ids) VALUES (?, ?, ?, ?)').run(chatId, role, String(text || '').slice(0, 20000), mediaIds.join(','));
-  sql.prepare("UPDATE studio_chats SET updated_at = datetime('now', 'localtime') WHERE id = ?").run(chatId);
+  try {
+    sql.prepare('INSERT INTO studio_msgs (chat_id, role, text, media_ids) VALUES (?, ?, ?, ?)').run(chatId, role, String(text || '').slice(0, 20000), mediaIds.join(','));
+    sql.prepare("UPDATE studio_chats SET updated_at = datetime('now', 'localtime') WHERE id = ?").run(chatId);
+  } catch { /* conversa apagada enquanto o agente respondia */ }
 };
 
 const short = (v, n = 160) => { const s = typeof v === 'string' ? v : JSON.stringify(v ?? ''); return s.length > n ? s.slice(0, n) + '…' : s; };
-// Resume um evento do agente em uma linha para a tela ("o que ele está fazendo").
+// Claude Code: cada pedido roda "claude -p" com saída stream-json (o que a extensão do VS Code usa por baixo),
+// retomando a mesma conversa com --resume.
 function claudeEvent(ev, on) {
   if (ev.session_id) on.session(ev.session_id);
   if (ev.type === 'assistant') {
@@ -282,17 +385,18 @@ function claudeEvent(ev, on) {
   }
   if (ev.type === 'result' && ev.is_error) on.msg('error', ev.result || ev.subtype || 'O Claude Code parou com erro');
 }
-function codexEvent(ev, on) {
-  if (ev.type === 'thread.started') on.session(ev.thread_id);
-  if (ev.type === 'error' || ev.type === 'turn.failed') on.msg('error', ev.message || ev.error?.message || 'O Codex parou com erro');
-  if (ev.type !== 'item.completed' || !ev.item) return;
-  const it = ev.item;
-  if (it.type === 'agent_message') on.msg('assistant', it.text);
-  else if (it.type === 'command_execution') on.msg('tool', `$ ${short(it.command)}`);
-  else if (it.type === 'mcp_tool_call') on.msg('tool', `${it.server || 'mcp'}: ${it.tool} ${short(it.arguments, 120)}`);
-  else if (it.type === 'file_change') on.msg('tool', `arquivos: ${(it.changes || []).map((c) => c.path).join(', ')}`);
-  else if (it.type === 'error') on.msg('error', it.message);
-  else if (it.type !== 'reasoning') on.msg('tool', it.type.replace(/_/g, ' '));
+// Codex (app-server): um item terminado vira uma linha na conversa.
+function codexItem(it, on) {
+  if (!it) return;
+  if (it.type === 'agentMessage' && it.text?.trim()) on.msg('assistant', it.text);
+  else if (it.type === 'commandExecution') on.msg('tool', `$ ${short(it.command)}`);
+  else if (it.type === 'mcpToolCall') on.msg(it.error ? 'error' : 'tool', it.error?.message || `${it.server}: ${it.tool} ${short(it.arguments, 120)}`);
+  else if (it.type === 'fileChange') on.msg('tool', `arquivos: ${(it.changes || []).map((c) => path.basename(c.path || '')).join(', ')}`);
+  else if (it.type === 'webSearch') on.msg('tool', `pesquisa na web: ${short(it.query, 120)}`);
+  else if (it.type === 'imageGeneration') {
+    if (it.savedPath) on.msg('tool', 'imagem gerada');
+    else on.msg('error', it.failure ? 'A geração de imagem falhou: o limite de uso do seu plano do ChatGPT pode ter acabado.' : 'A geração de imagem falhou.');
+  }
 }
 
 // Imagens/vídeos novos desde o início da execução (saida/ e as geradas pelo Codex) entram em Mídias.
@@ -310,9 +414,14 @@ function newFiles(dirs, since) {
 }
 function importOutputs(uid, b, files) {
   const ids = [];
+  const seen = new Set(); // a mesma imagem copiada para saida/ entra uma vez só
   for (const f of files) {
     try {
-      const m = media.addBuffer(uid, path.basename(f).replace(/^exec-/, `${b.name}-`), fs.readFileSync(f));
+      const buf = fs.readFileSync(f);
+      const h = crypto.createHash('sha1').update(buf).digest('hex');
+      if (seen.has(h)) continue;
+      seen.add(h);
+      const m = media.addBuffer(uid, path.basename(f).replace(/^(exec-|ig_)/, `${b.name}-`), buf);
       media.move(uid, [m.id], folderOf(b));
       ids.push(m.id);
     } catch (err) { console.error('[estúdio] não importou', path.basename(f), err.message); }
@@ -320,53 +429,14 @@ function importOutputs(uid, b, files) {
   return ids;
 }
 
-function sendMessage(uid, chatId, { text, mediaIds = [] }) {
-  assertOwner(uid);
-  const c = chat(uid, chatId);
-  if (running.has(c.id)) throw new Error('Espere o agente terminar a resposta atual (ou pare ele).');
-  const prompt = String(text || '').trim();
-  if (!prompt) throw new Error('Escreva o pedido');
-  const cr = creds(uid);
-  if (c.engine === 'claude' && !cr.claude_token) throw new Error('Conecte o Claude Code em Estúdio > Contas antes de usar.');
-  if (c.engine === 'codex' && !codexLogged(uid)) throw new Error('Conecte o Codex em Estúdio > Contas antes de usar.');
-  if (!onPath(c.engine)) throw new Error(`O ${ENGINES[c.engine]} não está instalado neste servidor.`);
-
-  const b = brand(uid, c.brand_id);
-  const ws = prepareWorkspace(uid, b);
-  // Anexos da conversa: copiados para anexos/ e citados no pedido.
-  const att = mediaIds.map((id) => media.get(uid, Number(id))).filter((m) => m && m.kind === 'image');
-  const adir = mk(path.join(ws.dir, 'anexos'));
-  const attPaths = att.map((m) => { const p = path.join(adir, `${m.id}${path.extname(m.name).toLowerCase()}`); fs.copyFileSync(media.fullPath(uid, m), p); return p; });
-  addMsg(c.id, 'user', prompt, att.map((m) => m.id));
-  if (!c.title) sql.prepare('UPDATE studio_chats SET title = ? WHERE id = ?').run(prompt.slice(0, 70), c.id);
-
-  const full = attPaths.length ? `${prompt}\n\nAnexos (imagens): ${attPaths.map((p) => path.relative(ws.dir, p)).join(', ')}` : prompt;
+function runClaude(run, prompt) {
+  const { uid, c, ws } = run;
   const key = agentKey(uid);
-  const env = { PATH: process.env.PATH, HOME: homeDir(uid), CODEX_HOME: codexHome(uid), LANG: 'C.UTF-8', TZ: process.env.TZ || 'America/Sao_Paulo', IS_SANDBOX: '1', ZAPFUSE_KEY: key };
-  let bin, args;
-  if (c.engine === 'claude') {
-    env.CLAUDE_CODE_OAUTH_TOKEN = cr.claude_token;
-    const mcpConfig = { mcpServers: { zapfuse: { type: 'http', url: `http://127.0.0.1:${PORT}/mcp`, headers: { Authorization: `Bearer ${key}` } } } };
-    bin = 'claude';
-    args = ['-p', full, '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions', '--mcp-config', JSON.stringify(mcpConfig), ...(c.agent_session ? ['--resume', c.agent_session] : [])];
-  } else {
-    fs.writeFileSync(path.join(codexHome(uid), 'config.toml'), `[mcp_servers.zapfuse]\nurl = "http://127.0.0.1:${PORT}/mcp"\nbearer_token_env_var = "ZAPFUSE_KEY"\n`);
-    // Na primeira mensagem o acervo vai anexado (o Codex "vê" o logo); depois, só os anexos novos.
-    const imgs = (c.agent_session ? attPaths : [...ws.refs, ...attPaths]).slice(0, 10).flatMap((p) => ['-i', p]);
-    const common = ['--json', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', ...imgs];
-    bin = 'codex';
-    args = c.agent_session ? ['exec', 'resume', ...common, '--', c.agent_session, full] : ['exec', ...common, '-C', ws.dir, '--', full];
-  }
-
-  const since = Date.now() - 1000;
-  const child = spawn(bin, args, { cwd: ws.dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
-  running.set(c.id, child);
-  let buf = '', errTail = '', said = 0;
-  const on = {
-    session: (id) => { if (id && id !== c.agent_session) { c.agent_session = id; sql.prepare('UPDATE studio_chats SET agent_session = ? WHERE id = ?').run(id, c.id); } },
-    msg: (role, t) => { said++; addMsg(c.id, role, t); },
-  };
-  const handle = c.engine === 'claude' ? claudeEvent : codexEvent;
+  const mcpConfig = { mcpServers: { zapfuse: { type: 'http', url: `http://127.0.0.1:${PORT}/mcp`, headers: { Authorization: `Bearer ${key}` } } } };
+  const args = ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions', '--mcp-config', JSON.stringify(mcpConfig), ...(c.agent_session ? ['--resume', c.agent_session] : [])];
+  const child = spawn('claude', args, { cwd: ws.dir, env: agentEnv(uid), stdio: ['ignore', 'pipe', 'pipe'] });
+  run.kill = () => child.kill('SIGTERM');
+  let buf = '', errTail = '';
   child.stdout.on('data', (d) => {
     buf += d;
     let i;
@@ -374,33 +444,98 @@ function sendMessage(uid, chatId, { text, mediaIds = [] }) {
       const line = buf.slice(0, i).trim();
       buf = buf.slice(i + 1);
       if (!line.startsWith('{')) continue;
-      try { handle(JSON.parse(line), on); } catch { /* linha que não é evento */ }
+      try { claudeEvent(JSON.parse(line), run); } catch { /* linha que não é evento */ }
     }
   });
   child.stderr.on('data', (d) => { errTail = (errTail + d).slice(-1500); });
-  const timer = setTimeout(() => { on.msg('error', 'Passou de 25 minutos: parei o agente.'); child.kill('SIGTERM'); }, MAX_RUN_MS);
-  const finish = (code, err) => {
-    clearTimeout(timer);
-    if (!running.has(c.id)) return;
-    running.delete(c.id);
-    if (err) on.msg('error', `Não consegui abrir o ${ENGINES[c.engine]}: ${err.message}`);
-    else if (code && !said) on.msg('error', `O ${ENGINES[c.engine]} parou (código ${code}). ${errTail.split('\n').filter((l) => l.trim()).slice(-4).join(' ')}`.trim());
-    const ids = importOutputs(uid, b, newFiles([path.join(ws.dir, 'saida'), path.join(codexHome(uid), 'generated_images')], since));
-    if (ids.length) addMsg(c.id, 'assistant', `${ids.length} peça(s) salva(s) em Mídias, pasta "${folderOf(b)}".`, ids);
+  child.on('error', (err) => run.finish(`Não consegui abrir o Claude Code: ${err.message}`));
+  child.on('close', (code) => run.finish(code && !run.said ? `O Claude Code parou (código ${code}). ${lastLines(errTail, 4)}`.trim() : null));
+}
+
+async function runCodex(run, prompt, attPaths) {
+  const { uid, c, ws } = run;
+  const s = await codexServer(uid);
+  const params = { cwd: ws.dir, approvalPolicy: 'never', sandbox: 'danger-full-access' };
+  const first = !c.agent_session;
+  let threadId = c.agent_session;
+  if (first) {
+    threadId = (await s.req('thread/start', params)).thread.id;
+    run.session(threadId);
+  } else if (!s.loaded.has(threadId)) await s.req('thread/resume', { ...params, threadId });
+  s.loaded.add(threadId);
+  let turnId = null;
+  run.kill = () => (turnId ? s.req('turn/interrupt', { threadId, turnId }).catch(() => {}) : null);
+  s.watchers.set(threadId, (method, p) => {
+    if (method === 'exit') return run.finish('O Codex fechou no meio da resposta. Mande o pedido de novo.');
+    if (method === 'turn/started') turnId = p.turn?.id || null;
+    if (method === 'item/started' && p.item?.type === 'imageGeneration') run.msg('tool', 'gerando imagem…');
+    if (method === 'item/completed') codexItem(p.item, run);
+    if (method === 'error' && !p.willRetry && p.error?.message) run.msg('error', p.error.message);
+    if (method === 'turn/completed') {
+      s.watchers.delete(threadId);
+      run.finish(p.turn?.error?.message || null);
+    }
+  });
+  // Na primeira mensagem o acervo vai junto como imagem (o Codex "vê" o logo); depois, só os anexos novos.
+  const imgs = [...(first ? ws.refs : []), ...attPaths].slice(0, 10);
+  await s.req('turn/start', { threadId, input: [{ type: 'text', text: prompt }, ...imgs.map((p) => ({ type: 'localImage', path: p }))] });
+}
+
+async function sendMessage(uid, chatId, { text, mediaIds = [] }) {
+  assertOwner(uid);
+  const c = chat(uid, chatId);
+  if (running.has(c.id)) throw new Error('Espere o agente terminar a resposta atual (ou pare ele).');
+  const prompt = String(text || '').trim();
+  if (!prompt) throw new Error('Escreva o pedido');
+  if (!onPath(c.engine)) throw new Error(`O ${ENGINES[c.engine]} não está instalado neste servidor.`);
+  if (c.engine === 'claude' && !claudeLogged(uid)) throw new Error('Entre na sua conta Claude em Estúdio > Contas antes de usar.');
+
+  const b = brand(uid, c.brand_id);
+  const ws = prepareWorkspace(uid, b);
+  // Anexos da conversa: copiados para anexos/.
+  const att = mediaIds.map((id) => media.get(uid, Number(id))).filter((m) => m && m.kind === 'image');
+  const adir = mk(path.join(ws.dir, 'anexos'));
+  const attPaths = att.map((m) => { const p = path.join(adir, `${m.id}${path.extname(m.name).toLowerCase()}`); fs.copyFileSync(media.fullPath(uid, m), p); return p; });
+  addMsg(c.id, 'user', prompt, att.map((m) => m.id));
+  if (!c.title) sql.prepare('UPDATE studio_chats SET title = ? WHERE id = ?').run(prompt.slice(0, 70), c.id);
+
+  const since = Date.now() - 1000;
+  const run = {
+    uid, c, ws, said: 0, kill: () => {},
+    session: (id) => { if (id && id !== c.agent_session) { c.agent_session = id; sql.prepare('UPDATE studio_chats SET agent_session = ? WHERE id = ?').run(id, c.id); } },
+    msg: (role, t, ids = []) => { run.said++; addMsg(c.id, role, t, ids); },
+    finish: (errText) => {
+      if (running.get(c.id) !== run) return;
+      clearTimeout(run.timer);
+      running.delete(c.id);
+      if (errText) run.msg('error', errText);
+      const ids = importOutputs(uid, b, newFiles([path.join(ws.dir, 'saida'), path.join(codexHome(uid), 'generated_images')], since));
+      if (ids.length) addMsg(c.id, 'assistant', `${ids.length} peça(s) salva(s) em Mídias, pasta "${folderOf(b)}".`, ids);
+    },
   };
-  child.on('error', (err) => finish(null, err));
-  child.on('close', (code) => finish(code));
+  running.set(c.id, run);
+  run.timer = setTimeout(() => { run.msg('error', 'Passou de 25 minutos: parei o agente.'); run.kill(); run.finish(); }, MAX_RUN_MS);
+  try {
+    if (c.engine === 'claude') runClaude(run, attPaths.length ? `${prompt}\n\nAnexos (imagens): ${attPaths.map((p) => path.relative(ws.dir, p)).join(', ')}` : prompt);
+    else await runCodex(run, prompt, attPaths);
+  } catch (err) {
+    run.finish(err.message);
+  }
   return { ok: true };
 }
 function stop(uid, chatId) {
   const c = chat(uid, chatId);
-  const p = running.get(c.id);
-  if (p) { addMsg(c.id, 'error', 'Parado por você.'); p.kill('SIGTERM'); }
-  return { stopped: !!p };
+  const run = running.get(c.id);
+  if (run) {
+    addMsg(c.id, 'error', 'Parado por você.');
+    run.kill();
+    if (c.engine === 'codex') setTimeout(() => run.finish(), 5000); // se o Codex não confirmar a parada
+  }
+  return { stopped: !!run };
 }
 
 module.exports = {
-  ROLES, ENGINES, isOwner, credsOut, saveCreds, codexLogin, codexLoginStatus: (uid) => loginOut(uid), brands, brand, brandOut, saveBrand, removeBrand, addAssets, removeAsset, guideText,
+  ROLES, ENGINES, isOwner, credsOut, claudeLoginStart, claudeLoginCode, claudeLogout, codexLogin, codexLoginStatus, codexLogout,
+  brands, brand, brandOut, saveBrand, removeBrand, addAssets, removeAsset, guideText,
   chats, createChat, removeChat, messages, sendMessage, stop,
-  _test: { claudeEvent, codexEvent, newFiles, prepareWorkspace },
 };

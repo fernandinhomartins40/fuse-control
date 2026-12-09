@@ -704,12 +704,14 @@ app.post('/api/social/page-image', wrap(async (req, res) => {
 app.delete('/api/social/accounts/:id', noKey, (req, res) => res.json({ removed: social.removeAccount(req.user.id, Number(req.params.id)) }));
 
 // ---- Estúdio: marcas (acervo) e agentes Claude Code / Codex rodando na VPS ----
-app.get('/api/studio', (req, res) => res.json({ creds: studio.credsOut(req.user.id), brands: studio.brands(req.user.id), roles: studio.ROLES, engines: studio.ENGINES }));
-app.put('/api/studio/creds', noKey, (req, res) => {
-  try { res.json(studio.saveCreds(req.user.id, { claudeToken: req.body?.claudeToken, codexAuth: req.body?.codexAuth })); } catch (err) { res.status(400).json({ error: err.message }); }
-});
+app.get('/api/studio', wrap(async (req, res) => res.json({ creds: await studio.credsOut(req.user.id), brands: studio.brands(req.user.id), roles: studio.ROLES, engines: studio.ENGINES })));
+// Login nas contas (só pela tela): Claude pelo link + código colado; Codex (ChatGPT) por código no celular/PC.
+app.post('/api/studio/claude-login', noKey, wrap(async (req, res) => res.json(await studio.claudeLoginStart(req.user.id))));
+app.post('/api/studio/claude-login/code', noKey, wrap(async (req, res) => res.json(await studio.claudeLoginCode(req.user.id, req.body?.code))));
+app.post('/api/studio/claude-logout', noKey, wrap(async (req, res) => res.json(studio.claudeLogout(req.user.id))));
 app.post('/api/studio/codex-login', noKey, wrap(async (req, res) => res.json(await studio.codexLogin(req.user.id))));
-app.get('/api/studio/codex-login', (req, res) => res.json(studio.codexLoginStatus(req.user.id) || {}));
+app.get('/api/studio/codex-login', wrap(async (req, res) => res.json(await studio.codexLoginStatus(req.user.id))));
+app.post('/api/studio/codex-logout', noKey, wrap(async (req, res) => res.json(await studio.codexLogout(req.user.id))));
 const studioRoute = (fn) => (req, res) => { try { res.json(fn(req)); } catch (err) { res.status(400).json({ error: err.message }); } };
 app.post('/api/studio/brands', studioRoute((req) => studio.saveBrand(req.user.id, req.body || {})));
 app.delete('/api/studio/brands/:id', studioRoute((req) => studio.removeBrand(req.user.id, req.params.id)));
@@ -719,7 +721,7 @@ app.get('/api/studio/chats', studioRoute((req) => ({ chats: studio.chats(req.use
 app.post('/api/studio/chats', studioRoute((req) => studio.createChat(req.user.id, req.body?.brand, req.body?.engine)));
 app.delete('/api/studio/chats/:id', studioRoute((req) => studio.removeChat(req.user.id, req.params.id)));
 app.get('/api/studio/chats/:id', studioRoute((req) => studio.messages(req.user.id, req.params.id, req.query.after)));
-app.post('/api/studio/chats/:id/send', studioRoute((req) => studio.sendMessage(req.user.id, req.params.id, { text: req.body?.text, mediaIds: ids(req.body?.media) })));
+app.post('/api/studio/chats/:id/send', wrap(async (req, res) => res.json(await studio.sendMessage(req.user.id, req.params.id, { text: req.body?.text, mediaIds: ids(req.body?.media) }))));
 app.post('/api/studio/chats/:id/stop', studioRoute((req) => studio.stop(req.user.id, req.params.id)));
 
 app.get('/api/history', (req, res) => res.json({ history: db.history(req.user.id) }));

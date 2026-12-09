@@ -2825,8 +2825,8 @@ $('st-chat-list').onclick = (e) => { const b = e.target.closest('[data-chat]'); 
 document.querySelector('.st-new').onclick = async (e) => {
   const b = e.target.closest('[data-engine]');
   if (!b) return;
-  if (!st.data.creds[b.dataset.engine]) {
-    toast(`Conecte o ${b.dataset.engine === 'claude' ? 'Claude Code' : 'Codex'} primeiro`, true);
+  if (!st.data.creds[b.dataset.engine].ok) {
+    toast(`Entre na sua conta ${b.dataset.engine === 'claude' ? 'Claude' : 'do ChatGPT'} primeiro (aba Contas)`, true);
     history.replaceState(null, '', '#estudio/contas');
     return showStudioTab('contas');
   }
@@ -2928,39 +2928,62 @@ $('sb-delete').onclick = async () => {
   try { await send('/api/studio/brands/' + st.brandId, 'DELETE'); st.brandId = null; loadStudio('chat'); } catch (err) { toast(err.message, true); }
 };
 
-// Contas
+// Contas: o mesmo login das extensões do VS Code (Claude pelo link + código; ChatGPT por código).
 function renderCreds() {
   const c = st.data.creds;
   $('st-not-owner').hidden = c.owner;
-  const pill = (el, ok) => { $(el).textContent = ok ? 'Conectado' : 'Não conectado'; $(el).className = 'pill' + (ok ? ' ok' : ''); };
-  pill('st-claude-state', c.claude);
-  pill('st-codex-state', c.codex);
-  $('st-claude-off').hidden = !c.claude;
-  $('st-codex-off').hidden = !c.codex;
+  const pill = (el, ok, who) => { $(el).textContent = ok ? (who ? `Conectado: ${who}` : 'Conectado') : 'Não conectado'; $(el).className = 'pill' + (ok ? ' ok' : ''); };
+  pill('st-claude-state', c.claude.ok);
+  pill('st-codex-state', c.codex.ok, c.codex.email);
+  $('st-claude-off').hidden = !c.claude.ok;
+  $('st-codex-off').hidden = !c.codex.ok;
+  $('st-claude-login').textContent = c.claude.ok ? 'Entrar de novo' : 'Entrar com Claude';
+  $('st-codex-login').textContent = c.codex.ok ? 'Entrar de novo' : 'Entrar com ChatGPT';
   const miss = ['claude', 'codex'].filter((k) => !c.installed[k]);
   $('st-install').hidden = !miss.length;
   $('st-install').textContent = miss.length ? 'Os agentes ainda não estão instalados neste servidor; chegam na próxima atualização.' : '';
 }
-async function saveStudioCreds(body, msg) {
-  try { st.data.creds = await send('/api/studio/creds', 'PUT', body); renderCreds(); toast(msg); } catch (err) { toast(err.message, true); }
-}
-$('st-claude-form').onsubmit = (e) => { e.preventDefault(); saveStudioCreds({ claudeToken: $('st-claude-token').value }, 'Claude Code conectado'); $('st-claude-token').value = ''; };
-$('st-claude-off').onclick = async () => { if (await confirmBox('Desconectar o Claude Code', 'O token sai do servidor.', 'Desconectar')) saveStudioCreds({ claudeToken: '' }, 'Claude Code desconectado'); };
-$('st-codex-form').onsubmit = (e) => { e.preventDefault(); saveStudioCreds({ codexAuth: $('st-codex-auth').value }, 'Codex conectado'); $('st-codex-auth').value = ''; };
-$('st-codex-off').onclick = async () => { if (await confirmBox('Desconectar o Codex', 'O login do Codex sai do servidor.', 'Desconectar')) saveStudioCreds({ codexAuth: '' }, 'Codex desconectado'); };
+$('st-claude-login').onclick = async () => {
+  const b = $('st-claude-login');
+  b.disabled = true;
+  try {
+    const r = await send('/api/studio/claude-login', 'POST');
+    $('st-claude-url').href = r.url;
+    $('st-claude-flow').hidden = false;
+    $('st-claude-code').value = '';
+    $('st-claude-code').focus();
+  } catch (err) { toast(err.message, true); } finally { b.disabled = false; }
+};
+$('st-claude-code-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const b = e.submitter;
+  b.disabled = true;
+  try {
+    await send('/api/studio/claude-login/code', 'POST', { code: $('st-claude-code').value });
+    $('st-claude-flow').hidden = true;
+    toast('Claude Code conectado');
+    loadStudio('contas');
+  } catch (err) { toast(err.message, true); } finally { b.disabled = false; }
+};
+$('st-claude-off').onclick = async () => {
+  if (!(await confirmBox('Sair da conta Claude', 'O Claude Code do Estúdio para de funcionar até você entrar de novo.', 'Sair'))) return;
+  try { await send('/api/studio/claude-logout', 'POST'); loadStudio('contas'); } catch (err) { toast(err.message, true); }
+};
+$('st-codex-off').onclick = async () => {
+  if (!(await confirmBox('Sair da conta ChatGPT', 'O Codex do Estúdio para de funcionar até você entrar de novo.', 'Sair'))) return;
+  try { await send('/api/studio/codex-logout', 'POST'); loadStudio('contas'); } catch (err) { toast(err.message, true); }
+};
 let codexPoll;
 function renderDevice(r) {
   const box = $('st-codex-device');
   box.hidden = false;
   if (r.done) {
     clearTimeout(codexPoll);
-    box.innerHTML = r.ok ? '<p><b>Pronto, Codex conectado.</b></p>' : `<p>Não deu certo. Tente de novo.</p><pre>${esc(r.text || '')}</pre>`;
+    box.innerHTML = r.ok ? '<p><b>Pronto, Codex conectado.</b></p>' : `<p>Não deu certo${r.text ? `: ${esc(r.text)}` : ''}. Clique em Entrar com ChatGPT de novo.</p>`;
     return loadStudio('contas');
   }
-  box.innerHTML = r.url && r.code
-    ? `<ol class="steps"><li>Abra <a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a> (pode ser no celular).</li><li>Entre na sua conta do ChatGPT.</li><li>Digite este código:<div class="st-code">${esc(r.code)}</div></li><li>Esta tela confirma sozinha quando terminar.</li></ol>`
-    : `<p>Esperando o Codex…</p><pre>${esc(r.text || '')}</pre>`;
-  codexPoll = setTimeout(async () => renderDevice(await api('/api/studio/codex-login').catch(() => ({ done: true, text: 'Falha ao consultar' }))), 3000);
+  box.innerHTML = `<ol class="steps"><li>Abra <a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a> (pode ser no celular).</li><li>Entre na sua conta do ChatGPT.</li><li>Digite este código:<div class="st-code">${esc(r.code)}</div></li><li>Esta tela confirma sozinha quando terminar.</li></ol>`;
+  codexPoll = setTimeout(async () => renderDevice(await api('/api/studio/codex-login').catch(() => ({ done: true, text: 'falha ao consultar' }))), 3000);
 }
 $('st-codex-login').onclick = async () => {
   clearTimeout(codexPoll);

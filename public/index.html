@@ -33,6 +33,7 @@
         <p class="nav-title">Redes sociais</p>
         <a href="#instagram" data-view="instagram"><i class="fa-brands fa-instagram brand ig" aria-hidden="true"></i>Instagram</a>
         <a href="#facebook" data-view="facebook"><i class="fa-brands fa-facebook brand fb" aria-hidden="true"></i>Facebook</a>
+        <a href="#metricas" data-view="metricas"><i class="fa-solid fa-chart-line nav-ico" aria-hidden="true"></i>Métricas e anúncios</a>
       </div>
       <div class="nav-group">
         <p class="nav-title">Geral</p>
@@ -318,6 +319,32 @@
       </div>
     </section>
 
+    <!-- ================= MÉTRICAS ================= -->
+    <section id="view-metricas" class="view" aria-labelledby="h-metrics" hidden>
+      <div class="view-head">
+        <div><h1 id="h-metrics">Métricas e anúncios</h1><p class="note">O que deu certo nos seus posts e nos seus anúncios. A IA lê os mesmos números pelo MCP.</p></div>
+      </div>
+      <div class="metric-bar">
+        <div class="tabs net-tabs" id="mt-source" role="tablist" aria-label="Origem">
+          <button data-src="ig" class="active" role="tab"><i class="fa-brands fa-instagram brand ig" aria-hidden="true"></i> Instagram</button>
+          <button data-src="fb" role="tab"><i class="fa-brands fa-facebook brand fb" aria-hidden="true"></i> Facebook</button>
+          <button data-src="ads" role="tab"><i class="fa-solid fa-bullhorn" aria-hidden="true"></i> Anúncios</button>
+        </div>
+        <label for="mt-account" class="sr-only">Conta</label>
+        <select id="mt-account"></select>
+        <label for="mt-period" class="sr-only">Período</label>
+        <select id="mt-period"></select>
+        <label for="mt-level" class="sr-only">Nível</label>
+        <select id="mt-level" hidden>
+          <option value="campaign">Por campanha</option>
+          <option value="adset">Por conjunto</option>
+          <option value="ad">Por anúncio</option>
+        </select>
+        <button id="mt-reload" class="quiet" type="button"><i class="fa-solid fa-rotate" aria-hidden="true"></i> Atualizar</button>
+      </div>
+      <div id="mt-body" aria-live="polite"></div>
+    </section>
+
     <!-- ================= MÍDIAS ================= -->
     <section id="view-midias" class="view" aria-labelledby="h-media" hidden>
       <div class="view-head">
@@ -493,71 +520,90 @@
 
     <!-- ================= AJUSTES ================= -->
     <section id="view-ajustes" class="view" aria-labelledby="h-settings" hidden>
-      <div class="view-head"><h1 id="h-settings">Ajustes do envio automático</h1></div>
-      <form id="form-settings" class="settings">
-        <section class="card">
-          <h2>Quanto e quando</h2>
-          <div class="row">
-            <div><label for="cfg-limit">Máximo de mensagens de campanha por dia</label><input id="cfg-limit" type="number" min="1" max="200" required></div>
-            <div><label for="cfg-gap">Intervalo mínimo entre duas mensagens (segundos)</label><input id="cfg-gap" type="number" min="30" max="3600" required></div>
-          </div>
-          <fieldset class="days" id="cfg-days"><legend>Dias em que pode enviar</legend></fieldset>
-          <h3 class="sub">Períodos do dia</h3>
-          <p class="note">O limite do dia é dividido entre os períodos pela parte de cada um. O que não sair de manhã passa para a tarde. Fora dos períodos, nada é enviado.</p>
-          <ol id="cfg-windows" class="windows-edit"></ol>
-          <button id="btn-add-window" class="quiet" type="button">+ Adicionar período</button>
-        </section>
-        <section class="card">
-          <div class="section-head"><h2>Chaves de API (automação e IA)</h2><button id="btn-new-key" class="soft" type="button">Gerar chave</button></div>
-          <p class="note">Com uma chave, uma IA (pelo MCP) ou um script agenda lotes, sobe mídias e consulta o painel sem você abrir a tela. Veja o <a class="link" href="/guia.html#mcp" target="_blank" rel="noopener">Guia</a>.</p>
-          <ul id="keys" class="plain-list"></ul>
-        </section>
-        <section class="card">
-          <h2>Proteção do número</h2>
-          <label class="check"><input type="checkbox" id="cfg-warmup"> Aquecimento: começar com poucas mensagens e aumentar um pouco a cada dia</label>
-          <div class="row">
-            <div><label for="cfg-warmup-level">Limite de hoje no aquecimento</label><input id="cfg-warmup-level" type="number" min="1" max="200"></div>
-            <div><label for="cfg-warmup-step">Aumento por dia</label><input id="cfg-warmup-step" type="number" min="1" max="50"></div>
-          </div>
-          <label for="cfg-cooldown">Dias de descanso: a mesma pessoa não recebe outra campanha antes de</label>
-          <input id="cfg-cooldown" type="number" min="0" max="90">
-          <label for="cfg-optout">Palavras de saída (quem responder com uma delas sai de todas as listas)</label>
-          <input id="cfg-optout" type="text" maxlength="500">
-        </section>
-        <div class="dlg-actions"><button class="primary" type="submit">Salvar ajustes</button><span id="cfg-saved" class="note" aria-live="polite"></span></div>
-      </form>
-
-      <section class="card social-card" aria-labelledby="h-social">
-        <div class="section-head"><h2 id="h-social">Instagram e Facebook</h2><a id="btn-social-connect" class="btn primary" href="/api/social/connect">Conectar com Facebook</a></div>
-        <p class="note">Posta no Instagram (feed, Reels, carrossel e story) e na sua Página do Facebook, na hora marcada, pelos programados, pelo lote ou pela IA.</p>
-        <ul id="social-accounts" class="plain-list"></ul>
-        <div class="image-actions left"><button id="btn-social-refresh" class="soft" type="button">Atualizar contas</button><span class="note">Ligou um Instagram a uma Página ou mudou a foto? Toque aqui.</span></div>
-        <details id="social-setup">
-          <summary>Configurar o app da Meta (uma vez só)</summary>
-          <ol class="steps">
-            <li>Deixe o Instagram como <b>conta profissional</b> (Criador ou Empresa) e ligue ele à sua <b>Página do Facebook</b> (no Instagram: Configurações &gt; Central de Contas).</li>
-            <li>Em <a class="link" href="https://developers.facebook.com/apps" target="_blank" rel="noopener">developers.facebook.com/apps</a>, toque em <b>Criar app</b>. Escolha o caso de uso de gerenciar Página e conteúdo do Instagram (ou "Outro" &gt; tipo <b>Empresa</b>).</li>
-            <li>No app, adicione o produto <b>Login do Facebook</b> (ou Login do Facebook para Empresas). Em Configurações, cole em <b>URIs de redirecionamento do OAuth válidos</b>:<br><code id="social-redirect"></code> <button id="btn-copy-redirect" class="quiet" type="button">Copiar</button></li>
-            <li>Em Configurações do app &gt; Básico: coloque em <b>Domínios do app</b> <code id="social-domain"></code> e copie o <b>ID do app</b> e a <b>Chave secreta</b> para os campos abaixo.</li>
-            <li>Pode deixar o app em modo de desenvolvimento: como você é o administrador, ele funciona com as suas contas sem revisão da Meta.</li>
-            <li>Salve e toque em <b>Conectar com Facebook</b>. Marque a Página e a conta do Instagram e aceite todas as permissões.</li>
-          </ol>
-          <form id="form-social" class="row">
-            <div><label for="soc-app-id">ID do app</label><input id="soc-app-id" inputmode="numeric" autocomplete="off" required></div>
-            <div><label for="soc-secret">Chave secreta do app</label><input id="soc-secret" type="password" autocomplete="off"></div>
-            <div><label for="soc-config">ID da configuração (só no Login para Empresas)</label><input id="soc-config" inputmode="numeric" autocomplete="off" placeholder="opcional"></div>
-            <div class="dlg-actions"><button class="soft" type="submit">Salvar app</button></div>
-          </form>
-          <details>
-            <summary>O botão de conectar não funcionou? Colar um token</summary>
-            <p class="note">No <a class="link" href="https://developers.facebook.com/tools/explorer/" target="_blank" rel="noopener">Explorador da Graph API</a>, escolha o seu app, gere um token de usuário com as permissões <code>pages_show_list, pages_read_engagement, pages_manage_posts, pages_manage_metadata, instagram_basic, instagram_content_publish, business_management</code> e cole aqui.</p>
-            <form id="form-social-token" class="row">
-              <div><label for="soc-token">Token de acesso</label><input id="soc-token" type="password" autocomplete="off" required></div>
-              <div class="dlg-actions"><button class="soft" type="submit">Conectar com o token</button></div>
+      <div class="view-head"><h1 id="h-settings">Ajustes</h1></div>
+      <div class="settings-layout">
+        <nav class="settings-nav" aria-label="Seções dos ajustes">
+          <a href="#ajustes/whatsapp" data-pane="whatsapp"><i class="fa-brands fa-whatsapp brand wa" aria-hidden="true"></i><span><b>WhatsApp</b><small>Conexão, limites e proteção do número</small></span></a>
+          <a href="#ajustes/redes" data-pane="redes"><i class="fa-solid fa-share-nodes nav-ico" aria-hidden="true"></i><span><b>Instagram, Facebook e anúncios</b><small>Contas conectadas e acesso da Meta</small></span></a>
+          <a href="#ajustes/ia" data-pane="ia"><i class="fa-solid fa-robot nav-ico" aria-hidden="true"></i><span><b>IA e automação</b><small>Chaves de API e MCP</small></span></a>
+        </nav>
+        <div class="settings-panes">
+          <div class="pane" data-pane="whatsapp">
+            <section class="card">
+              <div class="section-head"><h2>Conexão</h2><button id="btn-open-conn" class="soft" type="button">Gerenciar conexões</button></div>
+              <p class="note">O WhatsApp de envio manda as campanhas e os agendamentos. O verificador só confere números e nunca envia.</p>
+            </section>
+            <form id="form-settings" class="settings">
+            <section class="card">
+              <h2>Quanto e quando</h2>
+              <div class="row">
+                <div><label for="cfg-limit">Máximo de mensagens de campanha por dia</label><input id="cfg-limit" type="number" min="1" max="200" required></div>
+                <div><label for="cfg-gap">Intervalo mínimo entre duas mensagens (segundos)</label><input id="cfg-gap" type="number" min="30" max="3600" required></div>
+              </div>
+              <fieldset class="days" id="cfg-days"><legend>Dias em que pode enviar</legend></fieldset>
+              <h3 class="sub">Períodos do dia</h3>
+              <p class="note">O limite do dia é dividido entre os períodos pela parte de cada um. O que não sair de manhã passa para a tarde. Fora dos períodos, nada é enviado.</p>
+              <ol id="cfg-windows" class="windows-edit"></ol>
+              <button id="btn-add-window" class="quiet" type="button">+ Adicionar período</button>
+            </section>
+            <section class="card">
+              <h2>Proteção do número</h2>
+              <label class="check"><input type="checkbox" id="cfg-warmup"> Aquecimento: começar com poucas mensagens e aumentar um pouco a cada dia</label>
+              <div class="row">
+                <div><label for="cfg-warmup-level">Limite de hoje no aquecimento</label><input id="cfg-warmup-level" type="number" min="1" max="200"></div>
+                <div><label for="cfg-warmup-step">Aumento por dia</label><input id="cfg-warmup-step" type="number" min="1" max="50"></div>
+              </div>
+              <label for="cfg-cooldown">Dias de descanso: a mesma pessoa não recebe outra campanha antes de</label>
+              <input id="cfg-cooldown" type="number" min="0" max="90">
+              <label for="cfg-optout">Palavras de saída (quem responder com uma delas sai de todas as listas)</label>
+              <input id="cfg-optout" type="text" maxlength="500">
+            </section>
+              <div class="save-bar"><button class="primary" type="submit">Salvar ajustes do WhatsApp</button><span id="cfg-saved" class="note" aria-live="polite"></span></div>
             </form>
-          </details>
-        </details>
-      </section>
+          </div>
+          <div class="pane" data-pane="redes" hidden>
+            <section class="card social-card" aria-labelledby="h-social">
+              <div class="section-head"><h2 id="h-social">Instagram e Facebook</h2><a id="btn-social-connect" class="btn primary" href="/api/social/connect">Conectar com Facebook</a></div>
+              <p class="note">Publica no Instagram (feed, Reels, carrossel e story) e nas Páginas do Facebook, e traz as métricas dos posts e dos anúncios.</p>
+              <ul id="social-accounts" class="plain-list"></ul>
+              <p id="social-ads" class="ads-line"></p>
+              <div class="image-actions left"><button id="btn-social-refresh" class="soft" type="button">Atualizar contas</button><span class="note">Ligou um Instagram a uma Página ou mudou a foto? Toque aqui.</span></div>
+              <details id="social-setup">
+                <summary>Configurar o app da Meta (uma vez só)</summary>
+                <ol class="steps">
+                  <li>Deixe o Instagram como <b>conta profissional</b> (Criador ou Empresa) e ligue ele à sua <b>Página do Facebook</b> (no Instagram: Configurações &gt; Central de Contas).</li>
+                  <li>Em <a class="link" href="https://developers.facebook.com/apps" target="_blank" rel="noopener">developers.facebook.com/apps</a>, toque em <b>Criar app</b>. Escolha o caso de uso de gerenciar Página e conteúdo do Instagram (ou "Outro" &gt; tipo <b>Empresa</b>).</li>
+                  <li>No app, adicione o produto <b>Login do Facebook</b> (ou Login do Facebook para Empresas). Em Configurações, cole em <b>URIs de redirecionamento do OAuth válidos</b>:<br><code id="social-redirect"></code> <button id="btn-copy-redirect" class="quiet" type="button">Copiar</button></li>
+                  <li>Em Configurações do app &gt; Básico: coloque em <b>Domínios do app</b> <code id="social-domain"></code> e copie o <b>ID do app</b> e a <b>Chave secreta</b> para os campos abaixo.</li>
+                  <li>Pode deixar o app em modo de desenvolvimento: como você é o administrador, ele funciona com as suas contas sem revisão da Meta.</li>
+                  <li>Salve e toque em <b>Conectar com Facebook</b>. Marque a Página e a conta do Instagram e aceite todas as permissões.</li>
+                </ol>
+                <form id="form-social" class="row">
+                  <div><label for="soc-app-id">ID do app</label><input id="soc-app-id" inputmode="numeric" autocomplete="off" required></div>
+                  <div><label for="soc-secret">Chave secreta do app</label><input id="soc-secret" type="password" autocomplete="off"></div>
+                  <div><label for="soc-config">ID da configuração (só no Login para Empresas)</label><input id="soc-config" inputmode="numeric" autocomplete="off" placeholder="opcional"></div>
+                  <div class="dlg-actions"><button class="soft" type="submit">Salvar app</button></div>
+                </form>
+                <details>
+                  <summary>O botão de conectar não funcionou? Colar um token</summary>
+                  <p class="note">No <a class="link" href="https://developers.facebook.com/tools/explorer/" target="_blank" rel="noopener">Explorador da Graph API</a>, escolha o seu app, gere um token de usuário com as permissões <code>pages_show_list, pages_read_engagement, pages_read_user_content, pages_manage_posts, pages_manage_metadata, pages_manage_engagement, pages_manage_ads, read_insights, instagram_basic, instagram_content_publish, instagram_manage_insights, instagram_manage_comments, ads_read, ads_management, business_management</code> (e marque as contas de anúncio) e cole aqui.</p>
+                  <form id="form-social-token" class="row">
+                    <div><label for="soc-token">Token de acesso</label><input id="soc-token" type="password" autocomplete="off" required></div>
+                    <div class="dlg-actions"><button class="soft" type="submit">Conectar com o token</button></div>
+                  </form>
+                </details>
+              </details>
+            </section>
+          </div>
+          <div class="pane" data-pane="ia" hidden>
+            <section class="card">
+              <div class="section-head"><h2>Chaves de API</h2><button id="btn-new-key" class="soft" type="button">Gerar chave</button></div>
+              <p class="note">Com uma chave, uma IA (pelo MCP) ou um script agenda posts e mensagens, cria campanhas, cuida dos contatos, sobe mídias e lê as métricas, sem você abrir a tela. Veja o <a class="link" href="/guia.html#mcp" target="_blank" rel="noopener">Guia</a>.</p>
+              <ul id="keys" class="plain-list"></ul>
+            </section>
+          </div>
+        </div>
+      </div>
     </section>
   </main>
 

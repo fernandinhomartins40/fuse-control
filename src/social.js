@@ -35,6 +35,8 @@ sql.exec(`
   );
 `);
 
+for (const [col, def] of [['user_token', 'TEXT'], ['user_token_exp', 'INTEGER']]) if (!sql.prepare('PRAGMA table_info(social_apps)').all().some((c) => c.name === col)) sql.exec(`ALTER TABLE social_apps ADD COLUMN ${col} ${def}`);
+
 const NET_LABEL = { instagram: 'Instagram', facebook: 'Facebook' };
 const PREFIX = { instagram: 'ig', facebook: 'fb' };
 const isSocial = (target) => /^(ig|fb):/.test(String(target || ''));
@@ -61,7 +63,7 @@ function saveApp(userId, { appId, appSecret, configId, baseUrl } = {}) {
 
 const appOut = (userId) => {
   const a = getApp(userId);
-  return { appId: a.app_id || '', hasSecret: !!a.app_secret, configId: a.config_id || '', baseUrl: a.base_url || '' };
+  return { appId: a.app_id || '', hasSecret: !!a.app_secret, configId: a.config_id || '', baseUrl: a.base_url || '', adsUntil: a.user_token ? (a.user_token_exp ? new Date(a.user_token_exp * 1000).toISOString().slice(0, 10) : 'sem prazo') : null };
 };
 
 function graphError(j, status) {
@@ -84,6 +86,14 @@ async function graph(path, { method = 'GET', params = {}, token } = {}) {
   const j = await res.json().catch(() => ({}));
   if (!res.ok || j.error) throw graphError(j, res.status);
   return j;
+}
+
+// Token do usuário guardado na última conexão (para anúncios).
+function userToken(userId) {
+  const a = getApp(userId);
+  if (!a.user_token) throw Object.assign(new Error('Para ver anúncios, conecte de novo em Ajustes > Instagram e Facebook (cole um token novo): a conexão antiga não guardou o acesso aos anúncios.'), { final: true });
+  if (a.user_token_exp && a.user_token_exp * 1000 < Date.now()) throw Object.assign(new Error('O acesso aos anúncios venceu (dura 60 dias). Gere um token novo e cole em Ajustes > Instagram e Facebook.'), { final: true });
+  return a.user_token;
 }
 
 function needApp(userId) {
@@ -115,6 +125,8 @@ async function finishConnect(userId, { code, state }) {
 async function importPages(userId, userToken) {
   const a = needApp(userId);
   const long = await graph('/oauth/access_token', { params: { grant_type: 'fb_exchange_token', client_id: a.app_id, client_secret: a.app_secret, fb_exchange_token: String(userToken).trim() } });
+  // Token do usuário (60 dias): os anúncios e as contas de anúncio só respondem a ele, não ao da Página.
+  sql.prepare('UPDATE social_apps SET user_token = ?, user_token_exp = ? WHERE user_id = ?').run(long.access_token, long.expires_in ? Math.floor(Date.now() / 1000) + Number(long.expires_in) : null, userId);
   const r = await graph('/me/accounts', { token: long.access_token, params: { fields: 'id,name,access_token,picture{url},instagram_business_account{id,username,name,profile_picture_url}', limit: '100' } });
   const up = sql.prepare(`INSERT INTO social_accounts (user_id, network, ext_id, page_id, name, username, picture, token) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (user_id, network, ext_id) DO UPDATE SET page_id = excluded.page_id, name = excluded.name, username = excluded.username, picture = excluded.picture, token = excluded.token`);
@@ -315,4 +327,4 @@ async function publish(userId, p) {
   return network === 'instagram' ? publishInstagram(userId, acc, files, text, p.format) : publishFacebook(userId, acc, files, text);
 }
 
-module.exports = { refreshAccounts, pageInfo, updatePageInfo, setPageImage, SCOPES, NET_LABEL, PREFIX, isSocial, getApp, saveApp, appOut, connectUrl, finishConnect, importPages, accounts, accountLabel, removeAccount, findAccount, check, publicUrl, verifyPublic, publish };
+module.exports = { graph, userToken, refreshAccounts, pageInfo, updatePageInfo, setPageImage, SCOPES, NET_LABEL, PREFIX, isSocial, getApp, saveApp, appOut, connectUrl, finishConnect, importPages, accounts, accountLabel, removeAccount, findAccount, check, publicUrl, verifyPublic, publish };

@@ -9,6 +9,7 @@ const engine = require('./engine');
 const store = require('./store');
 const checker = require('./checker');
 const social = require('./social');
+const insights = require('./insights');
 const { parseList } = require('./phone');
 const { FORMAT_GUIDE } = require('./guide');
 
@@ -20,6 +21,8 @@ Fluxo típico para conteúdo do dia (ex.: questões às 8h e respostas às 20h):
 (texto, midias, publico) -> ativar com status_campanha -> envio_automatico ligado=true. Horários de Brasília, "AAAA-MM-DD HH:MM".
 Para redes sociais: listar_redes -> subir mídias -> agendar_lote com "rede": "instagram" e/ou "facebook" (ou "redes": [...]),
 "formato": "story" para story do Instagram; vídeo vira Reels. Instagram só aceita foto JPG e vídeo MP4/MOV e precisa de mídia.
+Métricas: melhores_conteudos (o que engaja por formato, dia e hora) e metricas_posts/metricas_conta antes de sugerir conteúdo;
+anúncios (gestão de tráfego): contas_anuncio -> metricas_anuncios (nivel campaign/ad) -> alterar_anuncio só com confirmação do usuário.
 Mídias são citadas pelo nome do arquivo na biblioteca ou por "#id". Mantenha a biblioteca organizada em pastas: ao subir, passe "pasta"
 (ex.: "Instagram - Reels", "Aulas de março"); para arrumar o que já existe, listar_pastas + listar_midias -> mover_midias / renomear_pasta. Comece por painel para ver o estado. Não é para envio em massa a desconhecidos.`;
 
@@ -47,6 +50,15 @@ const TOOLS = [
   { name: 'capa_pagina', description: 'Troca a capa de uma Página do Facebook por uma foto da biblioteca. Tamanho recomendado 1640x624 (mínimo 400x150).', inputSchema: obj({ pagina: str('Nome da Página (listar_redes)'), midia: str('Nome na biblioteca ou "#id"') }, ['pagina', 'midia']) },
   { name: 'ver_pagina', description: 'Informações de uma Página do Facebook: nome, sobre, descrição, site, telefone, curtidas, seguidores, foto e capa.', inputSchema: obj({ pagina: str('Nome da Página (listar_redes)') }, ['pagina']) },
   { name: 'editar_info_pagina', description: 'Altera textos da Página do Facebook. Só os campos enviados mudam.', inputSchema: obj({ pagina: str(), sobre: str('Texto curto do "Sobre" (até 255)'), descricao: str('Descrição longa'), site: str(), telefone: str() }, ['pagina']) },
+  { name: 'metricas_conta', description: 'Números da conta do Instagram ou da Página do Facebook no período: seguidores, alcance, visualizações, interações, salvamentos, visitas ao perfil, cliques no link, novos seguidores por dia e o público (idade, gênero, cidades).', inputSchema: obj({ rede: { type: 'string', enum: ['instagram', 'facebook'] }, conta: str('Conta/Página (listar_redes); opcional se só houver uma'), dias: int('Padrão 28; Instagram até 30, Facebook até 90') }, ['rede']) },
+  { name: 'metricas_posts', description: 'Posts recentes com o desempenho de cada um: alcance, visualizações, curtidas, comentários, salvamentos, compartilhamentos, engajamento (% do alcance), tempo médio assistido (Reels), dia e hora, legenda e link.', inputSchema: obj({ rede: { type: 'string', enum: ['instagram', 'facebook'] }, conta: str(), limite: int('Quantos posts, padrão 25, máx. 100'), ordenar: { type: 'string', enum: ['recentes', 'engajamento', 'alcance', 'visualizacoes', 'salvamentos', 'compartilhamentos', 'comentarios', 'curtidas', 'interacoes', 'seguidores'] } }, ['rede']) },
+  { name: 'melhores_conteudos', description: 'Análise para criar conteúdo que engaja: melhores e piores posts, médias, e o que funciona por formato (Reels, carrossel, foto), dia da semana e horário. Use antes de sugerir pautas, legendas ou horários.', inputSchema: obj({ rede: { type: 'string', enum: ['instagram', 'facebook'] }, conta: str(), limite: int('Posts analisados, padrão 50, máx. 100'), ordenar: { type: 'string', enum: ['engajamento', 'alcance', 'visualizacoes', 'salvamentos', 'compartilhamentos', 'comentarios', 'interacoes', 'seguidores'] }, top: int('Quantos melhores/piores, padrão 5') }, ['rede']) },
+  { name: 'comentarios', description: 'Comentários de um post (id de metricas_posts), com autor, texto e respostas.', inputSchema: obj({ rede: { type: 'string', enum: ['instagram', 'facebook'] }, conta: str(), post: str('id do post'), limite: int() }, ['rede', 'post']) },
+  { name: 'responder_comentario', description: 'Responde a um comentário em nome da conta. Só quando o usuário pedir ou aprovar o texto.', inputSchema: obj({ rede: { type: 'string', enum: ['instagram', 'facebook'] }, conta: str(), comentario: str('id do comentário'), texto: str() }, ['rede', 'comentario', 'texto']) },
+  { name: 'contas_anuncio', description: 'Contas de anúncio da Meta liberadas, com situação, moeda e gasto total.', inputSchema: obj({}) },
+  { name: 'campanhas_anuncio', description: 'Campanhas de anúncio de uma conta: status, objetivo e orçamento.', inputSchema: obj({ conta_anuncio: str('Nome ou id (contas_anuncio); opcional se só houver uma') }) },
+  { name: 'metricas_anuncios', description: 'Desempenho dos anúncios (gestão de tráfego): gasto, alcance, impressões, frequência, cliques no link, CTR, CPC, CPM, resultados (leads, conversas, compras...) e custo por resultado, por conta, campanha, conjunto ou anúncio.', inputSchema: obj({ conta_anuncio: str(), nivel: { type: 'string', enum: ['account', 'campaign', 'adset', 'ad'] }, periodo: { type: 'string', enum: insights.PRESETS }, de: str('"AAAA-MM-DD" (em vez de periodo)'), ate: str('"AAAA-MM-DD"') }) },
+  { name: 'alterar_anuncio', description: 'Pausa/ativa ou muda o orçamento diário (na moeda da conta, ex.: 30 = R$ 30/dia) de uma campanha, conjunto ou anúncio. Mexe em dinheiro: só faça quando o usuário pedir e confirme o valor com ele antes.', inputSchema: obj({ id: str('id da campanha, conjunto ou anúncio'), status: { type: 'string', enum: ['ACTIVE', 'PAUSED'] }, orcamento_diario: { type: 'number' } }, ['id']) },
   { name: 'listar_redes', description: 'Contas do Instagram e Páginas do Facebook conectadas (para usar em "rede"/"conta" no agendar_lote).', inputSchema: obj({}) },
   { name: 'guia_formato', description: 'Formato completo do lote de envios programados, com exemplo.', inputSchema: obj({}) },
   // mídias
@@ -199,6 +211,23 @@ async function callTool(user, name, a = {}) {
       const g = await groupsOf(uid);
       if (!g) throw new Error('O WhatsApp de envio não está conectado');
       return g;
+    }
+    case 'metricas_conta': return a.rede === 'facebook' ? insights.fbPage(uid, a.conta, a.dias) : insights.igAccount(uid, a.conta, a.dias);
+    case 'metricas_posts': return insights.posts(uid, { ...a, ordenar: a.ordenar === 'recentes' ? undefined : a.ordenar });
+    case 'melhores_conteudos': return insights.best(uid, a);
+    case 'comentarios': return insights.comments(uid, a);
+    case 'responder_comentario': {
+      const r = await insights.replyComment(uid, a);
+      store.event(uid, 'info', `Comentário respondido pela IA no ${a.rede === 'facebook' ? 'Facebook' : 'Instagram'}.`);
+      return r;
+    }
+    case 'contas_anuncio': return insights.adAccounts(uid);
+    case 'campanhas_anuncio': return insights.adCampaigns(uid, a);
+    case 'metricas_anuncios': return insights.adInsights(uid, a);
+    case 'alterar_anuncio': {
+      const r = await insights.adUpdate(uid, a);
+      store.event(uid, 'info', `Anúncio ${a.id} alterado pela IA${a.status ? ` (${a.status === 'PAUSED' ? 'pausado' : 'ativado'})` : ''}${a.orcamento_diario != null ? ` · orçamento diário ${a.orcamento_diario}` : ''}.`);
+      return r;
     }
     case 'listar_redes': {
       const list = social.accounts(uid).map((x) => ({ rede: x.network, conta: x.username ? '@' + x.username : x.name, pagina: x.name }));

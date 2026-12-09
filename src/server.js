@@ -16,6 +16,7 @@ const posts = require('./posts');
 const apikeys = require('./apikeys');
 const mcp = require('./mcp');
 const social = require('./social');
+const insights = require('./insights');
 
 const PORT = Number(process.env.PORT) || 3000;
 const UPLOAD_DIR = path.join(db.DATA_DIR, 'uploads');
@@ -614,6 +615,16 @@ app.delete('/api/keys/:id', noKey, (req, res) => res.json({ revoked: apikeys.rev
 
 // ---- Instagram e Facebook (app da Meta do próprio usuário) ----
 const baseUrl = (req) => `${req.protocol}://${req.get('host')}`;
+// ---- Métricas (Instagram, Facebook) e anúncios ----
+app.get('/api/insights/account', wrap(async (req, res) => res.json(req.query.rede === 'facebook' ? await insights.fbPage(req.user.id, req.query.conta, req.query.dias) : await insights.igAccount(req.user.id, req.query.conta, req.query.dias))));
+app.get('/api/insights/best', wrap(async (req, res) => res.json(await insights.best(req.user.id, { rede: req.query.rede, conta: req.query.conta, limite: req.query.limite, ordenar: req.query.ordenar || 'engajamento', top: 5 }))));
+app.get('/api/insights/posts', wrap(async (req, res) => res.json(await insights.posts(req.user.id, { rede: req.query.rede, conta: req.query.conta, limite: req.query.limite, ordenar: req.query.ordenar }))));
+app.get('/api/insights/comments', wrap(async (req, res) => res.json(await insights.comments(req.user.id, req.query))));
+app.get('/api/ads/accounts', wrap(async (req, res) => res.json(await insights.adAccounts(req.user.id))));
+app.get('/api/ads/campaigns', wrap(async (req, res) => res.json(await insights.adCampaigns(req.user.id, req.query))));
+app.get('/api/ads/insights', wrap(async (req, res) => res.json(await insights.adInsights(req.user.id, req.query))));
+app.post('/api/ads/update', wrap(async (req, res) => res.json(await insights.adUpdate(req.user.id, req.body || {}))));
+
 app.get('/api/social', (req, res) => res.json({ ...social.appOut(req.user.id), accounts: social.accounts(req.user.id), redirectUri: `${baseUrl(req)}/api/social/callback`, siteUrl: baseUrl(req) }));
 app.put('/api/social/app', noKey, (req, res) => {
   try { res.json(social.saveApp(req.user.id, { ...req.body, baseUrl: baseUrl(req) })); } catch (err) { res.status(400).json({ error: err.message }); }

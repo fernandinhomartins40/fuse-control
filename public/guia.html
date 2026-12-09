@@ -165,6 +165,8 @@ curl -X POST https://zap.fuselink.com.br/api/media/url -H "Authorization: Bearer
         <thead><tr><th>Área</th><th>Ferramentas</th></tr></thead>
         <tbody>
           <tr><td>Visão geral</td><td><code>painel</code>, <code>historico</code>, <code>listar_grupos</code>, <code>guia_formato</code></td></tr>
+          <tr><td>Métricas</td><td><code>metricas_conta</code>, <code>metricas_posts</code>, <code>melhores_conteudos</code> (o que engaja por formato, dia e hora), <code>comentarios</code>, <code>responder_comentario</code></td></tr>
+          <tr><td>Anúncios</td><td><code>contas_anuncio</code>, <code>campanhas_anuncio</code>, <code>metricas_anuncios</code>, <code>alterar_anuncio</code> (pausar/ativar e orçamento diário, só com confirmação)</td></tr>
           <tr><td>Mídias</td><td><code>listar_midias</code> (com onde cada uma é usada), <code>subir_midia_por_link</code>, <code>subir_midia_base64</code>, <code>renomear_midia</code>, <code>apagar_midia</code>; pastas: <code>listar_pastas</code>, <code>mover_midias</code>, <code>renomear_pasta</code> (ao subir, passe <code>pasta</code>)</td></tr>
           <tr><td>Programados por data</td><td><code>agendar_lote</code> (com <code>simular</code>), <code>listar_programados</code>, <code>listar_lotes</code>, <code>cancelar_programados</code>, <code>enviar_programado_agora</code>, <code>reprogramar</code></td></tr>
           <tr><td>Recorrentes</td><td><code>listar_recorrentes</code>, <code>criar_recorrente</code> (com conteúdos e mídias), <code>editar_recorrente</code>, <code>adicionar_conteudos_recorrente</code>, <code>apagar_recorrente</code>, <code>recorrente_agora</code> (enviar, adiantar ou pular hoje)</td></tr>

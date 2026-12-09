@@ -89,7 +89,7 @@ function ask(title, html, okText = 'OK') {
 const confirmBox = (title, text, okText = 'Confirmar') => ask(title, `<p>${esc(text)}</p>`, okText).then((r) => r !== null);
 
 // ---- Navegação ----
-const VIEWS = ['inicio', 'hoje', 'campanhas', 'agendamentos', 'instagram', 'facebook', 'midias', 'contatos', 'verificar', 'ajustes'];
+const VIEWS = ['inicio', 'hoje', 'campanhas', 'agendamentos', 'instagram', 'facebook', 'metricas', 'midias', 'contatos', 'verificar', 'ajustes'];
 function route() {
   const [name, arg] = location.hash.slice(1).split('/');
   const view = VIEWS.includes(name) ? name : 'inicio';
@@ -105,7 +105,8 @@ function route() {
   if (view === 'midias') loadMediaPage(arg ? Number(arg) : null);
   if (view === 'contatos') loadContacts();
   if (view === 'verificar') loadVerify();
-  if (view === 'ajustes') { loadSettings(); loadKeys(); loadSocial(); }
+  if (view === 'ajustes') { showPane(arg); loadSettings(); loadKeys(); loadSocial(); }
+  if (view === 'metricas') loadMetrics();
   window.scrollTo(0, 0);
 }
 window.onhashchange = route;
@@ -1574,6 +1575,9 @@ async function loadSocial() {
   $('soc-config').value = r.configId;
   $('btn-social-connect').hidden = !(r.appId && r.hasSecret);
   $('social-setup').open = !r.accounts.length;
+  $('social-ads').innerHTML = r.adsUntil
+    ? `<i class="fa-solid fa-bullhorn" aria-hidden="true"></i> Acesso aos anúncios ${r.adsUntil === 'sem prazo' ? 'sem prazo' : `até <b>${esc(r.adsUntil.split('-').reverse().join('/'))}</b>. Depois disso, gere um token novo e cole abaixo`}.`
+    : r.accounts.length ? '<i class="fa-solid fa-bullhorn" aria-hidden="true"></i> Para ver os anúncios, cole um token novo (em "Configurar o app da Meta") marcando as contas de anúncio.' : '';
   $('social-accounts').innerHTML = r.accounts.length ? r.accounts.map((a) => `<li><span class="post-avatar net ${a.network === 'instagram' ? 'ig' : 'fb'}" aria-hidden="true">${a.picture ? `<img src="${esc(a.picture)}" alt="">` : `<i class="fa-brands ${a.network === 'instagram' ? 'fa-instagram' : 'fa-facebook-f'}"></i>`}</span><span><b>${esc(a.username ? '@' + a.username : a.name)}</b><small>${a.network === 'instagram' ? `Instagram · ligado à Página ${esc(socialAccounts.find((x) => x.network === 'facebook' && x.ext_id === a.page_id)?.name || '')}` : 'Página do Facebook'}</small></span><button class="quiet danger" type="button" data-unlink="${a.id}">Desconectar</button></li>`).join('')
     : '<li class="empty-line">Nenhuma conta conectada.</li>';
 }
@@ -2305,3 +2309,132 @@ document.querySelectorAll('[data-close]').forEach((b) => (b.onclick = () => b.cl
   setInterval(refreshStatus, 3000);
   setInterval(() => { if (!$('view-hoje').hidden) loadDashboard(); if (!$('view-inicio').hidden) loadOverview(); }, 10000);
 })();
+
+
+// ---- Ajustes: uma seção por vez ----
+const PANES = ['whatsapp', 'redes', 'ia'];
+function showPane(name) {
+  const pane = PANES.includes(name) ? name : 'whatsapp';
+  document.querySelectorAll('.settings-panes .pane').forEach((p) => (p.hidden = p.dataset.pane !== pane));
+  document.querySelectorAll('.settings-nav a').forEach((a) => a.setAttribute('aria-current', a.dataset.pane === pane ? 'page' : 'false'));
+}
+$('btn-open-conn').onclick = () => $('badge').click();
+
+// ---- Métricas e anúncios ----
+const mt = { src: 'ig', seq: 0 };
+const num = (v, d = 0) => (v == null || v === '' ? '–' : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: d }));
+const money = (v, cur = 'BRL') => (v == null ? '–' : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: cur || 'BRL' }));
+const tile = (label, value, hint = '') => `<div class="kpi"><span>${esc(label)}</span><b>${value}</b>${hint ? `<small>${hint}</small>` : ''}</div>`;
+// Barras de uma série (sem legenda); o valor aparece ao passar o mouse ou focar.
+function bars(rows, key, labelOf, fmt = (v) => num(v)) {
+  const max = Math.max(1, ...rows.map((r) => r[key] || 0));
+  return `<div class="bars" role="list">${rows.map((r) => `<div class="bar" role="listitem" tabindex="0" style="--h:${Math.round(((r[key] || 0) / max) * 100)}%"><span class="tip">${esc(labelOf(r))}: <b>${fmt(r[key])}</b></span></div>`).join('')}</div>
+    <div class="bars-axis"><span>${esc(labelOf(rows[0] || {}))}</span><span>${esc(labelOf(rows.at(-1) || {}))}</span></div>`;
+}
+function hbars(rows, label, key, fmt) {
+  const max = Math.max(1, ...rows.map((r) => r[key] || 0));
+  return `<ul class="hbars">${rows.map((r) => `<li><span class="hb-label">${esc(r[label])}</span><span class="hb-track"><span style="width:${Math.round(((r[key] || 0) / max) * 100)}%"></span></span><span class="hb-val">${fmt(r[key])}${r.posts ? ` <small>${r.posts} post(s)</small>` : ''}</span></li>`).join('')}</ul>`;
+}
+function setMetricControls() {
+  document.querySelectorAll('#mt-source button').forEach((b) => b.classList.toggle('active', b.dataset.src === mt.src));
+  const periods = mt.src === 'ads'
+    ? [['last_7d', 'Últimos 7 dias'], ['last_14d', 'Últimos 14 dias'], ['last_30d', 'Últimos 30 dias'], ['this_month', 'Este mês'], ['last_month', 'Mês passado'], ['last_90d', 'Últimos 90 dias'], ['maximum', 'Desde o início']]
+    : [['7', 'Últimos 7 dias'], ['14', 'Últimos 14 dias'], ['28', 'Últimos 28 dias'], ...(mt.src === 'fb' ? [['90', 'Últimos 90 dias']] : [])];
+  const cur = $('mt-period').value;
+  $('mt-period').innerHTML = periods.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+  $('mt-period').value = periods.some(([v]) => v === cur) ? cur : mt.src === 'ads' ? 'last_30d' : '28';
+  $('mt-level').hidden = mt.src !== 'ads';
+}
+async function loadMetrics() {
+  const seq = ++mt.seq;
+  setMetricControls();
+  const body = $('mt-body');
+  const sel = $('mt-account');
+  try {
+    if (mt.src === 'ads') {
+      if (!mt.adAccounts) mt.adAccounts = await api('/api/ads/accounts');
+      const cur = sel.value;
+      sel.innerHTML = mt.adAccounts.map((a) => `<option value="${esc(a.id)}">${esc(a.nome)}${a.situacao !== 'ativa' ? ` (${esc(a.situacao)})` : ''}</option>`).join('');
+      if (mt.adAccounts.some((a) => a.id === cur)) sel.value = cur;
+      sel.hidden = !mt.adAccounts.length;
+      if (!mt.adAccounts.length) { body.innerHTML = '<p class="empty">Nenhuma conta de anúncio liberada. Gere um token novo marcando as contas de anúncio e cole em Ajustes.</p>'; return; }
+      body.innerHTML = '<p class="note">Buscando os anúncios na Meta...</p>';
+      const q = new URLSearchParams({ conta_anuncio: sel.value, periodo: $('mt-period').value, nivel: $('mt-level').value });
+      const r = await api('/api/ads/insights?' + q);
+      if (seq !== mt.seq) return;
+      return renderAds(r);
+    }
+    if (!socialAccounts.length) socialAccounts = (await api('/api/social')).accounts;
+    const net = mt.src === 'ig' ? 'instagram' : 'facebook';
+    const accs = socialAccounts.filter((a) => a.network === net);
+    sel.hidden = !accs.length;
+    if (!accs.length) { body.innerHTML = `<p class="empty">Nenhuma conta do ${net === 'instagram' ? 'Instagram' : 'Facebook'} conectada. <a class="link" href="#ajustes/redes">Conectar em Ajustes</a></p>`; return; }
+    const cur = sel.value;
+    sel.innerHTML = accs.map((a) => `<option value="${esc(a.ext_id)}">${esc(a.username ? '@' + a.username : a.name)}</option>`).join('');
+    if (accs.some((a) => a.ext_id === cur)) sel.value = cur;
+    body.innerHTML = '<p class="note">Buscando as métricas na Meta... a primeira vez pode levar alguns segundos.</p>';
+    const q = new URLSearchParams({ rede: net, conta: sel.value });
+    const [acc, best] = await Promise.all([
+      api(`/api/insights/account?${q}&dias=${$('mt-period').value}`),
+      api(`/api/insights/best?${q}&limite=50`),
+    ]);
+    if (seq !== mt.seq) return;
+    renderSocialMetrics(net, acc, best);
+  } catch (err) {
+    if (seq === mt.seq) body.innerHTML = `<p class="err">${esc(err.message)}</p>`;
+  }
+}
+function postTile(p, rank) {
+  return `<a class="top-post" href="${esc(p.link || '#')}" target="_blank" rel="noopener">
+    <span class="tp-img">${p.imagem ? `<img src="${esc(p.imagem)}" alt="" loading="lazy">` : '<i class="fa-solid fa-align-left" aria-hidden="true"></i>'}<span class="tp-rank">${rank}</span><span class="tp-kind">${esc(p.tipo)}</span></span>
+    <span class="tp-text">${esc(p.legenda || '(sem legenda)')}</span>
+    <span class="tp-nums"><span title="Engajamento sobre o alcance"><i class="fa-solid fa-bolt" aria-hidden="true"></i> ${p.engajamento_pct != null ? num(p.engajamento_pct, 1) + '%' : '–'}</span><span title="Alcance"><i class="fa-solid fa-eye" aria-hidden="true"></i> ${num(p.alcance)}</span><span title="Salvamentos"><i class="fa-solid fa-bookmark" aria-hidden="true"></i> ${num(p.salvamentos)}</span><span title="Compartilhamentos"><i class="fa-solid fa-share" aria-hidden="true"></i> ${num(p.compartilhamentos)}</span></span>
+    <small>${esc(p.data.split(' ')[0].split('-').reverse().join('/'))}${p.tempo_medio_assistido_s ? ` · assistido ${num(p.tempo_medio_assistido_s, 1)}s em média` : ''}</small>
+  </a>`;
+}
+function renderSocialMetrics(net, a, b) {
+  const ig = net === 'instagram';
+  const tiles = ig
+    ? [tile('Seguidores', num(a.seguidores)), tile('Alcance', num(a.alcance), 'contas diferentes'), tile('Visualizações', num(a.visualizacoes)), tile('Interações', num(a.interacoes)), tile('Salvamentos', num(a.salvamentos)), tile('Compartilhamentos', num(a.compartilhamentos)), tile('Visitas ao perfil', num(a.visitas_perfil)), tile('Cliques no link', num(a.cliques_link))]
+    : [tile('Seguidores', num(a.seguidores)), tile('Alcance', num(a.alcance), 'contas diferentes'), tile('Visualizações', num(a.visualizacoes)), tile('Interações', num(a.interacoes)), tile('Novos seguidores', num(a.novos_seguidores)), tile('Deixaram de seguir', num(a.deixaram_de_seguir)), tile('Visitas à Página', num(a.visitas_pagina)), tile('Visualizações de vídeo', num(a.visualizacoes_video))];
+  const days = (a.por_dia || []).filter((d) => d.alcance != null).map((d) => ({ ...d, label: d.dia.slice(8, 10) + '/' + d.dia.slice(5, 7) }));
+  const pct = (v) => (v == null ? '–' : num(v, 1) + '%');
+  const demo = a.publico || {};
+  $('mt-body').innerHTML = `
+    <div class="kpis">${tiles.join('')}</div>
+    <div class="metric-grid">
+      <section class="card"><h2>Alcance por dia</h2>${days.length ? bars(days, 'alcance', (d) => d.label) : '<p class="note">Sem dados no período.</p>'}</section>
+      <section class="card"><h2>O que engaja mais</h2><p class="note">Média de engajamento (interações sobre o alcance) nos últimos ${b.analisados} posts.</p>
+        <h3 class="sub">Por formato</h3>${hbars(b.por_formato, 'tipo', 'engajamento_medio_pct', pct)}
+        <h3 class="sub">Por dia da semana</h3>${hbars(b.por_dia_da_semana, 'dia_semana', 'engajamento_medio_pct', pct)}
+      </section>
+    </div>
+    <section class="card"><div class="section-head"><h2>Melhores posts</h2><span class="note">média geral: ${pct(b.media_geral.engajamento_pct)} de engajamento, ${num(b.media_geral.alcance)} de alcance</span></div>
+      <div class="top-posts">${b.melhores.map((p, i) => postTile(p, i + 1)).join('') || '<p class="note">Sem posts ainda.</p>'}</div></section>
+    ${b.piores.length ? `<section class="card"><h2>Os que menos engajaram</h2><div class="top-posts">${b.piores.map((p, i) => postTile(p, b.analisados - i)).join('')}</div></section>` : ''}
+    <div class="metric-grid">
+      <section class="card"><h2>Melhores horários</h2>${hbars([...b.por_hora].sort((x, y) => x.hora - y.hora).map((h) => ({ ...h, hora: h.hora + 'h' })), 'hora', 'engajamento_medio_pct', pct)}</section>
+      ${ig && (demo.idade?.length || demo.cidades?.length) ? `<section class="card"><h2>Quem segue</h2>
+        ${demo.idade?.length ? `<h3 class="sub">Idade</h3>${hbars([...demo.idade].sort((x, y) => String(x.faixa).localeCompare(y.faixa)), 'faixa', 'seguidores', (v) => num(v))}` : ''}
+        ${demo.cidades?.length ? `<h3 class="sub">Cidades</h3>${hbars(demo.cidades, 'cidade', 'seguidores', (v) => num(v))}` : ''}
+      </section>` : ''}
+    </div>
+    <p class="note">Peça para a IA: "use melhores_conteudos do ${ig ? 'Instagram' : 'Facebook'} e crie 5 ideias de post no estilo dos que mais engajaram".</p>`;
+}
+function renderAds(r) {
+  const res = (o) => Object.entries(o || {}).map(([k, v]) => `${k.replace(/_/g, ' ')}: ${num(v)}`).join(' · ') || '–';
+  const cpr = (o) => Object.entries(o || {}).map(([k, v]) => `${k.replace(/_/g, ' ')}: ${money(v, r.moeda)}`).join(' · ') || '–';
+  const nameOf = (x) => (r.nivel === 'ad' ? x.anuncio : r.nivel === 'adset' ? x.conjunto : x.campanha);
+  const t = r.total;
+  $('mt-body').innerHTML = `
+    <div class="kpis">${[tile('Gasto', money(t.gasto, r.moeda)), tile('Alcance', num(t.alcance)), tile('Impressões', num(t.impressoes)), tile('Cliques no link', num(t.cliques_no_link)), tile('Custo por clique', t.cliques_no_link ? money(t.gasto / t.cliques_no_link, r.moeda) : '–'), tile('CTR', t.impressoes ? num((t.cliques_no_link / t.impressoes) * 100, 2) + '%' : '–')].join('')}</div>
+    ${r.linhas.length ? `<section class="card"><h2>Gasto por ${r.nivel === 'ad' ? 'anúncio' : r.nivel === 'adset' ? 'conjunto' : 'campanha'}</h2>${hbars(r.linhas.slice(0, 12).map((x) => ({ ...x, nome: nameOf(x) })), 'nome', 'gasto', (v) => money(v, r.moeda))}</section>
+    <section class="card"><h2>Detalhes</h2><div class="table-wrap"><table class="data">
+      <thead><tr><th scope="col">${r.nivel === 'ad' ? 'Anúncio' : r.nivel === 'adset' ? 'Conjunto' : 'Campanha'}</th><th scope="col">Gasto</th><th scope="col">Alcance</th><th scope="col">Freq.</th><th scope="col">Cliques no link</th><th scope="col">CTR</th><th scope="col">CPC</th><th scope="col">CPM</th><th scope="col">Resultados</th><th scope="col">Custo por resultado</th></tr></thead>
+      <tbody>${r.linhas.map((x) => `<tr><th scope="row">${esc(nameOf(x) || '–')}</th><td>${money(x.gasto, r.moeda)}</td><td>${num(x.alcance)}</td><td>${num(x.frequencia, 2)}</td><td>${num(x.cliques_no_link)}</td><td>${num(x.ctr_pct, 2)}%</td><td>${x.cpc != null ? money(x.cpc, r.moeda) : '–'}</td><td>${x.cpm != null ? money(x.cpm, r.moeda) : '–'}</td><td>${esc(res(x.resultados))}</td><td>${esc(cpr(x.custo_por_resultado))}</td></tr>`).join('')}</tbody>
+    </table></div></section>` : '<p class="empty">Nenhum anúncio com gasto neste período.</p>'}
+    <p class="note">Peça para a IA: "analise metricas_anuncios por anúncio dos últimos 30 dias e diga onde cortar e onde aumentar o orçamento".</p>`;
+}
+$('mt-source').onclick = (e) => { const b = e.target.closest('button[data-src]'); if (!b) return; mt.src = b.dataset.src; $('mt-account').innerHTML = ''; loadMetrics(); };
+['mt-account', 'mt-period', 'mt-level'].forEach((id) => ($(id).onchange = loadMetrics));
+$('mt-reload').onclick = () => { mt.adAccounts = null; loadMetrics(); };

@@ -3313,6 +3313,7 @@ $('ed-props').onclick = (e) => {
 };
 $('ed-layers').onclick = (e) => { const b = e.target.closest('[data-layer]'); if (b) { ed.sel = Number(b.dataset.layer); edDraw(); } };
 async function edAddImage(m, kind) {
+  closePlayer();
   try {
     const img = await loadImg(m.url);
     if (kind === 'bg') {
@@ -3334,6 +3335,7 @@ $('ed-add-logo').onclick = async () => {
   (await pickLibrary((x) => ids.includes(x.id))).forEach((m) => edAddImage(m, 'logo'));
 };
 $('ed-add-text').onclick = () => {
+  closePlayer();
   ed.layers.push({ kind: 'text', text: 'Seu texto aqui', x: ed.w / 2, y: ed.h / 2, size: 96, color: '#1c1f3d', font: ED_FONTS[0], weight: '800', align: 'center', width: .8, shadow: false, box: false, boxColor: '#ffc93c' });
   ed.sel = ed.layers.length - 1;
   edDraw();

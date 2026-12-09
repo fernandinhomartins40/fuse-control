@@ -30,15 +30,15 @@ const revoke = (userId, id) => sql.prepare('DELETE FROM api_keys WHERE id = ? AN
 const lastTouch = new Map();
 function userByKey(key) {
   if (!/^zf_[\w-]{40,}$/.test(String(key || ''))) return null;
-  const row = sql.prepare('SELECT k.id AS key_id, u.* FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.key_hash = ?').get(hash(key));
+  const row = sql.prepare('SELECT k.id AS key_id, k.name AS key_name, u.* FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.key_hash = ?').get(hash(key));
   if (!row) return null;
   // Atualiza "último uso" no máximo uma vez por minuto por chave.
   if (Date.now() - (lastTouch.get(row.key_id) || 0) > 60000) {
     lastTouch.set(row.key_id, Date.now());
     sql.prepare("UPDATE api_keys SET last_used_at = datetime('now', 'localtime') WHERE id = ?").run(row.key_id);
   }
-  const { key_id, ...user } = row;
-  return user;
+  const { key_id, key_name, ...user } = row;
+  return Object.defineProperty(user, 'keyName', { value: key_name }); // não sai em JSON
 }
 
 // Middleware: "Authorization: Bearer zf_..." vale como login (marca req.viaKey).

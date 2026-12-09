@@ -30,7 +30,7 @@ Campanhas por canal (além do WhatsApp): e-mail pelo Velomail (adicionar_emails 
 Métricas: melhores_conteudos (o que engaja por formato, dia e hora) e metricas_posts/metricas_conta antes de sugerir conteúdo;
 anúncios (gestão de tráfego): contas_anuncio -> metricas_anuncios (nivel campaign/ad) -> alterar_anuncio só com confirmação do usuário.
 Mídias são citadas pelo nome do arquivo na biblioteca ou por "#id". Mantenha a biblioteca organizada em pastas: ao subir, passe "pasta"
-(ex.: "Instagram - Reels", "Aulas de março"); para arrumar o que já existe, listar_pastas + listar_midias -> mover_midias / renomear_pasta. Marcas (Estúdio): antes de criar peças para um app/produto, ver_marca traz o guia e o acervo (logo e referências, por id); nunca altere o logo. Comece por painel para ver o estado. Não é para envio em massa a desconhecidos.`;
+(ex.: "Instagram - Reels", "Aulas de março"); para arrumar o que já existe, listar_pastas + listar_midias -> mover_midias / renomear_pasta. Marcas (Estúdio): antes de criar peças para um app/produto, ver_marca traz o guia e o acervo (logo e referências, por id); nunca altere o logo. Configurar uma marca: salvar_marca + acervo_marca (o logo pode ir direto em base64 ou url). Os agentes do Estúdio (Claude Code e Codex na VPS): estudio_entrar, uso_agentes, estudio_pedir e estudio_mensagens. Comece por painel para ver o estado. Não é para envio em massa a desconhecidos.`;
 
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const str = (description) => ({ type: 'string', ...(description && { description }) });
@@ -86,7 +86,16 @@ const TOOLS = [
   { name: 'listar_marcas', description: 'Marcas do Estúdio (cada app/produto do usuário) com o acervo: logo, identidade visual e referências.', inputSchema: obj({}) },
   { name: 'ver_marca', description: 'Guia completo de uma marca (descrição, tom de voz, cores, o que nunca fazer, acervo com ids das mídias). Leia antes de criar peças: use as imagens do acervo como referência e nunca altere o logo.', inputSchema: obj({ marca: str('Nome ou id') }, ['marca']) },
   { name: 'salvar_marca', description: 'Cria ou altera uma marca (passe id para alterar). Campos vazios ficam como estão ao alterar.', inputSchema: obj({ id: int(), nome: str(), sobre: str('O que é, para quem, oferta'), tom_de_voz: str(), cores: str('Cores (hex) e fontes'), nunca_fazer: str() }) },
-  { name: 'acervo_marca', description: 'Põe imagens da biblioteca no acervo da marca (ou tira com remover=true). papel: logo, identidade, produto, referencia, pessoa.', inputSchema: obj({ marca: str('Nome ou id'), midias: arr(str(), 'Nomes ou "#id"'), papel: { type: 'string', enum: ['logo', 'identidade', 'produto', 'referencia', 'pessoa'] }, nota: str(), remover: bool() }, ['marca', 'midias']) },
+  { name: 'acervo_marca', description: 'Põe imagens no acervo da marca (ou tira com remover=true). Use midias (já na biblioteca) ou mande o arquivo junto: url (link público) ou base64 + nome (até 8 MB; ex.: o logo do computador). Mudar papel/nota de uma imagem que já está no acervo: mande de novo com o novo papel. papel: logo, identidade, produto, referencia, pessoa.', inputSchema: obj({ marca: str('Nome ou id'), midias: arr(str(), 'Nomes ou "#id"'), url: str('Link público de uma imagem para baixar e pôr no acervo'), base64: str('Imagem em base64 (até 8 MB)'), nome: str('Nome do arquivo com extensão, para url/base64 (ex.: logo.png)'), papel: { type: 'string', enum: ['logo', 'identidade', 'produto', 'referencia', 'pessoa'] }, nota: str('Ex.: "logo principal, fundo transparente"'), remover: bool() }, ['marca']) },
+  { name: 'apagar_marca', description: 'Apaga a marca com as conversas do Estúdio. As imagens continuam em Mídias.', inputSchema: obj({ marca: str('Nome ou id') }, ['marca']) },
+  { name: 'estudio_entrar', description: 'Conecta as contas dos agentes do Estúdio (sem chave de API). claude: sem codigo devolve um link; o usuário abre, autoriza e recebe um código; chame de novo com codigo. codex: devolve link + código para o usuário digitar na página do ChatGPT; confira depois com uso_agentes.', inputSchema: obj({ agente: { type: 'string', enum: ['claude', 'codex'] }, codigo: str('Só claude: o código que a página do Claude mostrou') }, ['agente']) },
+  { name: 'estudio_sair', description: 'Desconecta a conta do Claude Code ou do Codex do Estúdio.', inputSchema: obj({ agente: { type: 'string', enum: ['claude', 'codex'] } }, ['agente']) },
+  { name: 'estudio_modelos', description: 'Modelos que dá para escolher em cada agente do Estúdio ("" = padrão da conta).', inputSchema: obj({}) },
+  { name: 'estudio_conversas', description: 'Conversas do Estúdio (de uma marca ou todas), com agente, modelo e se está trabalhando.', inputSchema: obj({ marca: str('Nome ou id (opcional)') }) },
+  { name: 'estudio_pedir', description: 'Manda um pedido ao agente do Estúdio na VPS (cria peças, vídeos e campanhas com o acervo da marca). Sem conversa, abre uma nova. O agente trabalha sozinho: acompanhe com estudio_mensagens (as peças prontas vêm com id de mídia).', inputSchema: obj({ texto: str(), marca: str('Nome ou id (obrigatório para conversa nova)'), conversa: int('Id para continuar uma conversa'), agente: { type: 'string', enum: ['claude', 'codex'], description: 'Conversa nova: claude (planeja, escreve, faz vídeo e chama o Codex) ou codex (gera imagens). Padrão claude' }, modelo: str('Opcional; ver estudio_modelos'), midias: arr(str(), 'Imagens anexadas: nomes ou "#id"') }, ['texto']) },
+  { name: 'estudio_mensagens', description: 'Mensagens de uma conversa do Estúdio (depois = só as com id maior), se o agente ainda está trabalhando e as peças criadas (mídias).', inputSchema: obj({ conversa: int(), depois: int() }, ['conversa']) },
+  { name: 'estudio_parar', description: 'Para o agente no meio da resposta.', inputSchema: obj({ conversa: int() }, ['conversa']) },
+  { name: 'estudio_apagar_conversa', description: 'Apaga uma conversa do Estúdio (as peças continuam em Mídias).', inputSchema: obj({ conversa: int() }, ['conversa']) },
   { name: 'uso_agentes', description: 'Conta conectada e quanto do limite do plano já foi usado no Claude Code e no Codex do Estúdio (sessão de 5 horas, semana, quando renova).', inputSchema: obj({}) },
   { name: 'listar_pastas', description: 'Pastas da biblioteca de mídia, com quantos arquivos cada uma tem ("" = sem pasta).', inputSchema: obj({}) },
   { name: 'mover_midias', description: 'Organiza: põe mídias numa pasta (cria a pasta se não existe). pasta "" tira da pasta. Use nomes claros, ex.: "Instagram - Reels", "Aulas de março", "Campanha Natal".', inputSchema: obj({ midias: arr(str(), 'Nomes ou "#id"'), pasta: str() }, ['midias', 'pasta']) },
@@ -240,6 +249,7 @@ const scheduleView = (userId, s) => ({
   conteudos: store.scheduleItems(s.id).map((i) => ({ id: i.id, texto: i.text, midia: i.media_id ? media.get(userId, i.media_id)?.name : i.image || undefined, ja_enviado: !!i.used_at })),
 });
 
+const chatOut = (c) => ({ id: c.id, marca: c.brand_id, agente: c.engine, modelo: c.model || 'padrão', titulo: c.title, trabalhando: c.running, atualizada: c.updated_at });
 function findBrand(uid, ref) {
   const all = studio.brands(uid);
   const s = String(ref ?? '').trim().toLowerCase();
@@ -339,10 +349,53 @@ async function callTool(user, name, a = {}) {
     case 'acervo_marca': {
       const b = findBrand(uid, a.marca);
       const ids = (a.midias || []).map((r) => findMedia(uid, r).id);
+      if (!a.remover && (a.url || a.base64)) {
+        let m;
+        if (a.url) m = await media.addFromUrl(uid, a.url, a.nome);
+        else {
+          if (!a.nome) throw new Error('Mande nome com a extensão (ex.: logo.png) junto do base64');
+          const buf = Buffer.from(String(a.base64).replace(/^data:[^,]*,/, ''), 'base64');
+          if (buf.length > 8 * 1024 * 1024) throw new Error('Arquivo maior que 8 MB: use url ou a API POST /api/media');
+          m = media.addBuffer(uid, a.nome, buf);
+        }
+        media.move(uid, [m.id], `Acervo - ${b.name}`);
+        ids.push(m.id);
+      }
+      if (!ids.length) throw new Error('Mande midias, url ou base64 + nome');
       if (a.remover) return { removidas: ids.reduce((n, id) => n + studio.removeAsset(uid, b.id, id).removed, 0) };
       return { adicionadas: studio.addAssets(uid, b.id, ids, a.papel, a.nota).adicionadas };
     }
-    case 'uso_agentes': return studio.usage(uid, true);
+    case 'uso_agentes': {
+      const c = await studio.credsOut(uid);
+      return { conectado: { claude: c.claude.ok, codex: c.codex.ok }, instalado: c.installed, ...(c.owner ? await studio.usage(uid, true) : { aviso: 'Só a conta dona do ZapFuse usa o Estúdio' }) };
+    }
+    case 'apagar_marca': return studio.removeBrand(uid, findBrand(uid, a.marca).id);
+    case 'estudio_entrar': {
+      if (a.agente === 'claude') {
+        if (a.codigo) { await studio.claudeLoginCode(uid, a.codigo); return { conectado: true }; }
+        const r = await studio.claudeLoginStart(uid);
+        return { link: r.url, proximo_passo: 'Peça ao usuário para abrir o link, entrar na conta Claude, clicar em Autorizar e te passar o código; depois chame estudio_entrar com agente=claude e codigo (vale por alguns minutos).' };
+      }
+      const r = await studio.codexLogin(uid);
+      return { link: r.url, codigo: r.code, proximo_passo: 'Peça ao usuário para abrir o link, entrar no ChatGPT e digitar o código. Depois confira com uso_agentes.' };
+    }
+    case 'estudio_sair': return a.agente === 'claude' ? studio.claudeLogout(uid) : studio.codexLogout(uid);
+    case 'estudio_modelos': return studio.models(uid);
+    case 'estudio_conversas': return studio.chats(uid, a.marca ? findBrand(uid, a.marca).id : null).map(chatOut);
+    case 'estudio_pedir': {
+      if (user.keyName === studio.AGENT_KEY_NAME) throw new Error('Os agentes do Estúdio não abrem conversas no próprio Estúdio');
+      let id = a.conversa;
+      if (!id) id = studio.createChat(uid, findBrand(uid, a.marca).id, a.agente || 'claude', a.modelo).id;
+      else if (a.modelo !== undefined) studio.setChatModel(uid, id, a.modelo);
+      await studio.sendMessage(uid, id, { text: a.texto, mediaIds: (a.midias || []).map((r) => findMedia(uid, r).id) });
+      return { conversa: id, trabalhando: true, proximo_passo: 'Acompanhe com estudio_mensagens (a cada 20-30 s).' };
+    }
+    case 'estudio_mensagens': {
+      const r = studio.messages(uid, a.conversa, a.depois);
+      return { conversa: chatOut(r.chat), mensagens: r.messages.map((m) => ({ id: m.id, quem: m.role, texto: m.text, pecas: m.media.length ? m.media.map((x) => ({ id: x.id, nome: x.name, tipo: x.kind })) : undefined })) };
+    }
+    case 'estudio_parar': return studio.stop(uid, a.conversa);
+    case 'estudio_apagar_conversa': return studio.removeChat(uid, a.conversa);
     case 'listar_pastas': return media.folders(uid).map((f) => ({ pasta: f.name, arquivos: f.count, tamanho: f.size }));
     case 'mover_midias': return media.move(uid, (a.midias || []).map((r) => findMedia(uid, r).id), a.pasta);
     case 'renomear_pasta': return media.renameFolder(uid, a.pasta, a.nome);

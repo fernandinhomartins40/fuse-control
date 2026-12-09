@@ -323,11 +323,12 @@ async function usage(uid, fresh = false) {
   return data;
 }
 
+const AGENT_KEY_NAME = 'Estúdio (agentes)';
 // Chave do MCP do ZapFuse que os agentes usam (criada uma vez; se for revogada na tela, cria outra).
 function agentKey(uid) {
   const c = creds(uid);
   if (c.zf_key && apikeys.userByKey(c.zf_key)) return c.zf_key;
-  const { key } = apikeys.create(uid, 'Estúdio (agentes)');
+  const { key } = apikeys.create(uid, AGENT_KEY_NAME);
   sql.prepare('INSERT OR IGNORE INTO studio_creds (user_id) VALUES (?)').run(uid);
   sql.prepare('UPDATE studio_creds SET zf_key = ? WHERE user_id = ?').run(key, uid);
   return key;
@@ -684,7 +685,7 @@ function stop(uid, chatId) {
 
 module.exports = {
   ROLES, ENGINES, isOwner, credsOut, claudeLoginStart, claudeLoginCode, claudeLogout, codexLogin, codexLoginStatus, codexLogout,
-  usage, claudeLimits, codexLimits, models,
+  usage, claudeLimits, codexLimits, models, AGENT_KEY_NAME,
   brands, brand, brandOut, saveBrand, removeBrand, addAssets, removeAsset, guideText,
   chats, createChat, setChatModel, removeChat, messages, sendMessage, stop,
 };

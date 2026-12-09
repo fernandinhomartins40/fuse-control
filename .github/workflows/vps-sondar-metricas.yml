@@ -28,10 +28,11 @@ jobs:
           SSHPASS: ${{ secrets.VPS_PASSWORD }}
         run: |
           sshpass -e ssh $SSH_OPTS "${VPS_USER}@${VPS_HOST}" 'bash -s' <<'EOF' | sed -E 's/[0-9]{8,}/<num>/g'
-          docker exec -i para2026-whatsapp node - <<'JS'
+          docker exec -i -e SO_FB=1 para2026-whatsapp node - <<'JS'
           const db = new (require('better-sqlite3'))('/app/data/envios.db', { readonly: true });
           const G = 'https://graph.facebook.com/v23.0';
-          const get = async (path, token, params = {}) => (await fetch(`${G}${path}?${new URLSearchParams({ ...params, access_token: token })}`)).json();
+          const get = async (path, token, params = {}) => { try { return await (await fetch(`${G}${path}?${new URLSearchParams({ ...params, access_token: token })}`)).json(); } catch (e) { return { error: { code: 'fetch', message: e.message } }; } };
+          process.on('unhandledRejection', (e) => console.log('falhou:', String(e?.message || e).slice(0, 150)));
           const res = (r) => (r.error ? `erro ${r.error.code}/${r.error.error_subcode || ''} ${String(r.error.message).replace(/\d{6,}/g, '<n>').slice(0, 110)}` : 'ok');
           const test = async (label, path, token, metrics, extra = {}) => {
             const out = [];
@@ -45,7 +46,7 @@ jobs:
             // Instagram: escolhe a conta com mais posts
             let best = null;
             for (const a of ig) { const r = await get(`/${a.ext_id}`, a.token, { fields: 'media_count' }); if (!best || (r.media_count || 0) > best.n) best = { a, n: r.media_count || 0 }; }
-            if (best) {
+            if (best && process.env.SO_FB !== '1') {
               const a = best.a;
               console.log('IG conta: fields', res(await get(`/${a.ext_id}`, a.token, { fields: 'followers_count,follows_count,media_count,biography,website' })));
               const m = await get(`/${a.ext_id}/media`, a.token, { fields: 'id,media_type,media_product_type,timestamp,like_count,comments_count,permalink,thumbnail_url,media_url', limit: '50' });
@@ -75,7 +76,7 @@ jobs:
               const x = posts.data?.[0];
               if (x) await test('FB post insights', `/${x.id}/insights`, p.token, ['post_impressions', 'post_impressions_unique', 'post_impressions_organic_unique', 'post_impressions_paid_unique', 'post_clicks', 'post_engaged_users', 'post_reactions_by_type_total', 'post_video_views', 'post_media_view', 'post_total_media_view_unique', 'post_activity_by_action_type']);
               const until = Math.floor(Date.now() / 1000), since = until - 28 * 86400;
-              await test('FB página insights day', `/${p.ext_id}/insights`, p.token, ['page_impressions', 'page_impressions_unique', 'page_post_engagements', 'page_follows', 'page_daily_follows', 'page_daily_follows_unique', 'page_daily_unfollows_unique', 'page_views_total', 'page_fans', 'page_media_view', 'page_total_media_view_unique', 'page_video_views', 'page_actions_post_reactions_total'], { period: 'day', since, until });
+              await test('FB página insights day', `/${p.ext_id}/insights`, p.token, ['page_impressions', 'page_impressions_unique', 'page_post_engagements', 'page_follows', 'page_daily_follows', 'page_daily_follows_unique', 'page_daily_unfollows_unique', 'page_views_total', 'page_fans', 'page_media_view', 'page_total_media_view_unique', 'page_video_views', 'page_actions_post_reactions_total', 'page_posts_impressions_unique', 'page_impressions_organic_unique_v2'], { period: 'day', since: since + 86400 * 3, until });
               const vids = await get(`/${p.ext_id}/videos`, p.token, { fields: 'id', limit: '1' });
               console.log('FB vídeos', res(vids), (vids.data || []).length);
               if (vids.data?.[0]) await test('FB vídeo insights', `/${vids.data[0].id}/video_insights`, p.token, ['total_video_views', 'total_video_views_unique', 'total_video_avg_time_watched', 'total_video_impressions_unique', 'blue_reels_play_count', 'post_impressions_unique', 'fb_reels_total_plays']);

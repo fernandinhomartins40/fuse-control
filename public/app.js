@@ -2002,8 +2002,22 @@ async function loadTags() {
   $('tag-list').innerHTML = tags.map((t) => `<option value="${esc(t.tag)}">`).join('');
   return r;
 }
+// Filtro por campanha: ids dos contatos da campanha escolhida (com a situação de cada um).
+let campFilterItems = null;
+async function loadCampFilter() {
+  const { campaigns: list } = await api('/api/campaigns');
+  const cur = $('camp-filter').value;
+  $('camp-filter').innerHTML = '<option value="">Todas as campanhas</option>' + list.map((c) => `<option value="${c.id}">Campanha: ${esc(c.name)}</option>`).join('');
+  $('camp-filter').value = list.some((c) => String(c.id) === cur) ? cur : '';
+  await refreshCampFilter();
+}
+async function refreshCampFilter() {
+  const id = $('camp-filter').value;
+  $('camp-status-filter').hidden = !id;
+  campFilterItems = id ? (await api(`/api/campaigns/${id}/items`)).items : null;
+}
 async function loadContacts() {
-  await loadTags();
+  await Promise.all([loadTags(), loadCampFilter()]);
   const cur = $('tag-filter').value;
   $('tag-filter').innerHTML = '<option value="">Todas as etiquetas</option><option value="__none">Sem etiqueta</option>' +
     tags.map((t) => `<option value="${esc(t.tag)}">${esc(t.tag)} (${t.n})</option>`).join('');
@@ -2022,7 +2036,16 @@ function contactFlags(c) {
 function renderContacts() {
   const tag = $('tag-filter').value;
   const flag = $('flag-filter').value;
-  const list = contacts.filter((c) =>
+  const cst = $('camp-status-filter').value;
+  const inCamp = campFilterItems && new Map(campFilterItems.map((i) => [i.contact_id, i]));
+  const campOk = (c) => {
+    if (!inCamp) return true;
+    const it = inCamp.get(c.id);
+    if (cst === 'out') return !it;
+    if (!it) return false;
+    return !cst || (cst === 'replied' ? !!it.replied_at : it.status === cst);
+  };
+  const list = contacts.filter((c) => campOk(c) &&
     (!tag || (tag === '__none' ? !c.tags.length : c.tags.includes(tag))) &&
     (!flag || (flag === 'replied' ? !!c.replied_at : flag === 'checked' ? !!c.checked_at && !c.no_whatsapp : flag === 'noname' ? !c.name : flag === 'unchecked' ? !c.checked_at && !c.no_whatsapp : !!c[flag])));
   $('contact-rows').innerHTML = list.map((c) => `<tr>
@@ -2038,6 +2061,37 @@ function renderContacts() {
   updateContactSelection();
 }
 $('tag-filter').onchange = renderContacts;
+$('camp-filter').onchange = async () => { await refreshCampFilter(); renderContacts(); };
+$('camp-status-filter').onchange = renderContacts;
+$('btn-open-extract').onclick = async () => { await loadTags(); $('dlg-add').showModal(); $('extract-more').open = true; $('add-tags').focus(); };
+// Etiquetas: ver quantas pessoas têm cada uma, renomear (ou juntar) e apagar.
+async function openTags() {
+  await loadTags();
+  const body = tags.length ? `<p class="note">Renomear para um nome que já existe junta as duas etiquetas. Apagar tira a etiqueta dos contatos; os contatos ficam.</p>
+    <ul class="plain-list tag-admin">${tags.map((t) => `<li><span><span class="tag">${esc(t.tag)}</span> <small>${t.n} contato(s)</small></span><span><button type="button" class="quiet" data-tag-show="${esc(t.tag)}">Ver</button><button type="button" class="quiet" data-tag-rename="${esc(t.tag)}">Renomear</button><button type="button" class="quiet danger" data-tag-del="${esc(t.tag)}">Apagar</button></span></li>`).join('')}</ul>`
+    : '<p class="empty">Nenhuma etiqueta ainda. Marque contatos e use "Pôr etiqueta", ou ponha etiquetas ao adicionar e extrair.</p>';
+  ask('Etiquetas', body, 'Fechar');
+}
+$('btn-tags').onclick = openTags;
+document.addEventListener('click', async (e) => {
+  const show = e.target.closest('[data-tag-show]');
+  const ren = e.target.closest('[data-tag-rename]');
+  const del = e.target.closest('[data-tag-del]');
+  if (!show && !ren && !del) return;
+  await new Promise((r) => { $('dlg-ask').addEventListener('close', () => setTimeout(r), { once: true }); $('dlg-ask').close(); });
+  if (show) { $('tag-filter').value = show.dataset.tagShow; return renderContacts(); }
+  if (ren) {
+    const r = await ask('Renomear etiqueta', `<label for="ask-tagname">Novo nome para "${esc(ren.dataset.tagRename)}"</label><input id="ask-tagname" name="name" type="text" list="tag-list" required value="${esc(ren.dataset.tagRename)}">`, 'Renomear');
+    if (r) { const x = await send('/api/tags/rename', 'POST', { from: ren.dataset.tagRename, to: r.name }); toast(`${x.changed} contato(s) atualizados`); await loadContacts(); }
+    return openTags();
+  }
+  if (await confirmBox('Apagar etiqueta', `Tirar a etiqueta "${del.dataset.tagDel}" de todos os contatos? Os contatos ficam.`, 'Apagar etiqueta')) {
+    const x = await send('/api/tags/rename', 'POST', { from: del.dataset.tagDel, to: '' });
+    toast(`Etiqueta tirada de ${x.changed} contato(s)`);
+    await loadContacts();
+  }
+  openTags();
+});
 $('flag-filter').onchange = renderContacts;
 $('contact-search').oninput = () => { filterTable('contact-rows', 'contact-search', 'contacts-empty'); updateContactSelection(); };
 const selectedContacts = () => [...document.querySelectorAll('#contact-rows tr:not([hidden]) .contact-select:checked')].map((b) => Number(b.value));

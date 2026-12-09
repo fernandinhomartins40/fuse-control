@@ -901,3 +901,6 @@ table.data thead th { position: sticky; top: 0; background: var(--surface); colo
 @media (max-width: 900px) { .ch-grid { grid-template-columns: 1fr; } }
 #ch-editor .editor-grid { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
 @media (max-width: 900px) { #ch-editor .editor-grid { grid-template-columns: 1fr; } }
+.tag-admin li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.tag-admin li small { color: var(--ink-2); }
+.tag-admin button { min-height: 36px; padding: 4px 10px; font-size: .875rem; }

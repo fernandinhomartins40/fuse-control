@@ -20,6 +20,8 @@ campanhas para contatos (poucas por dia, com proteção do número), contatos co
 Fluxo típico para conteúdo do dia (ex.: questões às 8h e respostas às 20h): listar_grupos -> subir mídias (subir_midia_por_link ou subir_midia_base64)
 -> agendar_lote com simular=true -> agendar_lote -> listar_programados. Para campanhas: adicionar_contatos (com etiquetas) -> criar_campanha
 (texto, midias, publico) -> ativar com status_campanha -> envio_automatico ligado=true. Horários de Brasília, "AAAA-MM-DD HH:MM".
+Contatos: extrair_contatos (grupos/conversas/agenda, com etiquetas e campanha), listar_contatos com filtro (etiquetas, campanha, situação),
+etiquetar_contatos por filtro (ex.: todos da campanha 3 -> "campanha-natal"), listar_etiquetas, renomear_etiqueta. Use etiquetas para organizar origem e campanhas.
 Para redes sociais: listar_redes -> subir mídias -> agendar_lote com "rede": "instagram" e/ou "facebook" (ou "redes": [...]),
 "formato": "story" para story do Instagram; vídeo vira Reels. Instagram só aceita foto JPG e vídeo MP4/MOV e precisa de mídia.
 Campanhas por canal (além do WhatsApp): e-mail pelo Velomail (adicionar_emails -> criar_campanha_canal canal=email), Instagram Direct e Messenger
@@ -34,6 +36,7 @@ const str = (description) => ({ type: 'string', ...(description && { description
 const int = (description) => ({ type: 'integer', ...(description && { description }) });
 const bool = (description) => ({ type: 'boolean', ...(description && { description }) });
 const arr = (items, description) => ({ type: 'array', items, ...(description && { description }) });
+const FILTRO_CONTATOS = obj({ busca: str('Nome ou parte do número'), etiquetas: arr(str(), 'Tem qualquer uma destas'), todas_etiquetas: arr(str(), 'Tem todas estas'), sem_as_etiquetas: arr(str(), 'Não tem nenhuma destas'), sem_etiqueta: bool('Só quem não tem etiqueta'), situacao: { type: 'string', enum: ['sem_nome', 'respondeu', 'saiu', 'sem_whatsapp', 'quente', 'verificado', 'nao_verificado'] }, campanha: int('Só quem está nesta campanha (id)'), status_na_campanha: { type: 'string', enum: ['na_fila', 'enviado', 'falhou', 'respondeu'] }, fora_da_campanha: int('Só quem NÃO está nesta campanha'), criado_de: str('"AAAA-MM-DD"'), criado_ate: str('"AAAA-MM-DD"') });
 const MIDIAS = arr(str(), 'Nomes na biblioteca, "#id" ou links http(s) públicos (são baixados)');
 const DIAS = str('"todos", "seg-sab", "seg-sex", "dias uteis", "fim de semana", lista como "seg,qua,sex" ou dígitos 0-6 (0 = domingo)');
 const ENVIO = obj({
@@ -106,15 +109,31 @@ const TOOLS = [
   { name: 'ver_campanha', description: 'Detalhes de uma campanha, mídias e os primeiros da fila.', inputSchema: obj({ id: int() }, ['id']) },
   { name: 'criar_campanha', description: 'Cria campanha (texto com {periodo}/{nome}, mídias) e já define o público. Fica pausada, a não ser que ativar=true.', inputSchema: obj({ nome: str(), texto: str(), midias: MIDIAS, midia_primeiro: bool(), etiquetas: arr(str(), 'Contatos com qualquer destas etiquetas entram'), todos_contatos: bool(), telefones: str('Um por linha, com ou sem nome; também entram nos contatos'), ativar: bool() }, ['nome']) },
   { name: 'editar_campanha', description: 'Altera nome, texto, mídias (lista completa) ou a ordem de uma campanha.', inputSchema: obj({ id: int(), nome: str(), texto: str(), midias: MIDIAS, midia_primeiro: bool() }, ['id']) },
-  { name: 'publico_campanha', description: 'Coloca mais gente na campanha (por etiquetas, todos ou telefones). reenviar=true volta para a fila quem já recebeu esta campanha.', inputSchema: obj({ id: int(), etiquetas: arr(str()), todos_contatos: bool(), telefones: str(), reenviar: bool() }, ['id']) },
+  { name: 'publico_campanha', description: 'Coloca mais gente na campanha (por etiquetas, todos, telefones ou filtro, ex.: quem respondeu a campanha 2). reenviar=true volta para a fila quem já recebeu esta campanha.', inputSchema: obj({ id: int(), etiquetas: arr(str()), todos_contatos: bool(), telefones: str(), filtro: FILTRO_CONTATOS, reenviar: bool() }, ['id']) },
   { name: 'status_campanha', description: 'Ativa (entra no envio automático) ou pausa uma campanha.', inputSchema: obj({ id: int(), status: { type: 'string', enum: ['active', 'paused'] } }, ['id', 'status']) },
   { name: 'apagar_campanha', description: 'Apaga uma campanha (os contatos continuam).', inputSchema: obj({ id: int() }, ['id']) },
   // contatos
-  { name: 'listar_contatos', description: 'Contatos com etiquetas e situação.', inputSchema: obj({ busca: str(), etiqueta: str(), situacao: { type: 'string', enum: ['sem_nome', 'respondeu', 'saiu', 'sem_whatsapp', 'quente', 'verificado', 'nao_verificado'] }, limite: int('Padrão 200, máx. 2000') }) },
+  { name: 'editar_conteudo_recorrente', description: 'Muda o texto de um conteúdo de um recorrente ou marca como já usado/não usado.', inputSchema: obj({ conteudo: int('id do conteúdo (listar_recorrentes)'), texto: str(), ja_usado: bool() }, ['conteudo']) },
+  { name: 'apagar_conteudo_recorrente', description: 'Apaga um conteúdo de um recorrente.', inputSchema: obj({ conteudo: int() }, ['conteudo']) },
+  { name: 'parar_verificacao', description: 'Pausa a verificação de números.', inputSchema: obj({}) },
+  { name: 'limpar_verificacao', description: 'Tira da lista de verificação os números conferidos com WhatsApp, sem WhatsApp, ou todos (inclusive a fila; pare antes).', inputSchema: obj({ quais: { type: 'string', enum: ['com_whatsapp', 'sem_whatsapp', 'todos'] } }, ['quais']) },
+  { name: 'atualizar_contas_redes', description: 'Busca de novo na Meta as Páginas e os Instagram ligados (quando liga um Instagram a uma Página ou muda a foto).', inputSchema: obj({}) },
+  { name: 'apagar_publico_canal', description: 'Apaga pessoas do público de e-mail/Direct/Messenger (ids de publico_canal).', inputSchema: obj({ ids: arr(int()) }, ['ids']) },
+  { name: 'listar_contatos', description: 'Contatos com etiquetas e situação, com filtros (etiquetas, campanha e situação na campanha, data de entrada...). Devolve o total e a lista.', inputSchema: obj({ filtro: FILTRO_CONTATOS, busca: str(), etiqueta: str(), situacao: { type: 'string', enum: ['sem_nome', 'respondeu', 'saiu', 'sem_whatsapp', 'quente', 'verificado', 'nao_verificado'] }, limite: int('Padrão 200, máx. 5000') }) },
+  { name: 'fila_campanha', description: 'Pessoas de uma campanha do WhatsApp com a situação de cada uma (na fila, enviado, falhou), erro e se respondeu.', inputSchema: obj({ id: int(), status: { type: 'string', enum: ['pending', 'sent', 'failed'] }, limite: int('Padrão 200') }, ['id']) },
+  { name: 'remover_da_campanha', description: 'Tira pessoas de uma campanha do WhatsApp (os contatos continuam): por telefones, ids de contato ou filtro.', inputSchema: obj({ id: int(), telefones: arr(str()), ids: arr(int(), 'ids de contato'), filtro: FILTRO_CONTATOS }, ['id']) },
+  { name: 'voltar_para_fila', description: 'Põe de volta na fila de uma campanha do WhatsApp: as falhas (padrão) ou todos que já receberam (todos=true, reenvia).', inputSchema: obj({ id: int(), todos: bool() }, ['id']) },
+  { name: 'enviar_da_campanha_agora', description: 'Envia já a mensagem da campanha para uma pessoa da fila (item de fila_campanha), sem esperar o horário.', inputSchema: obj({ item: int('item_id de fila_campanha') }, ['item']) },
+  { name: 'listar_etiquetas', description: 'Todas as etiquetas dos contatos, com quantos contatos têm cada uma.', inputSchema: obj({}) },
+  { name: 'renomear_etiqueta', description: 'Renomeia uma etiqueta em todos os contatos (se o novo nome já existir, junta as duas). nome "" apaga a etiqueta (os contatos ficam).', inputSchema: obj({ etiqueta: str(), nome: str() }, ['etiqueta', 'nome']) },
+  { name: 'extrair_contatos', description: 'Extrai contatos do WhatsApp conectado: dos participantes de grupos, das conversas ou da agenda. Já põe etiquetas e, se quiser, coloca numa campanha. Grupos pelo nome ou id (listar_grupos). Espera até ~60s; se demorar, use status_extracao.', inputSchema: obj({ fonte: { type: 'string', enum: ['grupos', 'conversas', 'agenda'] }, grupos: arr(str(), 'Nomes ou ids dos grupos (fonte=grupos), até 50'), etiquetas: arr(str(), 'Etiquetas para quem entrar, ex.: ["grupo-concurso-tj", "campanha-dezembro"]'), campanha: int('Colocar todos nesta campanha (id)') }, ['fonte']) },
+  { name: 'status_extracao', description: 'Andamento e resultado da última extração de contatos.', inputSchema: obj({}) },
+  { name: 'buscar_nomes_contatos', description: 'Procura no WhatsApp o nome de contatos que estão sem nome (todos, ou os do filtro).', inputSchema: obj({ filtro: FILTRO_CONTATOS }) },
+  { name: 'importar_ja_enviados', description: 'Traz para os contatos todos que já receberam mensagens com sucesso desta conta (com etiquetas opcionais).', inputSchema: obj({ etiquetas: arr(str()) }) },
   { name: 'adicionar_contatos', description: 'Adiciona contatos (lista ou texto com um por linha) e põe etiquetas. Quem já existe não duplica.', inputSchema: obj({ contatos: arr(obj({ nome: str(), telefone: str() }, ['telefone'])), texto: str(), etiquetas: arr(str()) }) },
   { name: 'editar_contato', description: 'Altera nome, etiquetas (lista completa) ou marca que pediu para sair.', inputSchema: obj({ telefone: str(), id: int(), nome: str(), etiquetas: arr(str()), saiu_da_lista: bool() }) },
-  { name: 'etiquetar_contatos', description: 'Põe ou tira etiquetas de vários contatos (por telefones ou ids).', inputSchema: obj({ telefones: arr(str()), ids: arr(int()), adicionar: arr(str()), remover: arr(str()) }) },
-  { name: 'apagar_contatos', description: 'Apaga contatos (saem também das campanhas).', inputSchema: obj({ telefones: arr(str()), ids: arr(int()) }) },
+  { name: 'etiquetar_contatos', description: 'Põe ou tira etiquetas de vários contatos: por telefones, ids ou por filtro (ex.: todos da campanha 3 -> etiqueta "campanha-natal"; todos com a etiqueta X que responderam).', inputSchema: obj({ telefones: arr(str()), ids: arr(int()), filtro: FILTRO_CONTATOS, adicionar: arr(str()), remover: arr(str()) }) },
+  { name: 'apagar_contatos', description: 'Apaga contatos (saem também das campanhas): por telefones, ids ou filtro. Com filtro, exige confirmar=true e devolve antes quantos seriam apagados.', inputSchema: obj({ telefones: arr(str()), ids: arr(int()), filtro: FILTRO_CONTATOS, confirmar: bool() }) },
   // ajustes
   { name: 'ver_ajustes', description: 'Ajustes do envio automático das campanhas.', inputSchema: obj({}) },
   { name: 'alterar_ajustes', description: 'Altera os ajustes do envio automático. Só os campos enviados mudam.', inputSchema: obj({
@@ -173,6 +192,8 @@ async function mediaIds(userId, refs) {
   return ids;
 }
 const CANAL_ID = { email: 'email', instagram: 'ig', facebook: 'fb' };
+const extractionOut = (j) => j && { estado: { running: 'em andamento', done: 'concluída', error: 'erro' }[j.state] || j.state, lidos: j.done, total: j.total, erro: j.error,
+  resultado: j.result && { contatos: j.result.total, novos: j.result.added, ja_existiam: j.result.existing, sem_numero: j.result.unresolved, campanha: j.result.campanha } };
 const findMedia = (userId, ref) => {
   const m = media.findByRef(userId, ref);
   if (!m) throw new Error(`Mídia "${ref}" não encontrada`);
@@ -187,7 +208,7 @@ function contactIdsFrom(userId, { telefones, ids }) {
   }
   return [...new Set(out)];
 }
-function audience(userId, campaignId, { etiquetas, todos_contatos: all, telefones, reenviar }) {
+function audience(userId, campaignId, { etiquetas, todos_contatos: all, telefones, reenviar, filtro }) {
   let ids = [];
   let invalid = [];
   if (telefones) {
@@ -197,6 +218,7 @@ function audience(userId, campaignId, { etiquetas, todos_contatos: all, telefone
     ids.push(...parsed.valid.map((c) => store.contactByPhone(userId, c.phone)?.id).filter(Boolean));
   }
   if (etiquetas?.length || all) ids.push(...store.contactIdsByTags(userId, all ? [] : etiquetas));
+  if (filtro) ids.push(...store.filterContacts(userId, filtro).map((c) => c.id));
   ids = [...new Set(ids)];
   if (!ids.length) return { added: 0, requeued: 0, skipped: 0, invalid };
   return { ...store.addToCampaign(userId, campaignId, ids, { requeue: !!reenviar }), invalid };
@@ -411,16 +433,75 @@ async function callTool(user, name, a = {}) {
     case 'apagar_campanha': return { apagada: store.deleteCampaign(uid, Number(a.id)) };
 
     case 'listar_contatos': {
-      const q = norm(a.busca);
-      const digits = String(a.busca || '').replace(/\D/g, '');
-      const sit = {
-        sem_nome: (c) => !c.name, respondeu: (c) => !!c.replied_at, saiu: (c) => !!c.opted_out, sem_whatsapp: (c) => !!c.no_whatsapp,
-        quente: (c) => !!c.warm, verificado: (c) => !!c.checked_at && !c.no_whatsapp, nao_verificado: (c) => !c.checked_at && !c.no_whatsapp,
-      }[a.situacao] || (() => true);
-      return store.listContacts(uid).filter((c) => (!a.etiqueta || c.tags.includes(store.parseTags(a.etiqueta)[0])) && sit(c)
-        && (!q || norm(c.name).includes(q) || (digits && c.phone.includes(digits))))
-        .slice(0, Math.min(Number(a.limite) || 200, 2000))
-        .map((c) => ({ id: c.id, nome: c.name, telefone: c.phone, etiquetas: c.tags, saiu: !!c.opted_out, sem_whatsapp: !!c.no_whatsapp, respondeu_em: c.replied_at, ultimo_envio: c.last_sent_at }));
+      const f = { ...(a.filtro || {}), ...(a.busca && { busca: a.busca }), ...(a.etiqueta && { etiqueta: a.etiqueta }), ...(a.situacao && { situacao: a.situacao }) };
+      const list = store.filterContacts(uid, f);
+      return { total: list.length, contatos: list.slice(0, Math.min(Number(a.limite) || 200, 5000))
+        .map((c) => ({ id: c.id, nome: c.name, telefone: c.phone, etiquetas: c.tags, saiu: !!c.opted_out, sem_whatsapp: !!c.no_whatsapp, respondeu_em: c.replied_at, ultimo_envio: c.last_sent_at, entrou_em: c.created_at })) };
+    }
+    case 'fila_campanha': return store.listItems(uid, Number(a.id), a.status).slice(0, Math.min(Number(a.limite) || 200, 2000))
+      .map((i) => ({ item_id: i.id, contato_id: i.contact_id, nome: i.name, telefone: i.phone, status: i.status, erro: i.error || undefined, enviado_em: i.sent_at || undefined, respondeu_em: i.replied_at || undefined }));
+    case 'remover_da_campanha': {
+      const cids = new Set(a.filtro ? store.filterContacts(uid, a.filtro).map((c) => c.id) : contactIdsFrom(uid, a));
+      const items = store.listItems(uid, Number(a.id)).filter((i) => cids.has(i.contact_id)).map((i) => i.id);
+      return { removidos: store.removeItems(uid, Number(a.id), items) };
+    }
+    case 'voltar_para_fila': {
+      const ids = a.todos ? [] : store.listItems(uid, Number(a.id), 'failed').map((i) => i.id);
+      return { voltaram: store.resetItems(uid, Number(a.id), ids, !!a.todos) };
+    }
+    case 'enviar_da_campanha_agora': return { item: await engine.sendItemNow(uid, Number(a.item)) };
+    case 'editar_conteudo_recorrente': return store.updateScheduleItem(uid, Number(a.conteudo), { text: a.texto, used: a.ja_usado });
+    case 'apagar_conteudo_recorrente': return { apagado: !!store.deleteScheduleItem(uid, Number(a.conteudo)) };
+    case 'parar_verificacao': return checker.stop(uid);
+    case 'limpar_verificacao': {
+      const cols = { com_whatsapp: ['valid'], sem_whatsapp: ['invalid'], todos: ['valid', 'invalid', 'pending'] }[a.quais] || [];
+      return { removidos: cols.reduce((n, st) => n + checker.clear(uid, st), 0) };
+    }
+    case 'atualizar_contas_redes': return social.refreshAccounts(uid);
+    case 'apagar_publico_canal': return { apagados: outreach.removePeople(uid, a.ids || []) };
+    case 'listar_etiquetas': return store.allTags(uid).map((t) => ({ etiqueta: t.tag, contatos: t.n }));
+    case 'renomear_etiqueta': return { contatos_alterados: store.renameTag(uid, a.etiqueta, a.nome) };
+    case 'extrair_contatos': {
+      const c = wa.get(uid);
+      if (c.state !== 'ready') throw new Error('O WhatsApp de envio não está conectado');
+      const source = { grupos: 'groups', conversas: 'chats', agenda: 'contacts' }[a.fonte];
+      let groupIds = [];
+      if (source === 'groups') {
+        const all = await c.listGroups();
+        const miss = [];
+        for (const ref of a.grupos || []) {
+          const r = norm(ref);
+          const g = all.find((x) => x.id === ref) || all.find((x) => norm(x.name) === r) || (all.filter((x) => norm(x.name).includes(r)).length === 1 ? all.find((x) => norm(x.name).includes(r)) : null);
+          if (g) groupIds.push(g.id); else miss.push(ref);
+        }
+        if (miss.length) throw new Error(`Grupo(s) não encontrado(s) ou com nome repetido: ${miss.join(', ')}. Use o id de listar_grupos.`);
+      }
+      const tags = store.parseTags(a.etiquetas);
+      const job = c.startExtraction({ source, groupIds }, (contacts) => {
+        const { added, existing } = db.addContacts(uid, contacts);
+        if (source === 'chats') store.markWarm(uid, contacts.map((x) => x.phone));
+        const ids = contacts.map((x) => store.contactByPhone(uid, x.phone)?.id).filter(Boolean);
+        if (tags.length) store.updateContactTags(uid, ids, tags, []);
+        let campanha;
+        if (a.campanha) campanha = store.addToCampaign(uid, Number(a.campanha), ids, { requeue: false });
+        store.event(uid, 'info', `Extração pela IA: ${contacts.length} contato(s) (${added} novos)${tags.length ? `, etiquetas ${tags.join(', ')}` : ''}.`);
+        return { added, existing, total: contacts.length, campanha };
+      });
+      for (let i = 0; i < 60 && job.state === 'running'; i++) await new Promise((r) => setTimeout(r, 1000));
+      return extractionOut(c.getExtraction());
+    }
+    case 'status_extracao': return extractionOut(wa.get(uid).getExtraction()) || { estado: 'nenhuma extração ainda' };
+    case 'buscar_nomes_contatos': {
+      const ids = a.filtro ? store.filterContacts(uid, a.filtro).filter((c) => !c.name).map((c) => c.id) : null;
+      if (ids && !ids.length) return { encontrados: 0, aviso: 'Ninguém sem nome nesse filtro' };
+      return checker.fillContactNames(uid, ids);
+    }
+    case 'importar_ja_enviados': {
+      const items = db.sentPhones(uid);
+      const { added } = db.addContacts(uid, items);
+      const tags = store.parseTags(a.etiquetas);
+      if (tags.length) store.updateContactTags(uid, items.map((c) => store.contactByPhone(uid, c.phone)?.id).filter(Boolean), tags, []);
+      return { total: items.length, novos: added };
     }
     case 'adicionar_contatos': {
       const lines = [...(a.contatos || []).map((c) => `${c.nome || ''} ${c.telefone}`), ...String(a.texto || '').split(/\r?\n/)].join('\n');
@@ -437,8 +518,19 @@ async function callTool(user, name, a = {}) {
       if (a.saiu_da_lista) store.closeBlockedItems(uid);
       return { ok: true };
     }
-    case 'etiquetar_contatos': return { alterados: store.updateContactTags(uid, contactIdsFrom(uid, a), store.parseTags(a.adicionar), store.parseTags(a.remover)) };
-    case 'apagar_contatos': return { apagados: store.deleteContacts(uid, contactIdsFrom(uid, a)) };
+    case 'etiquetar_contatos': {
+      const ids = a.filtro ? store.filterContacts(uid, a.filtro).map((c) => c.id) : contactIdsFrom(uid, a);
+      if (!ids.length) throw new Error('Nenhum contato encontrado (informe telefones, ids ou um filtro)');
+      return { contatos: ids.length, alterados: store.updateContactTags(uid, ids, store.parseTags(a.adicionar), store.parseTags(a.remover)) };
+    }
+    case 'apagar_contatos': {
+      if (a.filtro) {
+        const ids = store.filterContacts(uid, a.filtro).map((c) => c.id);
+        if (!a.confirmar) return { seriam_apagados: ids.length, aviso: 'Nada foi apagado. Confirme com o usuário e chame de novo com confirmar=true.' };
+        return { apagados: store.deleteContacts(uid, ids) };
+      }
+      return { apagados: store.deleteContacts(uid, contactIdsFrom(uid, a)) };
+    }
 
     case 'ver_ajustes': {
       const { warmupDay, strikes, lastRestrictedDay, ...cfg } = store.getConfig(uid);

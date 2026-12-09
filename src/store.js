@@ -192,6 +192,56 @@ const updateContactTags = sql.transaction((userId, ids, add, remove) => {
   return changed;
 });
 
+// Filtro de contatos usado pela tela e pela IA: busca, etiquetas (qualquer/todas/sem), situação e campanha.
+const normTxt = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
+const SITUATION = {
+  sem_nome: (c) => !c.name, respondeu: (c) => !!c.replied_at, saiu: (c) => !!c.opted_out, sem_whatsapp: (c) => !!c.no_whatsapp,
+  quente: (c) => !!c.warm, verificado: (c) => !!c.checked_at && !c.no_whatsapp, nao_verificado: (c) => !c.checked_at && !c.no_whatsapp,
+};
+const ITEM_STATUS = { na_fila: "i.status = 'pending'", enviado: "i.status = 'sent'", falhou: "i.status = 'failed'", respondeu: 'i.replied_at IS NOT NULL' };
+function filterContacts(userId, f = {}) {
+  let list = listContacts(userId);
+  if (f.campanha) {
+    if (!getCampaign(userId, Number(f.campanha))) throw new Error('Campanha não encontrada');
+    const cond = ITEM_STATUS[f.status_na_campanha] || '1';
+    const ids = new Set(q(`SELECT i.contact_id FROM campaign_items i WHERE i.campaign_id = ? AND ${cond}`).all(Number(f.campanha)).map((r) => r.contact_id));
+    list = list.filter((c) => ids.has(c.id));
+  }
+  if (f.fora_da_campanha) {
+    const ids = new Set(q('SELECT contact_id FROM campaign_items WHERE campaign_id = ?').all(Number(f.fora_da_campanha)).map((r) => r.contact_id));
+    list = list.filter((c) => !ids.has(c.id));
+  }
+  const any = parseTags(f.etiqueta || f.etiquetas);
+  if (any.length) list = list.filter((c) => any.some((t) => c.tags.includes(t)));
+  const all = parseTags(f.todas_etiquetas);
+  if (all.length) list = list.filter((c) => all.every((t) => c.tags.includes(t)));
+  const not = parseTags(f.sem_as_etiquetas);
+  if (not.length) list = list.filter((c) => !not.some((t) => c.tags.includes(t)));
+  if (f.sem_etiqueta) list = list.filter((c) => !c.tags.length);
+  if (SITUATION[f.situacao]) list = list.filter(SITUATION[f.situacao]);
+  if (f.criado_de) list = list.filter((c) => c.created_at >= String(f.criado_de));
+  if (f.criado_ate) list = list.filter((c) => c.created_at <= String(f.criado_ate) + (String(f.criado_ate).length <= 10 ? ' 23:59:59' : ''));
+  const qq = normTxt(f.busca);
+  const digits = String(f.busca || '').replace(/\D/g, '');
+  if (qq) list = list.filter((c) => normTxt(c.name).includes(qq) || (digits.length >= 3 && c.phone.includes(digits)));
+  return list;
+}
+
+// Renomeia (ou junta com outra) uma etiqueta em todos os contatos; para "" apaga a etiqueta.
+const renameTag = sql.transaction((userId, from, to) => {
+  const [a] = parseTags(from);
+  const [b] = parseTags(to);
+  if (!a) throw new Error('Informe a etiqueta');
+  let n = 0;
+  for (const row of q("SELECT id, tags FROM contacts WHERE user_id = ? AND tags LIKE ?").all(userId, `%,${a},%`)) {
+    const set = new Set(splitTags(row.tags));
+    set.delete(a);
+    if (b) set.add(b);
+    n += q('UPDATE contacts SET tags = ? WHERE id = ?').run(joinTags([...set].sort()), row.id).changes;
+  }
+  return n;
+});
+
 function updateContact(userId, id, { name, tags, optedOut }) {
   const c = q('SELECT * FROM contacts WHERE id = ? AND user_id = ?').get(id, userId);
   if (!c) throw new Error('Contato não encontrado');
@@ -510,7 +560,7 @@ for (const { id } of sql.prepare('SELECT id FROM users').all()) migrateUser(id);
 module.exports = {
   DEFAULTS, getConfig, sanitizeConfig, saveConfig,
   event, events,
-  parseTags, listContacts, allTags, updateContactTags, updateContact, deleteContacts, contactByPhone, phoneVariants,
+  parseTags, listContacts, filterContacts, renameTag, allTags, updateContactTags, updateContact, deleteContacts, contactByPhone, phoneVariants,
   listCampaigns, getCampaign, createCampaign, updateCampaign, deleteCampaign, listItems, addToCampaign, contactIdsByTags,
   resetItems, removeItems, getItem, candidates, closeBlockedItems, finishCampaigns, markItemSent, markItemFailed, markNoWhatsapp,
   markChecked, uncheckedContacts, contactsByIds,

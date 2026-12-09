@@ -428,6 +428,8 @@
       <div class="view-head">
         <h1 id="h-contacts"><i class="fa-brands fa-whatsapp brand wa big" aria-hidden="true"></i>Contatos</h1>
         <div class="head-actions">
+          <button id="btn-tags" class="soft" type="button"><i class="fa-solid fa-tags" aria-hidden="true"></i> Etiquetas</button>
+          <button id="btn-open-extract" class="soft" type="button"><i class="fa-solid fa-users-viewfinder" aria-hidden="true"></i> Extrair dos grupos</button>
           <button id="btn-find-names" class="soft" type="button">Buscar nomes</button>
           <button id="btn-verify" class="soft" type="button">Verificar números</button>
           <button id="btn-open-add" class="primary" type="button">Adicionar contatos</button>
@@ -440,6 +442,17 @@
           <label for="tag-filter" class="sr-only">Filtrar por etiqueta</label>
           <select id="tag-filter"></select>
           <label for="flag-filter" class="sr-only">Filtrar por situação</label>
+          <label for="camp-filter" class="sr-only">Filtrar por campanha</label>
+          <select id="camp-filter"><option value="">Todas as campanhas</option></select>
+          <label for="camp-status-filter" class="sr-only">Situação na campanha</label>
+          <select id="camp-status-filter" hidden>
+            <option value="">Todos da campanha</option>
+            <option value="pending">Na fila</option>
+            <option value="sent">Já receberam</option>
+            <option value="failed">Falharam</option>
+            <option value="replied">Responderam</option>
+            <option value="out">Fora desta campanha</option>
+          </select>
           <select id="flag-filter">
             <option value="">Todas as situações</option>
             <option value="noname">Sem nome</option>
@@ -697,9 +710,9 @@
       <span id="add-result" class="note"></span>
     </div>
 
-    <details class="more">
-      <summary>Buscar no seu WhatsApp</summary>
-      <p class="note">Quem vier das conversas fica marcado como "já conversou com você" e tem prioridade nas campanhas.</p>
+    <details class="more" id="extract-more">
+      <summary>Buscar no seu WhatsApp (grupos, conversas, agenda)</summary>
+      <p class="note">As <b>etiquetas</b> do campo acima também vão para quem vier daqui. Use uma etiqueta com o nome do grupo ou da campanha para achar essas pessoas depois. Quem vier das conversas fica marcado como "já conversou com você" e tem prioridade nas campanhas.</p>
       <div class="dlg-actions">
         <button id="btn-extract-chats" class="soft" type="button">Das conversas</button>
         <button id="btn-extract-contacts" class="soft" type="button">Da agenda</button>

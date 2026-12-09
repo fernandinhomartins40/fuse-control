@@ -408,6 +408,9 @@ app.put('/api/contacts/:id', (req, res) => {
   }
 });
 
+app.post('/api/tags/rename', (req, res) => {
+  try { res.json({ changed: store.renameTag(req.user.id, req.body?.from, req.body?.to) }); } catch (err) { res.status(400).json({ error: err.message }); }
+});
 // Ações em lote: etiquetas, colocar numa campanha, apagar.
 app.post('/api/contacts/bulk', (req, res) => {
   try {

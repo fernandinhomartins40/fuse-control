@@ -102,7 +102,25 @@ jobs:
             }
           })();
           JS
-          echo; echo "=== Arquivos de dados no container (sem as sessões do navegador) ==="
+          echo; echo "=== Páginas e Instagram ligado (só as com 'fuse' no nome aparecem com nome) ==="
+          docker exec -i "$C" node - <<'JS' || true
+          const db = new (require('better-sqlite3'))('/app/data/envios.db', { readonly: true });
+          (async () => {
+            if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'social_accounts'").get()) return;
+            const igIds = new Set(db.prepare("SELECT ext_id FROM social_accounts WHERE network = 'instagram'").all().map((r) => r.ext_id));
+            let sem = 0;
+            for (const p of db.prepare("SELECT ext_id, name, token FROM social_accounts WHERE network = 'facebook'").all()) {
+              const r = await (await fetch(`https://graph.facebook.com/v23.0/${p.ext_id}?fields=instagram_business_account{id,username},connected_instagram_account{id,username}&access_token=${p.token}`)).json();
+              const ib = r.instagram_business_account, ci = r.connected_instagram_account;
+              if (!ib) sem++;
+              if (/fuse/i.test(p.name || '')) console.log(` Página "${p.name}" | instagram_business_account: ${ib ? '@' + ib.username + (igIds.has(ib.id) ? ' (salvo no app)' : ' (NÃO salvo no app)') : 'nenhum'} | connected_instagram_account: ${ci ? '@' + ci.username : 'nenhum'}${r.error ? ' | erro ' + r.error.code + ': ' + r.error.message : ''}`);
+            }
+            console.log(` Páginas sem Instagram profissional ligado: ${sem}`);
+            const ig = db.prepare("SELECT username FROM social_accounts WHERE network = 'instagram'").all().map((r) => r.username || '');
+            console.log(' Instagram no app com "fuse" no nome:', ig.filter((u) => /fuse/i.test(u)).map((u) => '@' + u).join(', ') || 'nenhum');
+          })();
+          JS
+          echo; echo "=== Arquivos de dados no container (sem as sessões do navegador) ===\"
           docker exec "$C" sh -c 'cd /app/data && find . -path ./wa-sessions -prune -o -type f -printf "%TY-%Tm-%Td %10s %p\n" | sort' | head -60
           docker exec "$C" sh -c 'du -sh /app/data/wa-sessions/* 2>/dev/null'
           echo; echo "=== Outros bancos .db na VPS e volumes Docker ==="

@@ -26,7 +26,6 @@
         <button id="badge" class="status-chip" type="button" aria-haspopup="dialog" title="Conexão com o WhatsApp">...</button>
         <a href="#hoje" data-view="hoje">Painel</a>
         <a href="#campanhas" data-view="campanhas">Campanhas</a>
-        <a href="#agendamentos" data-view="agendamentos">Agendamentos</a>
         <a href="#contatos" data-view="contatos">Contatos</a>
         <a href="#verificar" data-view="verificar">Verificar números</a>
       </div>
@@ -37,6 +36,7 @@
       </div>
       <div class="nav-group">
         <p class="nav-title">Geral</p>
+        <a href="#agendamentos" data-view="agendamentos"><i class="fa-solid fa-calendar-days nav-ico" aria-hidden="true"></i>Agendamentos</a>
         <a href="#midias" data-view="midias"><i class="fa-solid fa-photo-film nav-ico" aria-hidden="true"></i>Mídias</a>
         <a href="#ajustes" data-view="ajustes"><i class="fa-solid fa-gear nav-ico" aria-hidden="true"></i>Ajustes</a>
         <a href="/guia.html" target="_blank" rel="noopener"><i class="fa-solid fa-book nav-ico" aria-hidden="true"></i>Guia</a>
@@ -205,7 +205,7 @@
     <section id="view-agendamentos" class="view" aria-labelledby="h-scheds" hidden>
       <div id="schedule-list-view">
         <div class="view-head">
-          <h1 id="h-scheds"><i class="fa-brands fa-whatsapp brand wa big" aria-hidden="true"></i>Agendamentos do WhatsApp</h1>
+          <h1 id="h-scheds">Agendamentos</h1>
           <div class="head-actions">
             <a class="btn soft" href="#midias">Biblioteca de mídia</a>
             <button id="btn-import" class="primary" type="button">Importar lote</button>
@@ -217,7 +217,13 @@
             <h2 id="h-posts">Programados por data</h2>
             <a class="link" href="/guia.html" target="_blank" rel="noopener">Como montar um lote</a>
           </div>
-          <p class="note">Cada envio tem dia e hora certos, com texto, fotos e vídeos. Crie em lote por arquivo, pela API ou pela IA (MCP).</p>
+          <p class="note">Tudo o que está programado no WhatsApp, no Instagram (posts, Reels e Stories) e no Facebook. Os próximos podem ser editados.</p>
+          <div class="tabs net-tabs" id="post-nets" role="tablist" aria-label="Canal">
+            <button data-net="" class="active" role="tab"><i class="fa-solid fa-layer-group" aria-hidden="true"></i> Todos</button>
+            <button data-net="wa" role="tab"><i class="fa-brands fa-whatsapp brand wa" aria-hidden="true"></i> WhatsApp</button>
+            <button data-net="ig" role="tab"><i class="fa-brands fa-instagram brand ig" aria-hidden="true"></i> Instagram</button>
+            <button data-net="fb" role="tab"><i class="fa-brands fa-facebook brand fb" aria-hidden="true"></i> Facebook</button>
+          </div>
           <div class="list-tools">
             <div class="tabs" id="post-tabs" role="tablist" aria-label="Filtrar programados">
               <button data-status="pending" class="active" role="tab">Próximos</button>
@@ -227,6 +233,13 @@
             </div>
             <label for="post-batch" class="sr-only">Lote</label>
             <select id="post-batch"><option value="">Todos os lotes</option></select>
+            <label for="post-kind" class="sr-only">Tipo de post</label>
+            <select id="post-kind">
+              <option value="">Todos os tipos</option>
+              <option value="feed">Post no feed (foto, carrossel, texto)</option>
+              <option value="reels">Reels e vídeos</option>
+              <option value="story">Stories</option>
+            </select>
           </div>
           <div id="posts" class="posts"></div>
           <div class="dlg-actions" id="batch-actions" hidden>
@@ -234,12 +247,14 @@
           </div>
         </section>
 
+        <div id="recurrent-block">
         <div class="view-head sub-head">
-          <h2>Recorrentes</h2>
+          <h2><i class="fa-brands fa-whatsapp brand wa" aria-hidden="true"></i> Recorrentes do WhatsApp</h2>
           <button id="btn-new-schedule" class="soft" type="button">Novo recorrente</button>
         </div>
         <p class="lead">Saem todo dia (ou nos dias escolhidos) no mesmo horário, pegando o próximo conteúdo da lista. Ex.: questões às 8h e respostas às 20h.</p>
         <div id="schedules" class="cards"></div>
+        </div>
       </div>
 
       <div id="schedule-editor" hidden>
@@ -628,6 +643,27 @@
       </form>
       <p id="import-result" class="note" aria-live="polite"></p>
     </details>
+  </dialog>
+
+  <dialog id="dlg-edit-post" class="wide" aria-labelledby="h-edit-post">
+    <form id="form-edit-post">
+      <div class="dlg-head">
+        <h2 id="h-edit-post">Editar programado</h2>
+        <button type="button" class="close" data-close aria-label="Fechar">✕</button>
+      </div>
+      <p id="ep-where" class="note"></p>
+      <label for="ep-when">Dia e hora</label>
+      <input id="ep-when" type="datetime-local" required>
+      <h3 class="sub">Fotos e vídeos <span class="opt">na ordem em que saem</span></h3>
+      <ul id="ep-media" class="compose-media"></ul>
+      <div class="image-actions left"><button id="ep-lib" class="soft" type="button">Escolher da biblioteca</button></div>
+      <div class="section-head spaced"><label for="ep-text" class="sub flat">Texto ou legenda</label><span id="ep-count" class="note"></span></div>
+      <textarea id="ep-text" rows="7"></textarea>
+      <div class="dlg-actions">
+        <button type="button" class="quiet" data-close>Fechar sem salvar</button>
+        <button class="primary" type="submit">Salvar alterações</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="dlg-ask" aria-labelledby="h-ask">

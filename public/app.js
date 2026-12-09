@@ -101,7 +101,7 @@ function route() {
   if (view === 'instagram' || view === 'facebook') loadNet(view === 'instagram' ? 'ig' : 'fb');
   if (view === 'hoje') loadDashboard();
   if (view === 'campanhas') { closeCampaign(); loadCampaigns(); }
-  if (view === 'agendamentos') { closeSchedule(); loadSchedules(); loadPosts(); }
+  if (view === 'agendamentos') { postNet = ['wa', 'ig', 'fb'].includes(arg) ? arg : ''; closeSchedule(); loadSchedules(); loadPosts(); }
   if (view === 'midias') loadMediaPage(arg ? Number(arg) : null);
   if (view === 'contatos') loadContacts();
   if (view === 'verificar') loadVerify();
@@ -995,6 +995,9 @@ $('btn-sched-delete').onclick = async () => {
 
 // ---- Programados por data: cada envio mostrado como vai chegar no WhatsApp ----
 let postFilter = 'pending';
+let postNet = '';
+// Tipo do post de rede (para o filtro): story, reels (vídeo) ou feed (foto, carrossel, texto). WhatsApp não tem tipo.
+const postKindOf = (p) => (!String(p.target || '').match(/^(ig|fb):/) ? '' : p.format === 'story' ? 'story' : p.media[0]?.kind === 'video' ? 'reels' : 'feed');
 const KIND_LABEL = { image: 'Foto', video: 'Vídeo', audio: 'Áudio', document: 'Documento' };
 const POST_LABEL = { pending: 'Programado', sent: 'Enviado', failed: 'Não saiu', canceled: 'Cancelado' };
 const fmtSize = (b) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
@@ -1045,7 +1048,7 @@ function postCard(p) {
   </article>`;
 }
 function postActions(p) {
-  return `${p.status === 'pending' ? `<button class="soft" data-send-post="${p.id}">${p.target?.includes(':') ? 'Publicar agora' : 'Enviar agora'}</button><button class="quiet danger" data-cancel-post="${p.id}">Cancelar</button>` : ''}
+  return `${p.status === 'pending' ? `<button class="soft" data-edit-post="${p.id}"><i class="fa-solid fa-pen" aria-hidden="true"></i> Editar</button><button class="soft" data-send-post="${p.id}">${p.target?.includes(':') ? 'Publicar agora' : 'Enviar agora'}</button><button class="quiet danger" data-cancel-post="${p.id}">Cancelar</button>` : ''}
       ${p.status === 'failed' || p.status === 'canceled' ? `<button class="quiet" data-retry-post="${p.id}">Programar de novo</button>` : ''}`;
 }
 // Post de rede social: como vai aparecer no feed (mídia em cima, legenda embaixo).
@@ -1074,15 +1077,20 @@ function socialCard(p, net) {
 }
 async function loadPosts() {
   const batch = $('post-batch').value;
-  const [{ posts }, { batches }] = await Promise.all([
-    api(`/api/posts?rede=wa&status=${postFilter}${batch ? '&lote=' + encodeURIComponent(batch) : ''}`),
+  let [{ posts }, { batches }] = await Promise.all([
+    api(`/api/posts?status=${postFilter}${postNet ? '&rede=' + postNet : ''}${batch ? '&lote=' + encodeURIComponent(batch) : ''}`),
     api('/api/posts/batches'),
   ]);
   $('post-batch').innerHTML = '<option value="">Todos os lotes</option>' + batches.map((b) => `<option value="${esc(b.batch)}">${esc(b.batch)} (${b.pending} próximos, ${b.sent} enviados${b.failed ? `, ${b.failed} falhas` : ''})</option>`).join('');
   $('post-batch').value = batches.some((b) => b.batch === batch) ? batch : '';
   $('batch-actions').hidden = !($('post-batch').value && postFilter === 'pending' && posts.length);
+  document.querySelectorAll('#post-nets button').forEach((x) => x.classList.toggle('active', x.dataset.net === postNet));
+  $('post-kind').hidden = postNet === 'wa';
+  $('recurrent-block').hidden = postNet === 'ig' || postNet === 'fb';
+  const kind = postNet === 'wa' ? '' : $('post-kind').value;
+  if (kind) posts = posts.filter((p) => postKindOf(p) === kind);
   if (!posts.length) {
-    $('posts').innerHTML = `<p class="empty">${postFilter === 'pending' ? 'Nada programado. Use "Importar lote" ou peça para a IA agendar.' : 'Nada aqui.'}</p>`;
+    $('posts').innerHTML = `<p class="empty">${postFilter === 'pending' ? 'Nada programado aqui. Programe pelas páginas Instagram e Facebook, por "Importar lote" ou peça para a IA.' : 'Nada aqui.'}</p>`;
     return;
   }
   const byDay = new Map();
@@ -1101,9 +1109,19 @@ $('post-tabs').onclick = (e) => {
   loadPosts();
 };
 $('post-batch').onchange = loadPosts;
+$('post-kind').onchange = loadPosts;
+$('post-nets').onclick = (e) => {
+  const b = e.target.closest('button[data-net]');
+  if (!b) return;
+  postNet = b.dataset.net;
+  history.replaceState(null, '', '#agendamentos' + (postNet ? '/' + postNet : ''));
+  loadPosts();
+};
 $('posts').onclick = (e) => onPostClick(e, loadPosts);
 // Botões dos cartões de programados (WhatsApp e redes): publicar/enviar agora, cancelar, programar de novo.
 async function onPostClick(e, reload) {
+  const ed = e.target.closest('[data-edit-post]');
+  if (ed) return editPost(Number(ed.dataset.editPost), reload);
   const sendNow = e.target.closest('[data-send-post]');
   if (sendNow) {
     const label = sendNow.textContent;
@@ -1130,6 +1148,74 @@ async function onPostClick(e, reload) {
     reload();
   }
 }
+// Escolher da biblioteca (busca por nome ou pasta). Devolve as mídias marcadas.
+async function pickLibrary(keep = () => true, skip = []) {
+  const { media: all } = await api('/api/media');
+  const opts = all.filter((m) => keep(m) && !skip.includes(m.id));
+  if (!opts.length) { toast(all.length ? 'Não há outras mídias que sirvam aqui na biblioteca' : 'A biblioteca está vazia', true); return []; }
+  const pending = ask('Escolher da biblioteca', `<input type="search" id="pick-search" placeholder="Buscar pelo nome ou pasta" autocomplete="off">
+    <div class="pick-grid">${opts.map((m) => `<label class="pick" data-name="${esc((m.name + ' ' + (m.folder || '')).toLowerCase())}"><input type="checkbox" name="media" value="${m.id}"><span class="cm-thumb ${m.kind}">${mediaThumb(m)}</span><small>${esc(m.name)}${m.folder ? `<br><i class="fa-solid fa-folder" aria-hidden="true"></i> ${esc(m.folder)}` : ''}</small></label>`).join('')}</div>`, 'Incluir');
+  $('pick-search').oninput = (ev) => {
+    const q = ev.target.value.trim().toLowerCase();
+    document.querySelectorAll('#ask-body .pick').forEach((el) => (el.hidden = q && !el.dataset.name.includes(q)));
+  };
+  const r = await pending;
+  return r ? r.all('media').map((id) => opts.find((m) => m.id === Number(id))) : [];
+}
+
+// Editar um programado (qualquer canal): dia e hora, mídias e texto. O servidor confere as regras da rede.
+const editState = { post: null, media: [], reload: null };
+async function editPost(id, reload) {
+  const { posts: all } = await api('/api/posts?status=pending');
+  const p = all.find((x) => x.id === id);
+  if (!p) { toast('Este programado já saiu ou foi cancelado', true); return reload(); }
+  const net = (String(p.target).match(/^(ig|fb):/) || [])[1];
+  Object.assign(editState, { post: p, media: [...p.media], reload, net });
+  const kind = { story: 'Story', reels: net === 'ig' ? 'Reels' : 'Vídeo', feed: 'Post' }[postKindOf(p)];
+  $('ep-where').innerHTML = `${net ? `<i class="fa-brands ${net === 'ig' ? 'fa-instagram brand ig' : 'fa-facebook brand fb'}" aria-hidden="true"></i> ${esc(NET[net])} · ${esc(kind)}` : '<i class="fa-brands fa-whatsapp brand wa" aria-hidden="true"></i> WhatsApp'} · <b>${esc(String(p.target_name || p.target).replace(/ \((Instagram|Facebook)\)$/, ''))}</b>`;
+  $('ep-when').value = p.send_at.replace(' ', 'T');
+  $('ep-text').value = p.text;
+  $('ep-text').maxLength = net === 'ig' ? 2200 : 4000;
+  renderEditMedia();
+  $('dlg-edit-post').showModal();
+}
+function renderEditMedia() {
+  const list = editState.media;
+  $('ep-media').innerHTML = list.length ? list.map((m, i) => `<li><span class="cm-thumb ${m.kind}">${mediaThumb(m)}</span><span class="cm-name"><b>${esc(m.name)}</b><small>${esc(KIND_LABEL[m.kind])} · ${fmtSize(m.size)}</small></span>
+    ${i ? `<button type="button" class="quiet" data-mv="up" data-i="${i}" aria-label="Subir ${esc(m.name)}"><i class="fa-solid fa-arrow-up" aria-hidden="true"></i></button>` : ''}<button type="button" class="quiet danger" data-mv="x" data-i="${i}" aria-label="Tirar ${esc(m.name)}">Tirar</button></li>`).join('')
+    : '<li class="empty-line">Sem mídia.</li>';
+  $('ep-count').textContent = `${$('ep-text').value.length} / ${$('ep-text').maxLength}`;
+}
+$('ep-text').oninput = () => ($('ep-count').textContent = `${$('ep-text').value.length} / ${$('ep-text').maxLength}`);
+$('ep-media').onclick = (e) => {
+  const b = e.target.closest('[data-mv]');
+  if (!b) return;
+  const i = Number(b.dataset.i);
+  const list = editState.media;
+  if (b.dataset.mv === 'x') list.splice(i, 1);
+  else [list[i - 1], list[i]] = [list[i], list[i - 1]];
+  renderEditMedia();
+};
+$('ep-lib').onclick = async () => {
+  const social = !!editState.net;
+  const picked = await pickLibrary((m) => !social || m.kind === 'image' || m.kind === 'video', editState.media.map((m) => m.id));
+  editState.media.push(...picked);
+  renderEditMedia();
+};
+$('form-edit-post').onsubmit = async (e) => {
+  e.preventDefault();
+  const { post, net } = editState;
+  const text = $('ep-text').value;
+  const why = net && netWhy(net, editState.media, post.format, text);
+  if (why) return toast(why, true);
+  try {
+    await send('/api/posts/' + post.id, 'PATCH', { texto: text, quando: $('ep-when').value.replace('T', ' '), midias: editState.media.map((m) => '#' + m.id) });
+    $('dlg-edit-post').close();
+    toast('Alterações salvas');
+    editState.reload();
+  } catch (err) { toast(err.message, true); }
+};
+
 $('btn-cancel-batch').onclick = async () => {
   const batch = $('post-batch').value;
   if (!(await confirmBox('Cancelar lote', `Cancelar todos os próximos envios do lote "${batch}"? Os já enviados ficam no histórico.`, 'Cancelar lote'))) return;
@@ -1643,7 +1729,7 @@ function buildNet(n) {
         <p class="note">Escolha uma foto da biblioteca. Capa: 1640×624. Foto de perfil: quadrada, a partir de 320×320.</p>
       </section>` : ''}
       <section class="card" aria-labelledby="h-net-posts-${n}">
-        <div class="section-head"><h2 id="h-net-posts-${n}">Posts</h2>
+        <div class="section-head"><h2 id="h-net-posts-${n}">Posts</h2><a class="link" href="#agendamentos/${n}">Abrir em Agendamentos</a>
           <div class="tabs" data-tabs role="tablist" aria-label="Filtrar posts">
             <button data-status="pending" class="active" role="tab">Próximos</button><button data-status="sent" role="tab">Publicados</button><button data-status="failed" role="tab">Falhas</button><button data-status="canceled" role="tab">Cancelados</button>
           </div></div>
@@ -1671,18 +1757,7 @@ function buildNet(n) {
     renderNetPreview(n);
   });
   q('[data-lib]').onclick = async () => {
-    const { media: all } = await api('/api/media');
-    const opts = all.filter((m) => (m.kind === 'image' || m.kind === 'video') && !st.media.some((x) => x.id === m.id));
-    if (!opts.length) return toast(all.length ? 'Não há outras fotos ou vídeos na biblioteca' : 'A biblioteca está vazia: use "Enviar arquivo"', true);
-    const pending = ask('Escolher da biblioteca', `<input type="search" id="pick-search" placeholder="Buscar pelo nome" autocomplete="off">
-      <div class="pick-grid">${opts.map((m) => `<label class="pick" data-name="${esc(m.name.toLowerCase())}"><input type="checkbox" name="media" value="${m.id}"><span class="cm-thumb ${m.kind}">${mediaThumb(m)}</span><small>${esc(m.name)}</small></label>`).join('')}</div>`, 'Incluir');
-    $('pick-search').oninput = (ev) => {
-      const s2 = ev.target.value.trim().toLowerCase();
-      document.querySelectorAll('#ask-body .pick').forEach((el) => (el.hidden = s2 && !el.dataset.name.includes(s2)));
-    };
-    const r = await pending;
-    if (!r) return;
-    for (const id of r.all('media').map(Number)) st.media.push(opts.find((m) => m.id === id));
+    st.media.push(...(await pickLibrary((m) => m.kind === 'image' || m.kind === 'video', st.media.map((m) => m.id))));
     renderNetMedia(n);
   };
   q('[data-upload]').onclick = () => q('[data-file]').click();

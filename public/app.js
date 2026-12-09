@@ -3286,7 +3286,7 @@ function renderCreds() {
   $('st-claude-off').hidden = !c.claude.ok;
   $('st-codex-off').hidden = !c.codex.ok;
   $('st-claude-login').textContent = c.claude.ok ? 'Entrar de novo' : 'Entrar com Claude';
-  $('st-codex-login').textContent = c.codex.ok ? 'Entrar de novo (código)' : 'Entrar com código';
+  $('st-codex-file').innerHTML = `<i class="fa-solid fa-upload" aria-hidden="true"></i> ${c.codex.ok ? 'Enviar login de novo' : 'Enviar login do computador'}`;
   if (!c.claude.ok) $('st-claude-usage').innerHTML = '';
   if (!c.codex.ok) $('st-codex-usage').innerHTML = '';
   const miss = ['claude', 'codex'].filter((k) => !c.installed[k]);
@@ -3340,6 +3340,22 @@ function renderDevice(r) {
   box.innerHTML = `<ol class="steps"><li>Abra <a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a> (pode ser no celular).</li><li>Entre na sua conta do ChatGPT.</li><li>Digite este código:<div class="st-code">${esc(r.code)}</div></li><li>Esta tela confirma sozinha quando terminar.</li></ol><p class="note">A página não pediu código? A sua conta precisa da <b>autorização por código de dispositivo</b> ligada (ChatGPT &gt; Configurações &gt; Segurança). Ou use <b>Entrar pelo navegador</b>.</p>`;
   codexPoll = setTimeout(async () => renderDevice(await api('/api/studio/codex-login').catch(() => ({ done: true, text: 'falha ao consultar' }))), 3000);
 }
+$('st-codex-file').onclick = () => $('st-codex-file-input').click();
+$('st-codex-file-input').onchange = async (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  const fd = new FormData();
+  fd.append('file', f);
+  $('st-codex-file').disabled = true;
+  try {
+    const r = await send('/api/studio/codex-auth', 'POST', fd);
+    $('st-codex-device').hidden = true;
+    $('st-codex-flow').hidden = true;
+    toast(`Codex conectado${r.email ? ': ' + r.email : ''}`);
+    afterLogin();
+  } catch (err) { toast(err.message, true); } finally { $('st-codex-file').disabled = false; }
+};
 $('st-codex-browser').onclick = async () => {
   clearTimeout(codexPoll);
   $('st-codex-device').hidden = true;

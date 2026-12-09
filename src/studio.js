@@ -220,6 +220,22 @@ async function codexLogin(uid, mode = 'codigo') {
   s.login = { mode: 'codigo', url: r.verificationUrl, code: r.userCode, done: false, ok: false };
   return s.login;
 }
+// Login feito no seu computador (como o Fuse Open Photo: o navegador e o Codex na mesma máquina) e enviado para cá:
+// o arquivo auth.json do Codex. É o jeito que a OpenAI indica para servidores sem navegador.
+async function codexImportAuth(uid, text) {
+  assertOwner(uid);
+  let auth;
+  try { auth = JSON.parse(String(text || '')); } catch { throw new Error('Esse arquivo não é o auth.json do Codex (não é JSON).'); }
+  if (!auth?.tokens?.refresh_token || !auth?.tokens?.access_token) throw new Error('Esse arquivo não tem o login do ChatGPT. Envie o auth.json de uma pasta do Codex em que você já entrou.');
+  const old = servers.get(uid);
+  if (old && !old.dead) { old.child.kill('SIGTERM'); await waitFor(() => old.dead, 5000); }
+  const file = path.join(codexHome(uid), 'auth.json');
+  fs.writeFileSync(file, JSON.stringify(auth, null, 2), { mode: 0o600 });
+  usageCache.delete(uid);
+  const a = await (await codexServer(uid)).req('account/read', {});
+  if (!a.account) throw new Error('O Codex não aceitou esse login (pode ter expirado). Entre de novo no Codex do computador e envie o arquivo outra vez.');
+  return { ok: true, email: a.account.email || null, plan: a.account.planType || null };
+}
 async function codexLoginCallback(uid, pasted) {
   assertOwner(uid);
   const s = servers.get(uid);
@@ -707,7 +723,7 @@ function stop(uid, chatId) {
 }
 
 module.exports = {
-  ROLES, ENGINES, isOwner, credsOut, claudeLoginStart, claudeLoginCode, claudeLogout, codexLogin, codexLoginCallback, codexLoginStatus, codexLogout,
+  ROLES, ENGINES, isOwner, credsOut, claudeLoginStart, claudeLoginCode, claudeLogout, codexLogin, codexLoginCallback, codexImportAuth, codexLoginStatus, codexLogout,
   usage, claudeLimits, codexLimits, models, AGENT_KEY_NAME,
   brands, brand, brandOut, saveBrand, removeBrand, addAssets, removeAsset, guideText,
   chats, createChat, setChatModel, removeChat, messages, sendMessage, stop,

@@ -485,7 +485,18 @@
             <section class="sx-acc">
               <h3><i class="fa-solid fa-terminal" aria-hidden="true"></i> Codex <span id="st-codex-state" class="pill"></span></h3>
               <div id="st-codex-usage" class="sx-usage"></div>
-              <div class="row"><button id="st-codex-login" class="primary" type="button">Entrar com código</button><button id="st-codex-browser" class="soft" type="button">Entrar pelo navegador</button><button id="st-codex-off" class="quiet danger" type="button">Sair da conta</button></div>
+              <div class="row"><button id="st-codex-file" class="primary" type="button"><i class="fa-solid fa-upload" aria-hidden="true"></i> Enviar login do computador</button><button id="st-codex-off" class="quiet danger" type="button">Sair da conta</button></div>
+              <input id="st-codex-file-input" type="file" accept=".json,application/json" hidden>
+              <details class="st-codex-help">
+                <summary>Como enviar o login do computador</summary>
+                <ol class="steps">
+                  <li>O Codex já está entrado no seu computador (extensão do VS Code ou Fuse Open Photo).</li>
+                  <li>Clique em <b>Enviar login do computador</b>. Na janela de escolher arquivo, cole na barra de endereço uma destas pastas e aperte Enter:<br><code>%USERPROFILE%.codex</code> (VS Code) ou <code>%APPDATA%Fuse Open Photocodex-home</code></li>
+                  <li>Escolha o arquivo <b>auth.json</b>. O ZapFuse confirma a conta na hora.</li>
+                </ol>
+                <p class="note">O arquivo vai direto para a VPS e não fica salvo em Mídias. Se um dia o Codex do Estúdio sair da conta, envie de novo.</p>
+              </details>
+              <div class="row st-codex-alt"><span class="note">Outras formas:</span><button id="st-codex-login" class="quiet" type="button">Entrar com código</button><button id="st-codex-browser" class="quiet" type="button">Entrar pelo navegador</button></div>
               <div id="st-codex-device" class="st-device" hidden></div>
               <div id="st-codex-flow" class="st-device" hidden>
                 <ol class="steps">

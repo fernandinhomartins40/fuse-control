@@ -321,6 +321,14 @@
         <ul id="upload-queue" class="upload-queue"></ul>
       </div>
 
+      <nav class="media-folders" aria-label="Pastas">
+        <ul id="media-folders"></ul>
+        <div id="folder-actions" class="folder-actions" hidden>
+          <button id="btn-folder-rename" class="quiet" type="button"><i class="fa-solid fa-pen" aria-hidden="true"></i> Renomear pasta</button>
+          <button id="btn-folder-undo" class="quiet danger" type="button"><i class="fa-solid fa-folder-minus" aria-hidden="true"></i> Desfazer pasta</button>
+        </div>
+      </nav>
+
       <div class="media-tools">
         <label for="media-search" class="sr-only">Buscar mídia</label>
         <input id="media-search" type="search" placeholder="Buscar pelo nome" autocomplete="off">
@@ -351,7 +359,9 @@
 
       <div id="media-bulk" class="batch-bar" hidden>
         <span><b id="media-selected">0</b> marcada(s)</span>
+        <button id="btn-media-all" class="quiet" type="button">Marcar todas as visíveis</button>
         <button id="btn-media-clear-sel" class="quiet" type="button">Desmarcar</button>
+        <button id="btn-media-move" class="soft" type="button"><i class="fa-solid fa-folder-open" aria-hidden="true"></i> Mover para pasta</button>
         <button id="btn-media-del-sel" class="soft danger" type="button">Apagar marcadas</button>
       </div>
 

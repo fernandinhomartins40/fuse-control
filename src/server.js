@@ -528,16 +528,36 @@ app.get('/api/media', (req, res) => {
     const next = posts.find((p) => p.status === 'pending');
     return { ...media.out(m), posts, pending: posts.filter((p) => p.status === 'pending').length, sent: posts.filter((p) => p.status === 'sent').length, failed: posts.filter((p) => p.status === 'failed').length, next: next?.send_at || null, batches: [...new Set(posts.map((p) => p.batch).filter(Boolean))] };
   });
-  res.json({ media: list, totalSize: list.reduce((a, m) => a + m.size, 0), accept: media.ACCEPT });
+  res.json({ media: list, folders: media.folders(uid), totalSize: list.reduce((a, m) => a + m.size, 0), accept: media.ACCEPT });
 });
 app.patch('/api/media/:id', (req, res) => {
-  try { res.json(media.out(media.rename(req.user.id, Number(req.params.id), req.body?.name))); } catch (err) { res.status(400).json({ error: err.message }); }
+  try {
+    const uid = req.user.id, id = Number(req.params.id);
+    if (!media.get(uid, id)) return res.status(404).json({ error: 'Mídia não encontrada' });
+    if (req.body?.folder !== undefined) media.move(uid, [id], req.body.folder);
+    res.json(media.out(req.body?.name !== undefined ? media.rename(uid, id, req.body.name) : media.get(uid, id)));
+  } catch (err) { res.status(400).json({ error: err.message }); }
+});
+// Pastas: mover várias mídias de uma vez e renomear/desfazer uma pasta (nome vazio = sem pasta).
+app.post('/api/media/move', (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(Number).filter(Number.isInteger) : [];
+  if (!ids.length) return res.status(400).json({ error: 'Marque ao menos uma mídia' });
+  res.json(media.move(req.user.id, ids, req.body.folder));
+});
+app.post('/api/media/folders/rename', (req, res) => {
+  try { res.json(media.renameFolder(req.user.id, req.body?.from, req.body?.to)); } catch (err) { res.status(400).json({ error: err.message }); }
 });
 app.post('/api/media', mediaUpload.array('files', 60), (req, res) => {
   const { saved, errors } = saveUploads(req);
+  if (req.body?.folder) for (const m of saved.values()) { media.move(req.user.id, [m.id], req.body.folder); m.folder = media.cleanFolder(req.body.folder); }
   res.status(saved.size || !errors.length ? 200 : 400).json({ media: [...saved.values()].map(media.out), errors, error: errors.length && !saved.size ? errors[0] : undefined });
 });
-app.post('/api/media/url', wrap(async (req, res) => res.json(media.out(await media.addFromUrl(req.user.id, req.body?.url, req.body?.nome || req.body?.name)))));
+app.post('/api/media/url', wrap(async (req, res) => {
+  const m = await media.addFromUrl(req.user.id, req.body?.url, req.body?.nome || req.body?.name);
+  const folder = req.body?.pasta ?? req.body?.folder;
+  if (folder) media.move(req.user.id, [m.id], folder);
+  res.json(media.out(media.get(req.user.id, m.id)));
+}));
 app.get('/api/media/:id/file', (req, res) => {
   const m = media.get(req.user.id, Number(req.params.id));
   if (!m) return res.status(404).end();

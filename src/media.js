@@ -23,6 +23,8 @@ sql.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_media_user_name ON media(user_id, name);
 `);
+// Pasta da mídia ('' = sem pasta). As pastas existem enquanto têm algum arquivo.
+if (!sql.prepare('PRAGMA table_info(media)').all().some((c) => c.name === 'folder')) sql.exec("ALTER TABLE media ADD COLUMN folder TEXT NOT NULL DEFAULT ''");
 
 const EXT = {
   '.jpg': ['image', 'image/jpeg'], '.jpeg': ['image', 'image/jpeg'], '.png': ['image', 'image/png'], '.webp': ['image', 'image/webp'], '.gif': ['image', 'image/gif'],
@@ -162,6 +164,28 @@ function rename(userId, id, name) {
   return get(userId, id);
 }
 
-const out = (m) => m && { id: m.id, name: m.name, kind: m.kind, mime: m.mime, size: m.size, created_at: m.created_at, url: `/api/media/${m.id}/file` };
+// Nome de pasta: sem caracteres de controle, espaços simples, até 80 caracteres ('' = sem pasta).
+const cleanFolder = (f) => String(f ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
 
-module.exports = { usage, rename, MAX_BYTES, ACCEPT, typeOf, addUploaded, addBuffer, addFromUrl, get, list, fullPath, findByRef, remove, out, userDir };
+function move(userId, ids, folder) {
+  folder = cleanFolder(folder);
+  const up = sql.prepare('UPDATE media SET folder = ? WHERE id = ? AND user_id = ?');
+  let n = 0;
+  sql.transaction(() => { for (const id of ids) n += up.run(folder, Number(id), userId).changes; })();
+  return { movidas: n, pasta: folder };
+}
+
+const folders = (userId) => sql.prepare("SELECT folder AS name, COUNT(*) AS count, SUM(size) AS size FROM media WHERE user_id = ? GROUP BY folder ORDER BY folder = '', folder COLLATE NOCASE").all(userId);
+
+// Renomeia a pasta (todas as mídias dela vão junto). Nome vazio desfaz a pasta: os arquivos ficam "sem pasta".
+function renameFolder(userId, from, to) {
+  from = cleanFolder(from);
+  if (!from) throw new Error('Informe a pasta');
+  const r = sql.prepare('UPDATE media SET folder = ? WHERE user_id = ? AND folder = ? COLLATE NOCASE').run(cleanFolder(to), userId, from);
+  if (!r.changes) throw new Error(`Pasta "${from}" não encontrada`);
+  return { movidas: r.changes, pasta: cleanFolder(to) };
+}
+
+const out = (m) => m && { id: m.id, name: m.name, folder: m.folder || '', kind: m.kind, mime: m.mime, size: m.size, created_at: m.created_at, url: `/api/media/${m.id}/file` };
+
+module.exports = { cleanFolder, move, folders, renameFolder, usage, rename, MAX_BYTES, ACCEPT, typeOf, addUploaded, addBuffer, addFromUrl, get, list, fullPath, findByRef, remove, out, userDir };

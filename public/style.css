@@ -447,6 +447,23 @@ a.btn.soft:hover { background: #dfe2ef; }
 .upload-queue li.done .bar span { background: var(--mint); width: 100% !important; }
 .upload-queue li.fail small { color: var(--rose); font-weight: 700; }
 .upload-queue li.fail .bar span { background: var(--rose); }
+.media-folders { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 14px; }
+.media-folders ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.folder { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 14px; border-radius: var(--r-sm); background: var(--surface); border: 1.5px solid var(--line); font-weight: 700; max-width: 260px; }
+.folder span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder i { color: var(--sun-deep); }
+.folder .fa-layer-group, .folder .fa-inbox { color: var(--ink-2); }
+.folder small { color: var(--ink-2); font-weight: 400; font-size: .8125rem; }
+.folder:hover { border-color: #c5c8dc; }
+.folder.active { background: var(--ink); border-color: var(--ink); color: #fff; }
+.folder.active i, .folder.active small { color: #fff; }
+.folder.add { border-style: dashed; color: var(--ink-2); background: transparent; }
+.folder.drop { border-color: var(--lilac); background: var(--lilac-soft); box-shadow: 0 0 0 3px var(--lilac-soft); }
+.folder-actions { display: flex; gap: 4px; }
+.folder-actions button { min-height: 36px; padding: 4px 10px; font-size: .875rem; }
+.m-info small.m-folder { display: flex; gap: 6px; align-items: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.m-folder i { color: var(--sun-deep); }
+.m-card[draggable=true] { cursor: grab; }
 .media-tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
 .media-tools input[type=search] { flex: 1 1 220px; max-width: 320px; padding: 10px 14px; border-radius: 999px; }
 .media-tools select { width: auto; flex: 0 1 200px; min-width: 0; padding: 10px 14px; border-radius: 999px; }

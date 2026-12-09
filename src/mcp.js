@@ -20,7 +20,8 @@ Fluxo típico para conteúdo do dia (ex.: questões às 8h e respostas às 20h):
 (texto, midias, publico) -> ativar com status_campanha -> envio_automatico ligado=true. Horários de Brasília, "AAAA-MM-DD HH:MM".
 Para redes sociais: listar_redes -> subir mídias -> agendar_lote com "rede": "instagram" e/ou "facebook" (ou "redes": [...]),
 "formato": "story" para story do Instagram; vídeo vira Reels. Instagram só aceita foto JPG e vídeo MP4/MOV e precisa de mídia.
-Mídias são citadas pelo nome do arquivo na biblioteca ou por "#id". Comece por painel para ver o estado. Não é para envio em massa a desconhecidos.`;
+Mídias são citadas pelo nome do arquivo na biblioteca ou por "#id". Mantenha a biblioteca organizada em pastas: ao subir, passe "pasta"
+(ex.: "Instagram - Reels", "Aulas de março"); para arrumar o que já existe, listar_pastas + listar_midias -> mover_midias / renomear_pasta. Comece por painel para ver o estado. Não é para envio em massa a desconhecidos.`;
 
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const str = (description) => ({ type: 'string', ...(description && { description }) });
@@ -49,9 +50,12 @@ const TOOLS = [
   { name: 'listar_redes', description: 'Contas do Instagram e Páginas do Facebook conectadas (para usar em "rede"/"conta" no agendar_lote).', inputSchema: obj({}) },
   { name: 'guia_formato', description: 'Formato completo do lote de envios programados, com exemplo.', inputSchema: obj({}) },
   // mídias
-  { name: 'listar_midias', description: 'Biblioteca de mídia, com onde cada arquivo é usado.', inputSchema: obj({ busca: str('Parte do nome'), tipo: { type: 'string', enum: ['image', 'video', 'audio', 'document'] } }) },
-  { name: 'subir_midia_por_link', description: 'Baixa um arquivo público (até 100 MB) para a biblioteca. Devolve o nome a usar.', inputSchema: obj({ url: str(), nome: str('Nome com extensão, ex.: aula-03.mp4') }, ['url']) },
-  { name: 'subir_midia_base64', description: 'Guarda um arquivo pequeno (até 8 MB) enviado em base64. Para arquivos locais maiores, use a API POST /api/media (multipart) com a mesma chave.', inputSchema: obj({ nome: str('Nome com extensão'), base64: str() }, ['nome', 'base64']) },
+  { name: 'listar_midias', description: 'Biblioteca de mídia, com a pasta e onde cada arquivo é usado.', inputSchema: obj({ busca: str('Parte do nome'), tipo: { type: 'string', enum: ['image', 'video', 'audio', 'document'] }, pasta: str('Só desta pasta; "" = só as sem pasta') }) },
+  { name: 'listar_pastas', description: 'Pastas da biblioteca de mídia, com quantos arquivos cada uma tem ("" = sem pasta).', inputSchema: obj({}) },
+  { name: 'mover_midias', description: 'Organiza: põe mídias numa pasta (cria a pasta se não existe). pasta "" tira da pasta. Use nomes claros, ex.: "Instagram - Reels", "Aulas de março", "Campanha Natal".', inputSchema: obj({ midias: arr(str(), 'Nomes ou "#id"'), pasta: str() }, ['midias', 'pasta']) },
+  { name: 'renomear_pasta', description: 'Renomeia uma pasta (os arquivos vão junto). nome "" desfaz a pasta: os arquivos ficam sem pasta, nada é apagado.', inputSchema: obj({ pasta: str(), nome: str() }, ['pasta', 'nome']) },
+  { name: 'subir_midia_por_link', description: 'Baixa um arquivo público (até 100 MB) para a biblioteca. Devolve o nome a usar.', inputSchema: obj({ url: str(), nome: str('Nome com extensão, ex.: aula-03.mp4'), pasta: str('Pasta onde guardar (opcional)') }, ['url']) },
+  { name: 'subir_midia_base64', description: 'Guarda um arquivo pequeno (até 8 MB) enviado em base64. Para arquivos locais maiores, use a API POST /api/media (multipart) com a mesma chave.', inputSchema: obj({ nome: str('Nome com extensão'), base64: str(), pasta: str('Pasta onde guardar (opcional)') }, ['nome', 'base64']) },
   { name: 'renomear_midia', description: 'Renomeia uma mídia (mantém a extensão).', inputSchema: obj({ midia: str('Nome ou "#id"'), nome: str() }, ['midia', 'nome']) },
   { name: 'apagar_midia', description: 'Apaga uma mídia que não está em envio programado pendente.', inputSchema: obj({ midia: str('Nome ou "#id"') }, ['midia']) },
   // programados por data
@@ -212,15 +216,25 @@ async function callTool(user, name, a = {}) {
     case 'listar_midias': {
       const q = String(a.busca || '').toLowerCase();
       const use = media.usage(uid);
-      return media.list(uid).filter((m) => (!q || m.name.toLowerCase().includes(q)) && (!a.tipo || m.kind === a.tipo)).slice(0, 300)
+      const pasta = a.pasta === undefined ? null : media.cleanFolder(a.pasta).toLowerCase();
+      return media.list(uid).filter((m) => (!q || m.name.toLowerCase().includes(q)) && (!a.tipo || m.kind === a.tipo) && (pasta === null || m.folder.toLowerCase() === pasta)).slice(0, 300)
         .map((m) => ({ ...media.out(m), usada_em: (use.get(m.id) || []).map((p) => ({ id: p.id, quando: p.send_at, destino: p.target, status: p.status })) }));
     }
-    case 'subir_midia_por_link': return media.out(await media.addFromUrl(uid, a.url, a.nome));
+    case 'subir_midia_por_link':
     case 'subir_midia_base64': {
-      const buf = Buffer.from(String(a.base64 || '').replace(/^data:[^,]*,/, ''), 'base64');
-      if (buf.length > 8 * 1024 * 1024) throw new Error('Arquivo maior que 8 MB: use subir_midia_por_link ou a API POST /api/media');
-      return media.out(media.addBuffer(uid, a.nome, buf));
+      let m;
+      if (name === 'subir_midia_por_link') m = await media.addFromUrl(uid, a.url, a.nome);
+      else {
+        const buf = Buffer.from(String(a.base64 || '').replace(/^data:[^,]*,/, ''), 'base64');
+        if (buf.length > 8 * 1024 * 1024) throw new Error('Arquivo maior que 8 MB: use subir_midia_por_link ou a API POST /api/media (campo folder para a pasta)');
+        m = media.addBuffer(uid, a.nome, buf);
+      }
+      if (a.pasta) media.move(uid, [m.id], a.pasta);
+      return media.out(media.get(uid, m.id));
     }
+    case 'listar_pastas': return media.folders(uid).map((f) => ({ pasta: f.name, arquivos: f.count, tamanho: f.size }));
+    case 'mover_midias': return media.move(uid, (a.midias || []).map((r) => findMedia(uid, r).id), a.pasta);
+    case 'renomear_pasta': return media.renameFolder(uid, a.pasta, a.nome);
     case 'renomear_midia': return media.out(media.rename(uid, findMedia(uid, a.midia).id, a.nome));
     case 'apagar_midia': return { apagada: media.remove(uid, findMedia(uid, a.midia).id) };
 

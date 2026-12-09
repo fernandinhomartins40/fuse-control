@@ -1179,6 +1179,10 @@ let mediaAll = [];
 let mediaKind = '';
 let mediaSel = null;
 const mediaChecked = new Set();
+// Pasta aberta: null = todas, '' = sem pasta. Pasta nova fica só aqui até receber um arquivo.
+let mediaFolder = null;
+let mediaFolders = [];
+const newFolders = new Set();
 const shortWhen = (s) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)} ${s.slice(11, 16)}` : '');
 function mediaThumb(m, big = false) {
   if (m.kind === 'image') return `<img src="${esc(m.url)}" alt="" loading="lazy">`;
@@ -1199,6 +1203,9 @@ function useBadge(m) {
 async function loadMediaPage(selectId) {
   const r = await api('/api/media');
   mediaAll = r.media;
+  mediaFolders = r.folders;
+  for (const f of mediaFolders) newFolders.delete(f.name);
+  if (mediaFolder && !mediaFolders.some((f) => f.name === mediaFolder) && !newFolders.has(mediaFolder)) mediaFolder = null;
   $('media-input').accept = r.accept;
   const counts = { image: 0, video: 0, audio: 0, document: 0 };
   mediaAll.forEach((m) => counts[m.kind]++);
@@ -1210,6 +1217,7 @@ async function loadMediaPage(selectId) {
   $('media-batch').innerHTML = '<option value="">Todos os lotes</option>' + batches.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('');
   $('media-batch').value = batches.includes(cur) ? cur : '';
   if (selectId !== undefined) mediaSel = selectId;
+  renderFolders();
   renderMediaGrid();
   renderMediaDetail();
 }
@@ -1217,7 +1225,7 @@ function filteredMedia() {
   const q = $('media-search').value.trim().toLowerCase();
   const use = $('media-use').value;
   const batch = $('media-batch').value;
-  const list = mediaAll.filter((m) => (!mediaKind || m.kind === mediaKind)
+  const list = mediaAll.filter((m) => (mediaFolder === null || m.folder === mediaFolder) && (!mediaKind || m.kind === mediaKind)
     && (!q || m.name.toLowerCase().includes(q) || `#${m.id}` === q)
     && (!use || (use === 'unused' ? !m.posts.length : use === 'pending' ? m.pending : m.sent))
     && (!batch || m.batches.includes(batch)));
@@ -1232,12 +1240,12 @@ function filteredMedia() {
 }
 function renderMediaGrid() {
   const list = filteredMedia();
-  $('media-grid').innerHTML = list.length ? list.map((m) => `<article class="m-card ${m.id === mediaSel ? 'selected' : ''}" data-media="${m.id}">
+  $('media-grid').innerHTML = list.length ? list.map((m) => `<article class="m-card ${m.id === mediaSel ? 'selected' : ''}" data-media="${m.id}" draggable="true">
       <label class="m-check"><input type="checkbox" value="${m.id}" ${mediaChecked.has(m.id) ? 'checked' : ''} aria-label="Marcar ${esc(m.name)}"></label>
       <button class="m-thumb ${m.kind}" type="button" data-open-media="${m.id}" aria-label="Ver ${esc(m.name)}">${mediaThumb(m)}<span class="m-kind">${KIND_LABEL[m.kind]}</span></button>
-      <div class="m-info"><b title="${esc(m.name)}">${esc(m.name)}</b><small>#${m.id} · ${fmtSize(m.size)}</small>${useBadge(m)}</div>
+      <div class="m-info"><b title="${esc(m.name)}">${esc(m.name)}</b><small>#${m.id} · ${fmtSize(m.size)}</small>${m.folder && mediaFolder === null ? `<small class="m-folder"><i class="fa-solid fa-folder" aria-hidden="true"></i> ${esc(m.folder)}</small>` : ''}${useBadge(m)}</div>
     </article>`).join('')
-    : `<p class="empty">${mediaAll.length ? 'Nenhuma mídia com esses filtros.' : 'Arraste arquivos para cá ou toque em "Enviar arquivos".'}</p>`;
+    : `<p class="empty">${mediaFolder && !mediaAll.some((m) => m.folder === mediaFolder) ? 'Pasta vazia. Envie arquivos com ela aberta, ou marque mídias em outra pasta e use "Mover para pasta" (ou arraste para cá).' : mediaAll.length ? 'Nenhuma mídia com esses filtros.' : 'Arraste arquivos para cá ou toque em "Enviar arquivos".'}</p>`;
   $('media-bulk').hidden = mediaChecked.size === 0;
   $('media-selected').textContent = mediaChecked.size;
 }
@@ -1255,6 +1263,9 @@ function renderMediaDetail() {
     <div class="md-preview ${m.kind}">${mediaThumb(m, true)}</div>
     <label for="md-name">Nome (é por ele que o lote e a IA acham o arquivo)</label>
     <input id="md-name" type="text" value="${esc(m.name)}" maxlength="120">
+    <label for="md-folder">Pasta</label>
+    <input id="md-folder" type="text" list="folder-list" value="${esc(m.folder)}" maxlength="80" placeholder="Sem pasta">
+    <datalist id="folder-list">${mediaFolders.filter((f) => f.name).map((f) => `<option value="${esc(f.name)}">`).join('')}</datalist>
     <div class="md-refs">
       <button class="ref" type="button" data-copy="${esc(m.name)}" title="Copiar">${esc(m.name)} <span>copiar</span></button>
       <button class="ref" type="button" data-copy="#${m.id}" title="Copiar">#${m.id} <span>copiar</span></button>
@@ -1316,6 +1327,14 @@ $('media-detail').addEventListener('click', async (e) => {
   }
 });
 $('media-detail').addEventListener('change', async (e) => {
+  if (e.target.id === 'md-folder') {
+    try {
+      const m = await send('/api/media/' + mediaSel, 'PATCH', { folder: e.target.value });
+      toast(m.folder ? `Movida para "${m.folder}"` : 'Tirada da pasta');
+      loadMediaPage();
+    } catch (err) { toast(err.message, true); }
+    return;
+  }
   if (e.target.id !== 'md-name') return;
   try {
     const m = await send('/api/media/' + mediaSel, 'PATCH', { name: e.target.value });
@@ -1328,6 +1347,7 @@ $('media-detail').addEventListener('change', async (e) => {
 function uploadOne(file, li) {
   return new Promise((resolve) => {
     const fd = new FormData();
+    if (mediaFolder) fd.append('folder', mediaFolder);
     fd.append('files', file);
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/media');
@@ -1364,9 +1384,96 @@ async function uploadFiles(files) {
 $('btn-media-pick').onclick = () => $('media-input').click();
 $('media-input').onchange = (e) => { uploadFiles(e.target.files); e.target.value = ''; };
 const viewMedia = $('view-midias');
-viewMedia.addEventListener('dragover', (e) => { e.preventDefault(); $('media-drop').classList.add('over'); });
+const isFileDrag = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+viewMedia.addEventListener('dragover', (e) => { if (!isFileDrag(e)) return; e.preventDefault(); $('media-drop').classList.add('over'); });
 viewMedia.addEventListener('dragleave', (e) => { if (!viewMedia.contains(e.relatedTarget)) $('media-drop').classList.remove('over'); });
-viewMedia.addEventListener('drop', (e) => { e.preventDefault(); $('media-drop').classList.remove('over'); uploadFiles(e.dataTransfer.files); });
+viewMedia.addEventListener('drop', (e) => { if (!isFileDrag(e)) return; e.preventDefault(); $('media-drop').classList.remove('over'); uploadFiles(e.dataTransfer.files); });
+
+// ---- Pastas da biblioteca ----
+const folderLabel = (f) => (f === null ? 'Todas' : f === '' ? 'Sem pasta' : f);
+function renderFolders() {
+  const counts = new Map(mediaFolders.map((f) => [f.name, f.count]));
+  const names = [...new Set([...mediaFolders.map((f) => f.name).filter(Boolean), ...newFolders])].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  const item = (f, ico, n) => `<li><button type="button" class="folder ${mediaFolder === f ? 'active' : ''}" data-folder="${f === null ? '*' : esc(f)}" ${mediaFolder === f ? 'aria-current="true"' : ''}><i class="fa-solid ${ico}" aria-hidden="true"></i><span>${esc(folderLabel(f))}</span><small>${n}</small></button></li>`;
+  $('media-folders').innerHTML = item(null, 'fa-layer-group', mediaAll.length)
+    + (counts.get('') ? item('', 'fa-inbox', counts.get('')) : '')
+    + names.map((f) => item(f, mediaFolder === f ? 'fa-folder-open' : 'fa-folder', counts.get(f) || 0)).join('')
+    + '<li><button type="button" class="folder add" id="btn-folder-new"><i class="fa-solid fa-folder-plus" aria-hidden="true"></i><span>Nova pasta</span></button></li>';
+  $('folder-actions').hidden = !mediaFolder;
+}
+async function askFolder(title, okText, value = '') {
+  const r = await ask(title, `<label for="ask-folder">Nome da pasta</label><input id="ask-folder" name="folder" type="text" maxlength="80" required value="${esc(value)}" placeholder="Instagram - Reels" list="folder-list-ask"><datalist id="folder-list-ask">${mediaFolders.filter((f) => f.name).map((f) => `<option value="${esc(f.name)}">`).join('')}</datalist>`, okText);
+  return r && r.folder.replace(/\s+/g, ' ').trim();
+}
+async function moveMedia(ids, folder) {
+  const r = await send('/api/media/move', 'POST', { ids, folder });
+  toast(`${r.movidas} mídia(s) ${r.pasta ? `em "${r.pasta}"` : 'sem pasta'}`);
+  mediaChecked.clear();
+  loadMediaPage();
+}
+$('media-folders').onclick = async (e) => {
+  const b = e.target.closest('button.folder');
+  if (!b) return;
+  if (b.id === 'btn-folder-new') {
+    const name = await askFolder('Nova pasta', 'Criar');
+    if (!name) return;
+    if (mediaChecked.size && (await confirmBox('Nova pasta', `Mover as ${mediaChecked.size} mídia(s) marcadas para "${name}"?`, 'Mover'))) { mediaFolder = name; return moveMedia([...mediaChecked], name); }
+    newFolders.add(name);
+    mediaFolder = name;
+  } else mediaFolder = b.dataset.folder === '*' ? null : b.dataset.folder;
+  renderFolders();
+  renderMediaGrid();
+};
+// Arrastar cartões (o arrastado, ou todos os marcados se ele estiver marcado) para uma pasta.
+$('media-grid').addEventListener('dragstart', (e) => {
+  const card = e.target.closest('.m-card');
+  if (!card) return;
+  const id = Number(card.dataset.media);
+  const ids = mediaChecked.has(id) ? [...mediaChecked] : [id];
+  e.dataTransfer.setData('application/x-media-ids', ids.join(','));
+  e.dataTransfer.effectAllowed = 'move';
+});
+const folderDrop = (e) => e.target.closest('button.folder:not(.add)');
+$('media-folders').addEventListener('dragover', (e) => {
+  const b = folderDrop(e);
+  if (!b || !e.dataTransfer.types.includes('application/x-media-ids') || b.dataset.folder === '*') return;
+  e.preventDefault();
+  document.querySelectorAll('button.folder.drop').forEach((x) => x !== b && x.classList.remove('drop'));
+  b.classList.add('drop');
+});
+$('media-folders').addEventListener('dragleave', (e) => folderDrop(e)?.classList.remove('drop'));
+$('media-folders').addEventListener('drop', (e) => {
+  const b = folderDrop(e);
+  const ids = e.dataTransfer.getData('application/x-media-ids');
+  if (!b || !ids || b.dataset.folder === '*') return;
+  e.preventDefault();
+  b.classList.remove('drop');
+  moveMedia(ids.split(',').map(Number), b.dataset.folder).catch((err) => toast(err.message, true));
+});
+$('btn-media-move').onclick = async () => {
+  const opts = mediaFolders.filter((f) => f.name).map((f) => f.name).concat([...newFolders]).filter((f, i, a) => a.indexOf(f) === i);
+  const r = await ask('Mover para pasta', `<p>${mediaChecked.size} mídia(s) marcada(s).</p>
+    <label for="ask-move">Pasta</label><select id="ask-move" name="pick">${opts.map((f) => `<option value="${esc(f)}">${esc(f)}</option>`).join('')}<option value="__new" ${opts.length ? '' : 'selected'}>Nova pasta...</option><option value="__none">Sem pasta (tirar da pasta)</option></select>
+    <label for="ask-move-new">Nome da nova pasta <span class="opt">só se escolher "Nova pasta"</span></label><input id="ask-move-new" name="folder" type="text" maxlength="80" placeholder="Instagram - Reels">`, 'Mover');
+  if (!r) return;
+  const folder = r.pick === '__none' ? '' : r.pick === '__new' ? r.folder.trim() : r.pick;
+  if (r.pick === '__new' && !folder) return toast('Escreva o nome da nova pasta', true);
+  moveMedia([...mediaChecked], folder).catch((err) => toast(err.message, true));
+};
+$('btn-media-all').onclick = () => { filteredMedia().forEach((m) => mediaChecked.add(m.id)); renderMediaGrid(); };
+$('btn-folder-rename').onclick = async () => {
+  const from = mediaFolder;
+  const to = await askFolder(`Renomear "${from}"`, 'Renomear', from);
+  if (!to || to === from) return;
+  if (newFolders.delete(from)) { newFolders.add(to); mediaFolder = to; return renderFolders(); }
+  try { await send('/api/media/folders/rename', 'POST', { from, to }); mediaFolder = to; toast('Pasta renomeada'); loadMediaPage(); } catch (err) { toast(err.message, true); }
+};
+$('btn-folder-undo').onclick = async () => {
+  const from = mediaFolder;
+  if (newFolders.delete(from)) { mediaFolder = null; return loadMediaPage(); }
+  if (!(await confirmBox('Desfazer pasta', `Desfazer a pasta "${from}"? Os arquivos dela não são apagados: ficam em "Sem pasta".`, 'Desfazer pasta'))) return;
+  try { await send('/api/media/folders/rename', 'POST', { from, to: '' }); mediaFolder = ''; loadMediaPage(); } catch (err) { toast(err.message, true); }
+};
 
 // ---- Instagram e Facebook ----
 let socialAccounts = [];

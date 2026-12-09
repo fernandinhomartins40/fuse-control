@@ -265,7 +265,7 @@ input[type=file]::file-selector-button { font: inherit; font-weight: 700; border
 /* ---- Ajustes ---- */
 .settings { display: grid; gap: 20px; max-width: 860px; }
 .settings h2 { margin-bottom: 4px; }
-input[type=number], input[type=time], input[type=datetime-local] { width: 100%; font: inherit; color: inherit; background: var(--surface); border: 1.5px solid var(--line); border-radius: var(--r-md); padding: 12px 14px; }
+input[type=number], input[type=time], input[type=datetime-local], input[type=date], input[type=url] { width: 100%; font: inherit; color: inherit; background: var(--surface); border: 1.5px solid var(--line); border-radius: var(--r-md); padding: 12px 14px; }
 .windows-edit { list-style: none; padding: 0; margin: 10px 0; display: flex; flex-direction: column; gap: 10px; }
 .windows-edit li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .windows-edit input[type=time] { width: 130px; }
@@ -1123,3 +1123,22 @@ body.studio-mode .main { max-width: none; padding: 0; }
 .camp-live { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .8125rem; color: var(--ink-2); margin-top: 6px; }
 .camp-live i.fa-check { color: var(--mint); }
 .camp-live i.fa-paper-plane { color: var(--lilac); }
+
+/* Ritmo Inteligente */
+.ritmo-line { margin: -4px 0 14px; color: var(--ink-2); font-size: .9375rem; }
+.ritmo-line i { color: var(--lilac); margin-right: 4px; }
+.ritmo-days { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; margin: 12px 0; }
+.ritmo-day { background: var(--paper); border-radius: var(--r-sm); padding: 8px 10px; display: grid; gap: 1px; }
+.ritmo-day.today { background: var(--lilac-soft); }
+.ritmo-day small { color: var(--ink-2); font-size: .8125rem; }
+.ritmo-day b { font-family: var(--display); font-size: 1.375rem; line-height: 1.2; }
+.ritmo-day span { color: var(--ink-2); font-size: .75rem; }
+.ritmo-warn { background: #fff4d1; color: #5a4200; border-radius: var(--r-sm); padding: 8px 12px; }
+#ritmo-form .grow { flex: 1 1 220px; }
+.ritmo-table select, .ritmo-table input { min-height: 34px; padding: 4px 8px; font-size: .875rem; width: auto; max-width: 140px; }
+.ritmo-table input { width: 80px; }
+.ritmo-sit { display: block; color: var(--ink-2); font-size: .8125rem; }
+#ritmo-form { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; align-items: end; }
+#ritmo-form > .grow, #ritmo-form > .check, #ritmo-form > .dlg-actions { grid-column: 1 / -1; }
+#ritmo-form input[type=date] { width: 100%; }
+@media (max-width: 560px) { #ritmo-form { grid-template-columns: 1fr; } }

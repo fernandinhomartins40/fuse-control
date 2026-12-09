@@ -106,7 +106,7 @@ function route() {
   if (view === 'midias') loadMediaPage(arg ? Number(arg) : null);
   if (view === 'contatos') loadContacts();
   if (view === 'verificar') loadVerify();
-  if (view === 'ajustes') { showPane(arg); loadSettings(); loadKeys(); loadSocial(); loadEmailSettings(); }
+  if (view === 'ajustes') { showPane(arg); loadSettings(); loadRitmo(); loadKeys(); loadSocial(); loadEmailSettings(); }
   if (view === 'metricas') loadMetrics();
   if (view === 'estudio') loadStudio(arg);
   window.scrollTo(0, 0);
@@ -490,6 +490,7 @@ document.addEventListener('click', (e) => {
 // ---- Campanhas ----
 async function loadCampaigns() {
   ({ campaigns } = await api('/api/campaigns'));
+  loadRitmoLine();
   $('campaigns').innerHTML = campaigns.length ? campaigns.map((c) => {
     const pct = c.total ? Math.round((c.sent / c.total) * 100) : 0;
     return `<button class="camp-card" type="button" data-camp="${c.id}">
@@ -2393,8 +2394,62 @@ $('form-settings').onsubmit = async (e) => {
     $('cfg-saved').textContent = 'Salvo ✓';
     toast('Ajustes salvos');
     loadSettings();
+    loadRitmo();
   } catch (err) { toast(err.message, true); }
 };
+
+// ---- Ritmo Inteligente ----
+let ritmoData = null;
+async function loadRitmo() {
+  try { ritmoData = await api('/api/ritmo'); } catch { return; }
+  const r = ritmoData;
+  $('ritmo-days').innerHTML = [{ dia: 'Hoje', limite: r.hoje.limite, origem: r.hoje.origem, extra: `${r.hoje.enviados} ${r.hoje.enviados === 1 ? 'enviado' : 'enviados'}` }, ...r.proximos_dias]
+    .map((d) => `<div class="ritmo-day${d.extra ? ' today' : ''}"><small>${esc(d.dia)}</small><b>${num(d.limite)}</b><span>${esc(d.extra || d.origem)}</span></div>`).join('');
+  $('ritmo-warn').hidden = !r.avisos.length;
+  $('ritmo-warn').textContent = r.avisos.join(' ');
+  if (!document.activeElement?.matches('#ritmo-form input:not([type=checkbox])')) {
+    $('ritmo-limits').value = r.plano.map((p) => p.limite).join(', ');
+    $('ritmo-start').value = r.plano[0]?.data || r.hoje.data;
+    $('ritmo-after').value = typeof r.depois_do_plano === 'number' ? r.depois_do_plano : '';
+  }
+  $('ritmo-dist').value = r.distribuicao;
+  const pesos = [[0.5, 'Baixo (½)'], [1, 'Normal'], [2, 'Alto (2×)'], [3, 'Máximo (3×)']];
+  $('ritmo-camps').innerHTML = r.campanhas.map((k) => `<tr>
+    <td><b>${esc(k.nome)}</b><small class="ritmo-sit">${k.situacao}</small></td>
+    <td><label class="sr-only" for="rw-${k.id}">Peso de ${esc(k.nome)}</label><select id="rw-${k.id}" data-rw="${k.id}">${(pesos.some(([v]) => v === k.peso) ? pesos : [...pesos, [k.peso, String(k.peso)]]).map(([v, t]) => `<option value="${v}"${v === k.peso ? ' selected' : ''}>${t}</option>`).join('')}</select></td>
+    <td><label class="sr-only" for="rm-${k.id}">Máximo por dia de ${esc(k.nome)}</label><input id="rm-${k.id}" data-rm="${k.id}" type="number" min="1" max="200" placeholder="—" value="${k.maximo_por_dia || ''}"></td>
+    <td>${num(k.na_fila)}</td><td>${k.situacao === 'ativa' ? `${num(k.enviados_hoje)} de ${num(k.previsto_hoje)}` : '—'}</td><td>${esc(k.termina || '—')}</td></tr>`).join('') || '<tr><td colspan="6" class="empty-line">Nenhuma campanha ativa ou pausada.</td></tr>';
+}
+async function saveRitmo(body, ok) {
+  try {
+    const r = await send('/api/ritmo', 'PUT', body);
+    toast(r.ajustes_de_seguranca ? `Plano aplicado com ajustes de segurança: ${r.ajustes_de_seguranca.join('; ')}` : ok);
+    loadRitmo();
+  } catch (err) { toast(err.message, true); }
+}
+$('ritmo-form').onsubmit = (e) => {
+  e.preventDefault();
+  const limites = $('ritmo-limits').value.split(/[^0-9]+/).filter(Boolean).map(Number);
+  if (!limites.length) return toast('Escreva os limites, ex.: 30, 15, 20, 20', true);
+  const after = $('ritmo-after').value;
+  saveRitmo({ limpar_plano: true, limites, comecar_em: $('ritmo-start').value || undefined, depois: after ? Number(after) : 0, forcar: $('ritmo-force').checked }, 'Plano aplicado');
+};
+$('ritmo-clear').onclick = () => saveRitmo({ limpar_plano: true, depois: 0 }, 'Plano apagado: vale o limite diário/aquecimento');
+$('ritmo-dist').onchange = () => saveRitmo({ distribuicao: $('ritmo-dist').value }, 'Divisão entre campanhas alterada');
+$('ritmo-camps').onchange = (e) => {
+  const w = e.target.closest('[data-rw]');
+  const m = e.target.closest('[data-rm]');
+  if (w) saveRitmo({ prioridades: [{ campanha: Number(w.dataset.rw), peso: Number(w.value) }] }, 'Peso alterado');
+  if (m) saveRitmo({ prioridades: [{ campanha: Number(m.dataset.rm), maximo_por_dia: m.value ? Number(m.value) : null }] }, 'Máximo por dia alterado');
+};
+// Linha do ritmo na lista de campanhas
+async function loadRitmoLine() {
+  try {
+    const r = await api('/api/ritmo');
+    $('ritmo-line').hidden = false;
+    $('ritmo-line').innerHTML = `<i class="fa-solid fa-gauge-high" aria-hidden="true"></i> Ritmo de hoje: <b>${num(r.hoje.enviados)} de ${num(r.hoje.limite)}</b> (${esc(r.hoje.origem)}) · próximos dias: ${r.proximos_dias.slice(0, 4).map((d) => num(d.limite)).join(', ')} · <a class="link" href="#ajustes/whatsapp">ajustar o ritmo</a>`;
+  } catch { /* só informativo */ }
+}
 
 // ---- Conta ----
 $('btn-logout-app').onclick = async () => {
@@ -3231,7 +3286,7 @@ function renderCreds() {
   $('st-claude-off').hidden = !c.claude.ok;
   $('st-codex-off').hidden = !c.codex.ok;
   $('st-claude-login').textContent = c.claude.ok ? 'Entrar de novo' : 'Entrar com Claude';
-  $('st-codex-login').textContent = c.codex.ok ? 'Entrar de novo' : 'Entrar com ChatGPT';
+  $('st-codex-login').textContent = c.codex.ok ? 'Entrar de novo (código)' : 'Entrar com código';
   if (!c.claude.ok) $('st-claude-usage').innerHTML = '';
   if (!c.codex.ok) $('st-codex-usage').innerHTML = '';
   const miss = ['claude', 'codex'].filter((k) => !c.installed[k]);
@@ -3282,11 +3337,35 @@ function renderDevice(r) {
     box.innerHTML = r.ok ? '<p><b>Pronto, Codex conectado.</b></p>' : `<p>Não deu certo${r.text ? `: ${esc(r.text)}` : ''}. Clique em Entrar com ChatGPT de novo.</p>`;
     return afterLogin();
   }
-  box.innerHTML = `<ol class="steps"><li>Abra <a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a> (pode ser no celular).</li><li>Entre na sua conta do ChatGPT.</li><li>Digite este código:<div class="st-code">${esc(r.code)}</div></li><li>Esta tela confirma sozinha quando terminar.</li></ol>`;
+  box.innerHTML = `<ol class="steps"><li>Abra <a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a> (pode ser no celular).</li><li>Entre na sua conta do ChatGPT.</li><li>Digite este código:<div class="st-code">${esc(r.code)}</div></li><li>Esta tela confirma sozinha quando terminar.</li></ol><p class="note">A página não pediu código? A sua conta precisa da <b>autorização por código de dispositivo</b> ligada (ChatGPT &gt; Configurações &gt; Segurança). Ou use <b>Entrar pelo navegador</b>.</p>`;
   codexPoll = setTimeout(async () => renderDevice(await api('/api/studio/codex-login').catch(() => ({ done: true, text: 'falha ao consultar' }))), 3000);
 }
+$('st-codex-browser').onclick = async () => {
+  clearTimeout(codexPoll);
+  $('st-codex-device').hidden = true;
+  const b = $('st-codex-browser');
+  b.disabled = true;
+  try {
+    const r = await send('/api/studio/codex-login', 'POST', { mode: 'navegador' });
+    $('st-codex-url').href = r.url;
+    $('st-codex-flow').hidden = false;
+    $('st-codex-cb').value = '';
+  } catch (err) { toast(err.message, true); } finally { b.disabled = false; }
+};
+$('st-codex-cb-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const b = e.submitter;
+  b.disabled = true;
+  try {
+    await send('/api/studio/codex-login/callback', 'POST', { url: $('st-codex-cb').value });
+    $('st-codex-flow').hidden = true;
+    toast('Codex conectado');
+    afterLogin();
+  } catch (err) { toast(err.message, true); } finally { b.disabled = false; }
+};
 $('st-codex-login').onclick = async () => {
   clearTimeout(codexPoll);
+  $('st-codex-flow').hidden = true;
   $('st-codex-login').disabled = true;
   try { renderDevice(await send('/api/studio/codex-login', 'POST')); } catch (err) { toast(err.message, true); } finally { $('st-codex-login').disabled = false; }
 };

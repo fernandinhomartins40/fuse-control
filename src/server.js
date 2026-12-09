@@ -10,6 +10,7 @@ const { parseList } = require('./phone');
 const { renderText } = require('./template');
 const store = require('./store');
 const engine = require('./engine');
+const ritmo = require('./ritmo');
 const checker = require('./checker');
 const media = require('./media');
 const posts = require('./posts');
@@ -373,6 +374,9 @@ app.post('/api/campaigns/:id/audience', (req, res) => {
 // Iniciar envios (botão nas campanhas): ativa, liga o automático, reconecta o WhatsApp e diz o que ainda impede.
 app.post('/api/campaigns/:id/start', wrap(async (req, res) => res.json(await engine.startSending(req.user.id, [Number(req.params.id)]))));
 app.get('/api/campaigns/:id/progress', (req, res) => { try { res.json(engine.progress(req.user.id, req.params.id)); } catch (err) { res.status(400).json({ error: err.message }); } });
+// Ritmo Inteligente (limite por dia, plano e divisão entre campanhas)
+app.get('/api/ritmo', (req, res) => res.json(ritmo.overview(req.user.id)));
+app.put('/api/ritmo', (req, res) => { try { res.json(ritmo.configure(req.user.id, req.body || {})); } catch (err) { res.status(400).json({ error: err.message }); } });
 app.get('/api/send-diagnosis', (req, res) => res.json(engine.diagnose(req.user.id)));
 app.post('/api/campaigns/:id/items/reset', (req, res) => {
   try {
@@ -723,7 +727,8 @@ app.get('/api/studio', wrap(async (req, res) => res.json({ creds: await studio.c
 app.post('/api/studio/claude-login', noKey, wrap(async (req, res) => res.json(await studio.claudeLoginStart(req.user.id))));
 app.post('/api/studio/claude-login/code', noKey, wrap(async (req, res) => res.json(await studio.claudeLoginCode(req.user.id, req.body?.code))));
 app.post('/api/studio/claude-logout', noKey, wrap(async (req, res) => res.json(studio.claudeLogout(req.user.id))));
-app.post('/api/studio/codex-login', noKey, wrap(async (req, res) => res.json(await studio.codexLogin(req.user.id))));
+app.post('/api/studio/codex-login', noKey, wrap(async (req, res) => res.json(await studio.codexLogin(req.user.id, req.body?.mode))));
+app.post('/api/studio/codex-login/callback', noKey, wrap(async (req, res) => res.json(await studio.codexLoginCallback(req.user.id, req.body?.url))));
 app.get('/api/studio/codex-login', wrap(async (req, res) => res.json(await studio.codexLoginStatus(req.user.id))));
 app.post('/api/studio/codex-logout', noKey, wrap(async (req, res) => res.json(await studio.codexLogout(req.user.id))));
 app.get('/api/studio/usage', wrap(async (req, res) => res.json(await studio.usage(req.user.id, req.query.fresh === '1'))));

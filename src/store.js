@@ -87,6 +87,8 @@ sql.exec(`
   CREATE INDEX IF NOT EXISTS idx_events_user ON events(user_id, id);
 `);
 addColumn('campaigns', 'media_ids', "TEXT NOT NULL DEFAULT ''");
+addColumn('campaigns', 'weight', 'REAL NOT NULL DEFAULT 1'); // Ritmo Inteligente: parte do dia (peso)
+addColumn('campaigns', 'max_per_day', 'INTEGER'); // máximo desta campanha por dia (opcional)
 addColumn('schedule_items', 'media_id', 'INTEGER');
 
 // ---- Ajustes do envio automático ----
@@ -108,6 +110,10 @@ const DEFAULTS = {
   optoutWords: 'sair, parar, pare, stop, cancelar, descadastrar, remover',
   pauseUntil: 0,
   pauseReason: null,
+  distribution: 'equilibrada', // Ritmo Inteligente: equilibrada | em_ordem
+  limitPlan: {}, // { 'AAAA-MM-DD': limite }
+  limitPlanEnd: null,
+  planAfter: null,
 };
 
 const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -142,6 +148,7 @@ function sanitizeConfig(input, current) {
     if (!ws.some((w) => w.share > 0)) throw new Error('Pelo menos um período precisa ter uma parte dos envios');
     out.windows = ws;
   }
+  if ('distribution' in input) out.distribution = input.distribution === 'em_ordem' ? 'em_ordem' : 'equilibrada';
   if (input.clearPause) { out.pauseUntil = 0; out.pauseReason = null; }
   return out;
 }
@@ -379,14 +386,14 @@ const getItem = (userId, itemId) => q(`SELECT i.*, c.phone, c.name, c.opted_out,
   WHERE i.id = ? AND k.user_id = ?`).get(itemId, userId);
 
 // Próximos candidatos de campanhas ativas: sem pedido de saída, com WhatsApp, fora do intervalo de descanso.
-function candidates(userId, cooldownDays, limit = 25) {
+function candidates(userId, cooldownDays, limit = 25, campaignId = null) {
   return q(`SELECT i.id FROM campaign_items i JOIN campaigns k ON k.id = i.campaign_id JOIN contacts c ON c.id = i.contact_id
-    WHERE k.user_id = ? AND k.status = 'active' AND i.status = 'pending'
+    WHERE k.user_id = ? AND k.status = 'active' AND i.status = 'pending' AND (? IS NULL OR k.id = ?)
       AND (i.retry_at IS NULL OR i.retry_at <= ?)
       AND c.opted_out = 0 AND c.no_whatsapp = 0
       AND (c.last_sent_at IS NULL OR c.last_sent_at <= datetime('now', 'localtime', ?))
     ORDER BY c.warm DESC, c.replied_at IS NULL, k.id, i.id LIMIT ?`)
-    .all(userId, Date.now(), `-${Number(cooldownDays) || 0} days`, limit).map((r) => getItem(userId, r.id));
+    .all(userId, campaignId, campaignId, Date.now(), `-${Number(cooldownDays) || 0} days`, limit).map((r) => getItem(userId, r.id));
 }
 
 // Andamento de uma campanha: últimos envios (com falhas) e os próximos da fila, na ordem do motor.

@@ -120,6 +120,7 @@
         </div>
         <div id="wa-camps">
           <p class="lead">Cada campanha tem a sua mensagem e a sua lista. Só as <b>ativas</b> são enviadas, todas juntas respeitando o limite do dia.</p>
+          <p id="ritmo-line" class="ritmo-line" hidden></p>
           <div id="campaigns" class="cards"></div>
         </div>
         <div id="ch-camps" hidden></div>
@@ -484,8 +485,19 @@
             <section class="sx-acc">
               <h3><i class="fa-solid fa-terminal" aria-hidden="true"></i> Codex <span id="st-codex-state" class="pill"></span></h3>
               <div id="st-codex-usage" class="sx-usage"></div>
-              <div class="row"><button id="st-codex-login" class="primary" type="button">Entrar com ChatGPT</button><button id="st-codex-off" class="quiet danger" type="button">Sair da conta</button></div>
+              <div class="row"><button id="st-codex-login" class="primary" type="button">Entrar com código</button><button id="st-codex-browser" class="soft" type="button">Entrar pelo navegador</button><button id="st-codex-off" class="quiet danger" type="button">Sair da conta</button></div>
               <div id="st-codex-device" class="st-device" hidden></div>
+              <div id="st-codex-flow" class="st-device" hidden>
+                <ol class="steps">
+                  <li>Abra <a id="st-codex-url" href="#" target="_blank" rel="noopener">a página de login do ChatGPT</a> neste computador e entre na sua conta.</li>
+                  <li>No fim, o navegador abre uma página que <b>não carrega</b> ("não é possível acessar", endereço começando com <code>localhost:1455</code>). É assim mesmo.</li>
+                  <li>Copie o <b>endereço inteiro</b> da barra do navegador e cole aqui:</li>
+                </ol>
+                <form id="st-codex-cb-form" class="row">
+                  <div><label for="st-codex-cb">Endereço da página</label><input id="st-codex-cb" type="url" autocomplete="off" spellcheck="false" placeholder="http://localhost:1455/auth/callback?code=..."></div>
+                  <button class="primary" type="submit">Confirmar</button>
+                </form>
+              </div>
             </section>
             <p id="st-install" class="note" hidden></p>
           </div>
@@ -743,6 +755,23 @@
             </section>
               <div class="save-bar"><button class="primary" type="submit">Salvar ajustes do WhatsApp</button><span id="cfg-saved" class="note" aria-live="polite"></span></div>
             </form>
+            <section class="card ritmo" id="ritmo-card" aria-labelledby="h-ritmo">
+              <h2 id="h-ritmo">Ritmo Inteligente</h2>
+              <p class="note">Quantas mensagens de campanha saem por dia e como o dia se divide entre as campanhas. Agendamentos e envios programados não contam. Campanha que não terminou continua sozinha no próximo dia de envio.</p>
+              <div id="ritmo-days" class="ritmo-days"></div>
+              <p id="ritmo-warn" class="note ritmo-warn" hidden></p>
+              <form id="ritmo-form" class="row">
+                <div class="grow"><label for="ritmo-limits">Plano por dia de envio <span class="opt">ex.: 30, 15, 20, 20</span></label><input id="ritmo-limits" type="text" inputmode="numeric" placeholder="30, 15, 20, 20" autocomplete="off"></div>
+                <div><label for="ritmo-start">A partir de</label><input id="ritmo-start" type="date"></div>
+                <div><label for="ritmo-after">Depois do plano <span class="opt">vazio = aquecimento/limite</span></label><input id="ritmo-after" type="number" min="1" max="200"></div>
+                <label class="check"><input type="checkbox" id="ritmo-force"> Aceitar aumentos acima do seguro (+50% ou +10 por dia)</label>
+                <div class="dlg-actions"><button class="primary" type="submit">Aplicar plano</button><button id="ritmo-clear" class="quiet danger" type="button">Apagar plano</button></div>
+              </form>
+              <div class="row">
+                <div><label for="ritmo-dist">Divisão entre campanhas</label><select id="ritmo-dist"><option value="equilibrada">Equilibrada: cada campanha recebe a sua parte (pelo peso)</option><option value="em_ordem">Em ordem: termina uma antes de começar a próxima</option></select></div>
+              </div>
+              <div class="table-wrap"><table class="ritmo-table"><thead><tr><th>Campanha</th><th>Peso</th><th>Máx./dia</th><th>Na fila</th><th>Hoje</th><th>Termina</th></tr></thead><tbody id="ritmo-camps"></tbody></table></div>
+            </section>
           </div>
           <div class="pane" data-pane="redes" hidden>
             <section class="card social-card" aria-labelledby="h-social">

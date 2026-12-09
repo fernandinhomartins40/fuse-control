@@ -205,12 +205,35 @@ function codexServer(uid) {
     .then(() => { write({ method: 'initialized' }); return s; });
   return s.ready;
 }
-async function codexLogin(uid) {
+// Dois jeitos de entrar no ChatGPT: por código (precisa da "autorização por código de dispositivo" ligada na conta,
+// em ChatGPT > Configurações > Segurança) ou pelo navegador: no fim o ChatGPT manda para 127.0.0.1:1455 (o servidor do
+// Codex aqui na VPS); no seu computador essa página não abre, então você cola o endereço e o ZapFuse entrega a ele.
+async function codexLogin(uid, mode = 'codigo') {
   assertOwner(uid);
   const s = await codexServer(uid);
+  if (mode === 'navegador') {
+    const r = await s.req('account/login/start', { type: 'chatgpt' });
+    s.login = { mode, url: r.authUrl, done: false, ok: false };
+    return s.login;
+  }
   const r = await s.req('account/login/start', { type: 'chatgptDeviceCode' });
-  s.login = { url: r.verificationUrl, code: r.userCode, done: false, ok: false };
+  s.login = { mode: 'codigo', url: r.verificationUrl, code: r.userCode, done: false, ok: false };
   return s.login;
+}
+async function codexLoginCallback(uid, pasted) {
+  assertOwner(uid);
+  const s = servers.get(uid);
+  if (!s?.login || s.login.mode !== 'navegador' || s.login.done) throw new Error('O pedido de login expirou. Clique em "Entrar pelo navegador" de novo.');
+  let u;
+  try { u = new URL(String(pasted || '').trim()); } catch { throw new Error('Cole o endereço inteiro da barra do navegador (começa com http://localhost:1455 ou http://127.0.0.1:1455)'); }
+  if (!u.searchParams.get('code') || !u.searchParams.get('state')) throw new Error('Esse endereço não tem o código do login. Copie o endereço da página que abriu depois de entrar no ChatGPT.');
+  let r;
+  try { r = await fetch(`http://127.0.0.1:1455${u.pathname || '/auth/callback'}${u.search}`, { redirect: 'manual', signal: AbortSignal.timeout(20000) }); } catch (err) { throw new Error(`O Codex não recebeu o código: ${err.message}`); }
+  if (r.status >= 400) throw new Error(`O Codex recusou o código (${(await r.text()).slice(0, 120) || r.status}). Clique em "Entrar pelo navegador" de novo.`);
+  await waitFor(() => s.login.done, 20000);
+  if (!s.login.done) throw new Error('O Codex ainda não confirmou o login. Espere alguns segundos e confira em Contas.');
+  if (!s.login.ok) throw new Error(`O login não deu certo${s.login.error ? ': ' + s.login.error : ''}.`);
+  return { ok: true };
 }
 async function codexLoginStatus(uid) {
   const l = servers.get(uid)?.login;
@@ -684,7 +707,7 @@ function stop(uid, chatId) {
 }
 
 module.exports = {
-  ROLES, ENGINES, isOwner, credsOut, claudeLoginStart, claudeLoginCode, claudeLogout, codexLogin, codexLoginStatus, codexLogout,
+  ROLES, ENGINES, isOwner, credsOut, claudeLoginStart, claudeLoginCode, claudeLogout, codexLogin, codexLoginCallback, codexLoginStatus, codexLogout,
   usage, claudeLimits, codexLimits, models, AGENT_KEY_NAME,
   brands, brand, brandOut, saveBrand, removeBrand, addAssets, removeAsset, guideText,
   chats, createChat, setChatModel, removeChat, messages, sendMessage, stop,

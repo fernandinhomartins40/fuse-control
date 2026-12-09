@@ -11,6 +11,7 @@ const { renderText } = require('./template');
 const posts = require('./posts');
 const media = require('./media');
 const social = require('./social');
+const ritmo = require('./ritmo');
 
 const TICK_MS = 15000;
 const randInt = (min, max) => min + Math.floor(Math.random() * (max - min + 1));
@@ -23,7 +24,8 @@ const clock = (ms) => new Date(ms).toLocaleString('pt-BR', { weekday: 'short', h
 // Hoje: "hoje às 19:35"; outro dia: "qui., 09:12".
 const when = (ms) => (new Date(ms).toDateString() === new Date().toDateString() ? 'hoje às ' + new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : clock(ms));
 
-const effectiveLimit = (cfg) => (cfg.warmup ? Math.min(cfg.dailyLimit, cfg.warmupLevel) : cfg.dailyLimit);
+// Limite do dia pelo Ritmo Inteligente (plano por data, aquecimento ou fixo; reduzido depois de bloqueio).
+const effectiveLimit = (cfg, now = new Date()) => ritmo.limitFor(cfg, dayKey(now)).limit;
 
 // Cota acumulada até o fim de cada período: o que sobra de manhã passa para a tarde.
 function windowPlan(cfg, limit) {
@@ -39,7 +41,7 @@ function nextOpening(cfg, now, sentToday, plan) {
     const day = new Date(now);
     day.setDate(day.getDate() + d);
     if (!cfg.days.includes(String(day.getDay()))) continue;
-    for (const w of plan) {
+    for (const w of d === 0 ? plan : windowPlan(cfg, effectiveLimit(cfg, day))) {
       if (at(day, hm(w.end)) <= now.getTime()) continue;
       if (w.cum <= (d === 0 ? sentToday : 0)) continue;
       return Math.max(at(day, hm(w.start)), now.getTime());
@@ -50,7 +52,7 @@ function nextOpening(cfg, now, sentToday, plan) {
 
 // Pode mandar mensagem de campanha agora?
 function slot(cfg, now, sentToday) {
-  const limit = effectiveLimit(cfg);
+  const limit = effectiveLimit(cfg, now);
   const plan = windowPlan(cfg, limit);
   const m = minutesOf(now);
   const window = cfg.days.includes(String(now.getDay())) ? plan.find((w) => hm(w.start) <= m && m < hm(w.end)) || null : null;
@@ -115,8 +117,19 @@ function dailyRollover(userId, cfg, now) {
       store.event(userId, 'info', `Aquecimento: a partir de hoje, até ${cfg.warmupLevel} mensagens de campanha por dia.`);
     }
   }
+  const first = !cfg.warmupDay;
   cfg.warmupDay = today;
-  return store.saveConfig(userId, cfg);
+  for (const d of Object.keys(cfg.limitPlan || {})) if (d < today) delete cfg.limitPlan[d];
+  store.saveConfig(userId, cfg);
+  if (!first && cfg.autoOn && cfg.days.includes(String(now.getDay()))) {
+    const ativas = db.raw.prepare(`SELECT k.name, COUNT(i.id) AS n FROM campaigns k JOIN campaign_items i ON i.campaign_id = k.id AND i.status = 'pending'
+      WHERE k.user_id = ? AND k.status = 'active' GROUP BY k.id ORDER BY k.id`).all(userId);
+    if (ativas.length) {
+      const l = ritmo.limitFor(cfg, today);
+      store.event(userId, 'info', `Novo dia: hoje até ${l.limit} mensagens de campanha (${l.source}). Continuam: ${ativas.map((k) => `"${k.name}" (${k.n} na fila)`).join(', ')}.`);
+    }
+  }
+  return cfg;
 }
 
 async function keepAlive(userId, st) {
@@ -278,13 +291,18 @@ async function runSocial(userId, p, st, label, manual) {
 
 // ---- Campanhas ----
 // Escolhe o próximo: quem já tem conversa com você primeiro (mais seguro e com mais chance de resposta).
+// Escolhe a próxima mensagem: campanhas na ordem do Ritmo Inteligente (a que recebeu menos hoje pelo peso primeiro);
+// dentro dela, quem já conversa com o número vai antes.
 async function pickItem(userId, cfg, client) {
-  const list = store.candidates(userId, cfg.cooldownDays, 25);
-  if (!list.length) return null;
-  const cold = list.filter((i) => !i.warm).slice(0, 10);
-  const warm = await client.chatsWith(cold.map((i) => i.phone));
-  if (warm.length) store.markWarm(userId, warm);
-  return list.find((i) => i.warm || warm.includes(i.phone)) || list[0];
+  for (const k of ritmo.campaignOrder(userId, cfg)) {
+    const list = store.candidates(userId, cfg.cooldownDays, 25, k.id);
+    if (!list.length) continue;
+    const cold = list.filter((i) => !i.warm).slice(0, 10);
+    const warm = await client.chatsWith(cold.map((i) => i.phone));
+    if (warm.length) store.markWarm(userId, warm);
+    return list.find((i) => i.warm || warm.includes(i.phone)) || list[0];
+  }
+  return null;
 }
 
 function pause(userId, cfg, ms, reason) {
@@ -377,8 +395,17 @@ async function tick(userId) {
     }
     store.closeBlockedItems(userId);
     store.finishCampaigns(userId);
-    const s = slot(cfg, now, store.sentOn(userId, today));
-    if (!s.canSend) { st.nextAt = null; return; }
+    const sentNow = store.sentOn(userId, today);
+    const s = slot(cfg, now, sentNow);
+    if (!s.canSend) {
+      st.nextAt = null;
+      if (sentNow >= s.limit && s.limit > 0 && st.limitNotice !== today && store.queueStats(userId, cfg.cooldownDays).ativas.length) {
+        st.limitNotice = today;
+        const back = s.nextOpen ? ` Continua ${clock(s.nextOpen)} com até ${effectiveLimit(cfg, new Date(s.nextOpen))}.` : '';
+        store.event(userId, 'info', `Limite de hoje atingido (${sentNow} de ${s.limit} mensagens de campanha).${back}`);
+      }
+      return;
+    }
     if (client.state !== 'ready') {
       st.nextAt = null;
       return warnOnce(userId, st, 'offline', 'error', 'Hora de enviar campanhas, mas o WhatsApp não está conectado.');

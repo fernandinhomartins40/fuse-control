@@ -6,6 +6,7 @@ const wa = require('./whatsapp');
 const posts = require('./posts');
 const media = require('./media');
 const engine = require('./engine');
+const ritmo = require('./ritmo');
 const store = require('./store');
 const checker = require('./checker');
 const social = require('./social');
@@ -30,7 +31,7 @@ Campanhas por canal (além do WhatsApp): e-mail pelo Velomail (adicionar_emails 
 Métricas: melhores_conteudos (o que engaja por formato, dia e hora) e metricas_posts/metricas_conta antes de sugerir conteúdo;
 anúncios (gestão de tráfego): contas_anuncio -> metricas_anuncios (nivel campaign/ad) -> alterar_anuncio só com confirmação do usuário.
 Mídias são citadas pelo nome do arquivo na biblioteca ou por "#id". Mantenha a biblioteca organizada em pastas: ao subir, passe "pasta"
-(ex.: "Instagram - Reels", "Aulas de março"); para arrumar o que já existe, listar_pastas + listar_midias -> mover_midias / renomear_pasta. Marcas (Estúdio): antes de criar peças para um app/produto, ver_marca traz o guia e o acervo (logo e referências, por id); nunca altere o logo. Configurar uma marca: salvar_marca + acervo_marca (o logo pode ir direto em base64 ou url). Os agentes do Estúdio (Claude Code e Codex na VPS): estudio_entrar, uso_agentes, estudio_pedir e estudio_mensagens. Comece por painel para ver o estado. Depois de criar campanhas, use iniciar_envios e leia os bloqueios (diagnostico_envios explica por que não sai). Não é para envio em massa a desconhecidos.`;
+(ex.: "Instagram - Reels", "Aulas de março"); para arrumar o que já existe, listar_pastas + listar_midias -> mover_midias / renomear_pasta. Marcas (Estúdio): antes de criar peças para um app/produto, ver_marca traz o guia e o acervo (logo e referências, por id); nunca altere o logo. Configurar uma marca: salvar_marca + acervo_marca (o logo pode ir direto em base64 ou url). Os agentes do Estúdio (Claude Code e Codex na VPS): estudio_entrar, uso_agentes, estudio_pedir e estudio_mensagens. Comece por painel para ver o estado. Ritmo Inteligente (limite por dia, plano progressivo e divisão entre campanhas): ver_ritmo / configurar_ritmo. Depois de criar campanhas, use iniciar_envios e leia os bloqueios (diagnostico_envios explica por que não sai). Não é para envio em massa a desconhecidos.`;
 
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const str = (description) => ({ type: 'string', ...(description && { description }) });
@@ -88,7 +89,7 @@ const TOOLS = [
   { name: 'salvar_marca', description: 'Cria ou altera uma marca (passe id para alterar). Campos vazios ficam como estão ao alterar.', inputSchema: obj({ id: int(), nome: str(), sobre: str('O que é, para quem, oferta'), tom_de_voz: str(), cores: str('Cores (hex) e fontes'), nunca_fazer: str() }) },
   { name: 'acervo_marca', description: 'Põe imagens no acervo da marca (ou tira com remover=true). Use midias (já na biblioteca) ou mande o arquivo junto: url (link público) ou base64 + nome (até 8 MB; ex.: o logo do computador). Mudar papel/nota de uma imagem que já está no acervo: mande de novo com o novo papel. papel: logo, identidade, produto, referencia, pessoa.', inputSchema: obj({ marca: str('Nome ou id'), midias: arr(str(), 'Nomes ou "#id"'), url: str('Link público de uma imagem para baixar e pôr no acervo'), base64: str('Imagem em base64 (até 8 MB)'), nome: str('Nome do arquivo com extensão, para url/base64 (ex.: logo.png)'), papel: { type: 'string', enum: ['logo', 'identidade', 'produto', 'referencia', 'pessoa'] }, nota: str('Ex.: "logo principal, fundo transparente"'), remover: bool() }, ['marca']) },
   { name: 'apagar_marca', description: 'Apaga a marca com as conversas do Estúdio. As imagens continuam em Mídias.', inputSchema: obj({ marca: str('Nome ou id') }, ['marca']) },
-  { name: 'estudio_entrar', description: 'Conecta as contas dos agentes do Estúdio (sem chave de API). claude: sem codigo devolve um link; o usuário abre, autoriza e recebe um código; chame de novo com codigo. codex: devolve link + código para o usuário digitar na página do ChatGPT; confira depois com uso_agentes.', inputSchema: obj({ agente: { type: 'string', enum: ['claude', 'codex'] }, codigo: str('Só claude: o código que a página do Claude mostrou') }, ['agente']) },
+  { name: 'estudio_entrar', description: 'Conecta as contas dos agentes do Estúdio (sem chave de API). claude: sem codigo devolve um link; o usuário abre, autoriza e recebe um código; chame de novo com codigo. codex: modo codigo (padrão) devolve link + código para digitar na página do ChatGPT (exige "autorização por código de dispositivo" ligada em ChatGPT > Configurações > Segurança); modo navegador devolve um link de login normal: no fim o navegador vai para um endereço localhost que não abre; o usuário copia esse endereço e você chama de novo com endereco. Confira com uso_agentes.', inputSchema: obj({ agente: { type: 'string', enum: ['claude', 'codex'] }, codigo: str('Só claude: o código que a página do Claude mostrou'), modo: { type: 'string', enum: ['codigo', 'navegador'], description: 'Só codex' }, endereco: str('Só codex modo navegador: o endereço localhost:1455/... que o navegador mostrou no fim') }, ['agente']) },
   { name: 'estudio_sair', description: 'Desconecta a conta do Claude Code ou do Codex do Estúdio.', inputSchema: obj({ agente: { type: 'string', enum: ['claude', 'codex'] } }, ['agente']) },
   { name: 'estudio_modelos', description: 'Modelos que dá para escolher em cada agente do Estúdio ("" = padrão da conta).', inputSchema: obj({}) },
   { name: 'estudio_conversas', description: 'Conversas do Estúdio (de uma marca ou todas), com agente, modelo e se está trabalhando.', inputSchema: obj({ marca: str('Nome ou id (opcional)') }) },
@@ -157,6 +158,8 @@ const TOOLS = [
     periodos: arr(obj({ inicio: str('"HH:MM"'), fim: str('"HH:MM"'), parte: int('Porcentagem do dia') }, ['inicio', 'fim', 'parte'])),
     aquecimento: bool(), limite_aquecimento: int(), aumento_por_dia: int(), dias_descanso: int(), palavras_saida: str('Separadas por vírgula'),
   }) },
+  { name: 'ver_ritmo', description: 'Ritmo Inteligente: limite de mensagens de campanha de hoje (e de onde vem), dos próximos dias de envio, o plano, como o dia se divide entre as campanhas, quanto cada uma manda hoje e quando termina, e as regras de proteção do número.', inputSchema: obj({}) },
+  { name: 'configurar_ritmo', description: 'Configura o Ritmo Inteligente. limites: sequência por dia de envio a partir de comecar_em (ex.: [30, 15, 20, 20] = hoje 30, próximo dia de envio 15...). por_data: limite em datas certas ({"2026-12-24": 10}; null tira). depois: limite fixo quando o plano acabar (0/null = volta ao limite diário/aquecimento). Proteção: aumento acima de +50% ou +10 por dia é reduzido, a não ser com forcar=true; máximo 200/dia. distribuicao: equilibrada (cada campanha ativa recebe a sua parte pelo peso; sobra vai para as outras) ou em_ordem (termina uma antes da próxima). prioridades: peso (0.1 a 10, padrão 1) e maximo_por_dia de cada campanha. Agendamentos e programados não contam no limite.', inputSchema: obj({ limites: arr(int()), comecar_em: str('AAAA-MM-DD (padrão hoje)'), por_data: { type: 'object', additionalProperties: { type: ['integer', 'null'] } }, depois: int(), limpar_plano: bool('Apaga o plano antes de aplicar'), forcar: bool('Aceita aumentos acima do seguro'), distribuicao: { type: 'string', enum: ['equilibrada', 'em_ordem'] }, prioridades: arr(obj({ campanha: int(), peso: { type: 'number' }, maximo_por_dia: { type: ['integer', 'null'] } }, ['campanha'])) }) },
   { name: 'iniciar_envios', description: 'Começa os envios das campanhas e diz o que ainda impede. WhatsApp (campanhas): ativa as campanhas pedidas, liga o envio automático, abre/reconecta o WhatsApp e roda o motor na hora. E-mail/Direct/Messenger (campanhas_canal): ativa se nada impedir e envia já. Sempre use depois de criar campanhas e leia bloqueios.', inputSchema: obj({ campanhas: arr(int(), 'Ids das campanhas do WhatsApp (opcional: sem ids só liga o automático e reconecta)'), campanhas_canal: arr(int(), 'Ids das campanhas de e-mail/Direct/Messenger') }) },
   { name: 'andamento_campanha', description: 'Andamento de uma campanha: enviados x total, últimos envios (com hora e falhas), próximos da fila e quando sai o próximo. canal: whatsapp (padrão) ou email/instagram/facebook.', inputSchema: obj({ id: int(), canal: { type: 'string', enum: ['whatsapp', 'email', 'instagram', 'facebook'] } }, ['id']) },
   { name: 'diagnostico_envios', description: 'Por que não está enviando? WhatsApp: conexão, envio automático, pausa, horário, limite do dia, fila e descanso de 7 dias. Com campanha_canal, também a campanha de e-mail/Direct/Messenger.', inputSchema: obj({ campanha_canal: int() }) },
@@ -379,8 +382,10 @@ async function callTool(user, name, a = {}) {
         const r = await studio.claudeLoginStart(uid);
         return { link: r.url, proximo_passo: 'Peça ao usuário para abrir o link, entrar na conta Claude, clicar em Autorizar e te passar o código; depois chame estudio_entrar com agente=claude e codigo (vale por alguns minutos).' };
       }
-      const r = await studio.codexLogin(uid);
-      return { link: r.url, codigo: r.code, proximo_passo: 'Peça ao usuário para abrir o link, entrar no ChatGPT e digitar o código. Depois confira com uso_agentes.' };
+      if (a.endereco) { await studio.codexLoginCallback(uid, a.endereco); return { conectado: true }; }
+      const r = await studio.codexLogin(uid, a.modo);
+      if (a.modo === 'navegador') return { link: r.url, proximo_passo: 'Peça ao usuário para abrir o link e entrar no ChatGPT. No fim o navegador mostra uma página que não abre (localhost:1455): ele copia o endereço inteiro da barra e te passa; chame estudio_entrar com agente=codex e endereco.' };
+      return { link: r.url, codigo: r.code, proximo_passo: 'Peça ao usuário para abrir o link, entrar no ChatGPT e digitar o código. Se a página não pedir código, a conta precisa da "autorização por código de dispositivo" (ChatGPT > Configurações > Segurança) ou use modo navegador. Depois confira com uso_agentes.' };
     }
     case 'estudio_sair': return a.agente === 'claude' ? studio.claudeLogout(uid) : studio.codexLogout(uid);
     case 'estudio_modelos': return studio.models(uid);
@@ -627,6 +632,12 @@ async function callTool(user, name, a = {}) {
       store.event(uid, 'info', 'Ajustes do envio automático alterados pela IA.');
       const { warmupDay, strikes, lastRestrictedDay, ...out } = cfg;
       return out;
+    }
+    case 'ver_ritmo': return ritmo.overview(uid);
+    case 'configurar_ritmo': {
+      const r = ritmo.configure(uid, a);
+      store.event(uid, 'info', `Ritmo Inteligente ajustado pela IA: hoje até ${r.hoje.limite}; próximos dias ${r.proximos_dias.slice(0, 4).map((d) => d.limite).join(', ')}.`);
+      return r;
     }
     case 'iniciar_envios': {
       const out = {};

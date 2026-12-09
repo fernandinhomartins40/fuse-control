@@ -102,6 +102,18 @@ jobs:
             }
           })();
           JS
+          echo; echo "=== Contatos criados por minuto (últimos 7 dias; só contagens e DDDs) ==="
+          docker exec -i "$C" node - <<'JS' || true
+          const db = new (require('better-sqlite3'))('/app/data/envios.db', { readonly: true });
+          for (const r of db.prepare(`SELECT user_id, substr(created_at, 1, 16) min, COUNT(*) n,
+              SUM(EXISTS(SELECT 1 FROM send_log l WHERE l.user_id = c.user_id AND l.phone = c.phone)) com_envio,
+              SUM(EXISTS(SELECT 1 FROM campaign_items i WHERE i.contact_id = c.id)) em_campanha
+              FROM contacts c WHERE created_at >= datetime('now', 'localtime', '-7 days') GROUP BY 1, 2 HAVING n >= 3 ORDER BY 2`).all()) {
+            const ddd = db.prepare("SELECT substr(phone, 3, 2) d, COUNT(*) n FROM contacts WHERE user_id = ? AND substr(created_at, 1, 16) = ? GROUP BY 1 ORDER BY 2 DESC LIMIT 8").all(r.user_id, r.min);
+            console.log(` conta ${r.user_id} | ${r.min} | ${r.n} contatos | com envio: ${r.com_envio} | em campanha: ${r.em_campanha} | DDDs: ${ddd.map((x) => x.d + ':' + x.n).join(' ')}`);
+          }
+          console.log(' total de contatos por conta:', JSON.stringify(db.prepare('SELECT user_id, COUNT(*) n FROM contacts GROUP BY 1').all()));
+          JS
           echo; echo "=== Páginas e Instagram ligado (só as com 'fuse' no nome aparecem com nome) ==="
           docker exec -i "$C" node - <<'JS' || true
           const db = new (require('better-sqlite3'))('/app/data/envios.db', { readonly: true });

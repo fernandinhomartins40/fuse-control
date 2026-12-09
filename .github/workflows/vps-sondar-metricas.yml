@@ -1,0 +1,85 @@
+name: Sondar métricas da Meta (VPS)
+
+# Só leitura: testa quais métricas a Meta aceita para os posts, contas e Páginas conectados.
+# O repositório é público: imprime apenas nomes de métricas, "ok"/erro e códigos (nenhum valor, nome ou texto).
+
+"on":
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/vps-sondar-metricas.yml
+
+permissions:
+  contents: read
+
+env:
+  VPS_HOST: 72.60.10.108
+  VPS_USER: root
+  SSH_OPTS: -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR
+
+jobs:
+  sondar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Instalar sshpass
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+      - name: Sondar
+        env:
+          SSHPASS: ${{ secrets.VPS_PASSWORD }}
+        run: |
+          sshpass -e ssh $SSH_OPTS "${VPS_USER}@${VPS_HOST}" 'bash -s' <<'EOF' | sed -E 's/[0-9]{8,}/<num>/g'
+          docker exec -i para2026-whatsapp node - <<'JS'
+          const db = new (require('better-sqlite3'))('/app/data/envios.db', { readonly: true });
+          const G = 'https://graph.facebook.com/v23.0';
+          const get = async (path, token, params = {}) => (await fetch(`${G}${path}?${new URLSearchParams({ ...params, access_token: token })}`)).json();
+          const res = (r) => (r.error ? `erro ${r.error.code}/${r.error.error_subcode || ''} ${String(r.error.message).replace(/\d{6,}/g, '<n>').slice(0, 110)}` : 'ok');
+          const test = async (label, path, token, metrics, extra = {}) => {
+            const out = [];
+            for (const m of metrics) out.push(`${m}=${res(await get(path, token, { metric: m, ...extra }))}`);
+            console.log(label); for (const o of out) console.log('   ', o);
+          };
+          (async () => {
+            const accs = db.prepare('SELECT network, ext_id, name, token FROM social_accounts ORDER BY network').all();
+            const ig = accs.filter((a) => a.network === 'instagram');
+            const fb = accs.filter((a) => a.network === 'facebook');
+            // Instagram: escolhe a conta com mais posts
+            let best = null;
+            for (const a of ig) { const r = await get(`/${a.ext_id}`, a.token, { fields: 'media_count' }); if (!best || (r.media_count || 0) > best.n) best = { a, n: r.media_count || 0 }; }
+            if (best) {
+              const a = best.a;
+              console.log('IG conta: fields', res(await get(`/${a.ext_id}`, a.token, { fields: 'followers_count,follows_count,media_count,biography,website' })));
+              const m = await get(`/${a.ext_id}/media`, a.token, { fields: 'id,media_type,media_product_type,timestamp,like_count,comments_count,permalink,thumbnail_url,media_url', limit: '50' });
+              console.log('IG media list', res(m), 'qtd', (m.data || []).length);
+              const byType = {};
+              for (const x of m.data || []) byType[x.media_product_type + '/' + x.media_type] ||= x;
+              console.log('tipos:', Object.keys(byType).join(', '));
+              for (const [t, x] of Object.entries(byType)) await test(`IG post ${t}`, `/${x.id}/insights`, a.token, ['reach', 'views', 'impressions', 'likes', 'comments', 'saved', 'shares', 'total_interactions', 'plays', 'ig_reels_avg_watch_time', 'ig_reels_video_view_total_time', 'profile_visits', 'follows', 'profile_activity', 'replies', 'navigation']);
+              const st = await get(`/${a.ext_id}/stories`, a.token, { fields: 'id' });
+              console.log('IG stories ativos', res(st), (st.data || []).length);
+              if (st.data?.[0]) await test('IG story', `/${st.data[0].id}/insights`, a.token, ['reach', 'views', 'replies', 'navigation', 'shares', 'total_interactions', 'follows', 'profile_visits']);
+              const until = Math.floor(Date.now() / 1000), since = until - 28 * 86400;
+              await test('IG conta period=day', `/${a.ext_id}/insights`, a.token, ['reach', 'follower_count', 'impressions'], { period: 'day', since, until });
+              await test('IG conta total_value', `/${a.ext_id}/insights`, a.token, ['reach', 'views', 'accounts_engaged', 'total_interactions', 'likes', 'comments', 'saves', 'shares', 'replies', 'profile_links_taps', 'website_clicks', 'profile_views', 'follows_and_unfollows'], { period: 'day', metric_type: 'total_value', since, until });
+              await test('IG conta lifetime', `/${a.ext_id}/insights`, a.token, ['online_followers', 'follower_demographics', 'engaged_audience_demographics'], { period: 'lifetime', metric_type: 'total_value', timeframe: 'last_30_days', breakdown: 'age' });
+              const c = (m.data || []).find((x) => x.comments_count);
+              if (c) console.log('IG comentários', res(await get(`/${c.id}/comments`, a.token, { fields: 'id,text,username,timestamp,like_count' })));
+            }
+            // Facebook: Página com mais posts recentes
+            let page = null;
+            for (const p of fb) { const r = await get(`/${p.ext_id}/posts`, p.token, { fields: 'id', limit: '25' }); const n = (r.data || []).length; if (!page || n > page.n) page = { p, n }; }
+            if (page) {
+              const p = page.p;
+              console.log('FB página fields', res(await get(`/${p.ext_id}`, p.token, { fields: 'followers_count,fan_count,link,category' })));
+              const posts = await get(`/${p.ext_id}/posts`, p.token, { fields: 'id,created_time,permalink_url,full_picture,status_type,shares,reactions.summary(true).limit(0),comments.summary(true).limit(0)', limit: '25' });
+              console.log('FB posts', res(posts), (posts.data || []).length);
+              const x = posts.data?.[0];
+              if (x) await test('FB post insights', `/${x.id}/insights`, p.token, ['post_impressions', 'post_impressions_unique', 'post_impressions_organic_unique', 'post_impressions_paid_unique', 'post_clicks', 'post_engaged_users', 'post_reactions_by_type_total', 'post_video_views', 'post_media_view', 'post_total_media_view_unique', 'post_activity_by_action_type']);
+              const until = Math.floor(Date.now() / 1000), since = until - 28 * 86400;
+              await test('FB página insights day', `/${p.ext_id}/insights`, p.token, ['page_impressions', 'page_impressions_unique', 'page_post_engagements', 'page_follows', 'page_daily_follows', 'page_daily_follows_unique', 'page_daily_unfollows_unique', 'page_views_total', 'page_fans', 'page_media_view', 'page_total_media_view_unique', 'page_video_views', 'page_actions_post_reactions_total'], { period: 'day', since, until });
+              const vids = await get(`/${p.ext_id}/videos`, p.token, { fields: 'id', limit: '1' });
+              console.log('FB vídeos', res(vids), (vids.data || []).length);
+              if (vids.data?.[0]) await test('FB vídeo insights', `/${vids.data[0].id}/video_insights`, p.token, ['total_video_views', 'total_video_views_unique', 'total_video_avg_time_watched', 'total_video_impressions_unique', 'blue_reels_play_count', 'post_impressions_unique', 'fb_reels_total_plays']);
+            }
+          })();
+          JS
+          EOF

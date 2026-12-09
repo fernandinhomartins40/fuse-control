@@ -85,7 +85,7 @@ jobs:
             if (!has) return;
             for (const a of db.prepare('SELECT * FROM social_apps WHERE app_id IS NOT NULL AND app_secret IS NOT NULL').all()) {
               const app = `${a.app_id}|${a.app_secret}`;
-              const need = { facebook: ['pages_manage_posts', 'pages_read_engagement', 'pages_show_list', 'pages_manage_metadata'], instagram: ['instagram_basic', 'instagram_content_publish'] };
+              const need = { facebook: ['pages_manage_posts', 'pages_read_engagement', 'pages_show_list', 'pages_manage_metadata', 'read_insights', 'pages_read_user_content', 'pages_manage_engagement', 'ads_read', 'ads_management'], instagram: ['instagram_basic', 'instagram_content_publish', 'instagram_manage_insights', 'instagram_manage_comments'] };
               let i = 0;
               for (const acc of db.prepare('SELECT network, ext_id, token FROM social_accounts WHERE user_id = ? ORDER BY network').all(a.user_id)) {
                 i++;

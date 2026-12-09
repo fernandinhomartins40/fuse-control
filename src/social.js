@@ -8,7 +8,7 @@ const { renderText } = require('./template');
 
 const sql = db.raw;
 const GRAPH = 'https://graph.facebook.com/v23.0';
-const SCOPES = 'pages_show_list,pages_read_engagement,pages_manage_posts,pages_manage_metadata,instagram_basic,instagram_content_publish,business_management';
+const SCOPES = 'pages_show_list,pages_read_engagement,pages_read_user_content,pages_manage_posts,pages_manage_metadata,pages_manage_engagement,read_insights,instagram_basic,instagram_content_publish,instagram_manage_insights,instagram_manage_comments,business_management,ads_read,ads_management';
 
 sql.exec(`
   CREATE TABLE IF NOT EXISTS social_apps (

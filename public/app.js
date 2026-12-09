@@ -89,12 +89,16 @@ function ask(title, html, okText = 'OK') {
 const confirmBox = (title, text, okText = 'Confirmar') => ask(title, `<p>${esc(text)}</p>`, okText).then((r) => r !== null);
 
 // ---- Navegação ----
-const VIEWS = ['hoje', 'campanhas', 'agendamentos', 'midias', 'contatos', 'verificar', 'ajustes'];
+const VIEWS = ['inicio', 'hoje', 'campanhas', 'agendamentos', 'instagram', 'facebook', 'midias', 'contatos', 'verificar', 'ajustes'];
 function route() {
   const [name, arg] = location.hash.slice(1).split('/');
-  const view = VIEWS.includes(name) ? name : 'hoje';
+  const view = VIEWS.includes(name) ? name : 'inicio';
   VIEWS.forEach((v) => ($('view-' + v).hidden = v !== view));
-  document.querySelectorAll('.nav a').forEach((a) => a.setAttribute('aria-current', a.dataset.view === view ? 'page' : 'false'));
+  document.querySelectorAll('.side-nav a').forEach((a) => a.setAttribute('aria-current', a.dataset.view === view ? 'page' : 'false'));
+  document.body.classList.remove('menu-open');
+  $('btn-menu').setAttribute('aria-expanded', 'false');
+  if (view === 'inicio') loadOverview();
+  if (view === 'instagram' || view === 'facebook') loadNet(view === 'instagram' ? 'ig' : 'fb');
   if (view === 'hoje') loadDashboard();
   if (view === 'campanhas') { closeCampaign(); loadCampaigns(); }
   if (view === 'agendamentos') { closeSchedule(); loadSchedules(); loadPosts(); }
@@ -1071,7 +1075,7 @@ function socialCard(p, net) {
 async function loadPosts() {
   const batch = $('post-batch').value;
   const [{ posts }, { batches }] = await Promise.all([
-    api(`/api/posts?status=${postFilter}${batch ? '&lote=' + encodeURIComponent(batch) : ''}`),
+    api(`/api/posts?rede=wa&status=${postFilter}${batch ? '&lote=' + encodeURIComponent(batch) : ''}`),
     api('/api/posts/batches'),
   ]);
   $('post-batch').innerHTML = '<option value="">Todos os lotes</option>' + batches.map((b) => `<option value="${esc(b.batch)}">${esc(b.batch)} (${b.pending} próximos, ${b.sent} enviados${b.failed ? `, ${b.failed} falhas` : ''})</option>`).join('');
@@ -1097,7 +1101,9 @@ $('post-tabs').onclick = (e) => {
   loadPosts();
 };
 $('post-batch').onchange = loadPosts;
-$('posts').onclick = async (e) => {
+$('posts').onclick = (e) => onPostClick(e, loadPosts);
+// Botões dos cartões de programados (WhatsApp e redes): publicar/enviar agora, cancelar, programar de novo.
+async function onPostClick(e, reload) {
   const sendNow = e.target.closest('[data-send-post]');
   if (sendNow) {
     const label = sendNow.textContent;
@@ -1105,14 +1111,14 @@ $('posts').onclick = async (e) => {
     sendNow.disabled = true;
     sendNow.textContent = 'Enviando...';
     try { await send(`/api/posts/${sendNow.dataset.sendPost}/send-now`, 'POST'); toast(label === 'Publicar agora' ? '✅ Publicado' : '✅ Enviado'); } catch (err) { toast(err.message, true); }
-    return loadPosts();
+    return reload();
   }
   const c = e.target.closest('[data-cancel-post]');
   const r = e.target.closest('[data-retry-post]');
   if (c) {
     if (!(await confirmBox('Cancelar envio', 'Cancelar este envio programado?', 'Cancelar envio'))) return;
     await send('/api/posts/cancel', 'POST', { ids: [Number(c.dataset.cancelPost)] });
-    loadPosts();
+    reload();
   }
   if (r) {
     const now = new Date(Date.now() + 5 * 60000);
@@ -1121,9 +1127,9 @@ $('posts').onclick = async (e) => {
     if (!a) return;
     await send(`/api/posts/${r.dataset.retryPost}/retry`, 'POST', { quando: a.when.replace('T', ' ') });
     toast('Programado de novo');
-    loadPosts();
+    reload();
   }
-};
+}
 $('btn-cancel-batch').onclick = async () => {
   const batch = $('post-batch').value;
   if (!(await confirmBox('Cancelar lote', `Cancelar todos os próximos envios do lote "${batch}"? Os já enviados ficam no histórico.`, 'Cancelar lote'))) return;
@@ -1411,39 +1417,355 @@ $('social-accounts').onclick = async (e) => {
     history.replaceState(null, '', location.pathname + location.hash);
   }
 }
-// Novo post: escolhe contas, dia e hora, legenda e mídias da biblioteca.
-$('btn-new-social').onclick = async () => {
-  const [{ accounts }, { media: all }] = await Promise.all([api('/api/social'), api('/api/media')]);
-  if (!accounts.length) { location.hash = 'ajustes'; return toast('Conecte o Instagram ou o Facebook primeiro', true); }
-  const opts = all.filter((m) => m.kind === 'image' || m.kind === 'video');
-  const d = new Date(Date.now() + 15 * 60000);
-  const def = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  const pending = ask('Novo post nas redes', `
-    <fieldset class="pick-accounts"><legend>Onde publicar</legend>${accounts.map((a) => `<label class="check"><input type="checkbox" name="acc" value="${a.id}" checked> ${esc(a.label)}</label>`).join('')}</fieldset>
-    <div class="row">
-      <div><label for="sp-when">Quando</label><input id="sp-when" name="when" type="datetime-local" value="${def}" required></div>
-      <div><label for="sp-format">Formato</label><select id="sp-format" name="format"><option value="">Post (vídeo vira Reels)</option><option value="story">Story (só Instagram)</option></select></div>
-    </div>
-    <label for="sp-text">Legenda</label><textarea id="sp-text" name="text" rows="4" maxlength="2200"></textarea>
-    <p class="note">Mídias na ordem da biblioteca (até 10 viram carrossel). Instagram: foto em JPG, vídeo em MP4.</p>
-    <input type="search" id="pick-search" placeholder="Buscar pelo nome" autocomplete="off">
-    <div class="pick-grid">${opts.map((m) => `<label class="pick" data-name="${esc(m.name.toLowerCase())}"><input type="checkbox" name="media" value="${m.id}"><span class="cm-thumb ${m.kind}">${mediaThumb(m)}</span><small>${esc(m.name)}</small></label>`).join('') || '<p class="note">A biblioteca não tem fotos nem vídeos. Suba em Mídias.</p>'}</div>`, 'Programar');
-  $('pick-search').oninput = (ev) => {
-    const q = ev.target.value.trim().toLowerCase();
-    document.querySelectorAll('#ask-body .pick').forEach((el) => (el.hidden = q && !el.dataset.name.includes(q)));
-  };
-  const r = await pending;
-  if (!r) return;
-  const chosen = accounts.filter((a) => r.all('acc').includes(String(a.id)));
-  if (!chosen.length) return toast('Escolha pelo menos uma conta', true);
-  const envios = chosen.map((a) => ({ quando: r.when.replace('T', ' '), rede: a.network, conta: a.ext_id, texto: r.text, midias: r.all('media').map((id) => '#' + id), formato: r.format || undefined }));
-  try {
-    const res = await send('/api/posts/batch', 'POST', { lote: 'Redes sociais', envios });
-    toast(`${res.created} post(s) programado(s)`);
-    postFilter = 'pending';
-    loadPosts();
-  } catch (err) { toast(err.message, true); }
+// ---- Menu lateral (no celular vira gaveta) ----
+$('btn-menu').onclick = () => {
+  const open = document.body.classList.toggle('menu-open');
+  $('btn-menu').setAttribute('aria-expanded', String(open));
 };
+
+// ---- Início: os três canais e a agenda de hoje ----
+const CH = { wa: { name: 'WhatsApp', cls: 'wa', href: '#hoje' }, ig: { name: 'Instagram', cls: 'ig', href: '#instagram' }, fb: { name: 'Facebook', cls: 'fb', href: '#facebook' } };
+const nowStamp = (min = 0) => {
+  const d = new Date(Date.now() + min * 60000);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+function netSummary(n, o) {
+  if (!o.accounts) return '<p class="ch-sub">Nenhuma conta conectada. <span class="link">Conectar</span></p>';
+  const next = o.next ? `Próximo: ${esc(shortDate(o.next.send_at))} em ${esc(String(o.next.target_name || '').replace(/ \((Instagram|Facebook)\)$/, ''))}` : 'Nada programado.';
+  return `<p class="ch-big"><b>${o.sent}</b> publicado(s) hoje</p>
+    <p class="ch-sub">${o.pending} para hoje · ${o.week} nos próximos 7 dias${o.failed ? ` · <b class="bad">${o.failed} falha(s)</b>` : ''}</p>
+    <p class="ch-sub">${next}</p>`;
+}
+async function loadOverview() {
+  let o;
+  try { o = await api('/api/overview'); } catch { return; }
+  $('home-date').textContent = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
+  const w = o.whatsapp;
+  const waState = w.state === 'ready' ? (w.health === 'red' ? 'Pausado' : 'Conectado') : w.state === 'qr' ? 'Desconectado' : 'Abrindo';
+  $('ov-channels').innerHTML = `
+    <a class="channel wa" href="#hoje">
+      <span class="ch-head"><i class="brand wa big" aria-hidden="true"></i><b>WhatsApp</b><span class="pill ${w.state === 'ready' && w.health !== 'red' ? 'ok' : 'paused'}">${waState}</span></span>
+      <p class="ch-big"><b>${w.sentToday}</b> de ${w.limit} mensagens de campanha</p>
+      <p class="ch-sub">${esc(w.healthText || '')} Envio automático ${w.autoOn ? 'ligado' : 'desligado'}.</p>
+    </a>
+    <a class="channel ig" href="#instagram">
+      <span class="ch-head"><i class="brand ig big" aria-hidden="true"></i><b>Instagram</b><span class="pill ${o.instagram.accounts ? 'ok' : 'paused'}">${o.instagram.accounts} conta(s)</span></span>
+      ${netSummary('ig', o.instagram)}
+    </a>
+    <a class="channel fb" href="#facebook">
+      <span class="ch-head"><i class="brand fb big" aria-hidden="true"></i><b>Facebook</b><span class="pill ${o.facebook.accounts ? 'ok' : 'paused'}">${o.facebook.accounts} Página(s)</span></span>
+      ${netSummary('fb', o.facebook)}
+    </a>`;
+  const label = { sent: 'Feito', pending: 'Aguardando', failed: 'Não saiu', canceled: 'Hoje não' };
+  $('ov-agenda').innerHTML = o.agenda.length ? o.agenda.map((a) => `<li class="ag ${a.status}">
+      <b class="time">${esc(a.time)}</b>
+      <i class="brand ${CH[a.channel].cls}" title="${CH[a.channel].name}" aria-label="${CH[a.channel].name}"></i>
+      ${a.media ? `<span class="ag-thumb">${mediaThumb(a.media)}</span>` : ''}
+      <span class="ag-txt"><b>${esc(String(a.title).replace(/ \((Instagram|Facebook)\)$/, ''))}</b><small>${esc(a.sub || '')}</small></span>
+      <span class="pill ${a.status === 'sent' ? 'ok' : a.status === 'pending' ? 'active' : 'paused'}">${label[a.status]}</span>
+      ${a.link ? `<a class="link" href="${esc(a.link)}" target="_blank" rel="noopener">Ver</a>` : `<a class="link" href="${CH[a.channel].href}">Abrir</a>`}
+    </li>`).join('') : '<li class="empty-line">Nada para hoje em nenhum canal.</li>';
+  $('ov-events').innerHTML = o.events.length
+    ? o.events.map((e) => `<li class="ev ${esc(e.level)}"><time>${esc(shortDate(e.created_at))}</time><span>${esc(e.message)}</span></li>`).join('')
+    : '<li class="empty-line">Nada por enquanto.</li>';
+}
+
+// ---- Páginas do Instagram e do Facebook ----
+const NETS = {
+  ig: { key: 'ig', network: 'instagram', name: 'Instagram', max: 2200 },
+  fb: { key: 'fb', network: 'facebook', name: 'Facebook', max: 5000 },
+};
+const netState = { ig: { media: [], format: '', tab: 'pending' }, fb: { media: [], format: '', tab: 'pending' } };
+function buildNet(n) {
+  const N = NETS[n];
+  const v = $(n === 'ig' ? 'view-instagram' : 'view-facebook');
+  v.innerHTML = `
+    <div class="view-head"><h1 id="h-net-${n}"><i class="brand ${n} big" aria-hidden="true"></i>${N.name}</h1><div class="net-accounts" data-accounts></div></div>
+    <section class="card net-empty" data-empty hidden>
+      <h2>Nenhuma conta do ${N.name} conectada</h2>
+      <p class="note">Conecte em Ajustes, no cartão "Instagram e Facebook". Depois disso, você publica e programa por aqui.</p>
+      <a class="btn primary" href="#ajustes">Ir para Ajustes</a>
+    </section>
+    <div data-body>
+      <div class="net-stats" data-stats></div>
+      <div class="compose-grid">
+        <form class="card net-composer" data-form novalidate>
+          <h2>Novo post</h2>
+          <fieldset class="pick-accounts" data-accs><legend class="sub">Publicar em</legend></fieldset>
+          ${n === 'ig' ? `<div class="seg-toggle" data-format role="group" aria-label="Formato">
+            <button type="button" data-f="" aria-pressed="true">Post, Reels ou carrossel</button>
+            <button type="button" data-f="story" aria-pressed="false">Story</button></div>` : ''}
+          <h3 class="sub">Fotos e vídeos ${n === 'fb' ? '<span class="opt">opcional</span>' : ''}</h3>
+          <ul class="compose-media" data-media></ul>
+          <div class="image-actions left">
+            <button class="soft" type="button" data-lib>Escolher da biblioteca</button>
+            <button class="soft" type="button" data-upload>Enviar arquivo</button>
+            <input type="file" multiple hidden data-file accept="${n === 'ig' ? 'image/jpeg,video/mp4,video/quicktime' : 'image/*,video/mp4,video/quicktime'}">
+          </div>
+          <p class="note" data-hint></p>
+          <div class="section-head spaced"><label class="sub flat" for="net-text-${n}">${n === 'ig' ? 'Legenda' : 'Texto do post'}</label><span class="note" data-count></span></div>
+          <textarea id="net-text-${n}" rows="5" maxlength="${N.max}" data-text placeholder="${n === 'ig' ? 'Escreva a legenda. Hashtags no fim.' : 'Escreva o post da Página.'}"></textarea>
+          <fieldset class="when-row">
+            <legend class="sub">Quando</legend>
+            <label class="check"><input type="radio" name="when-${n}" value="now" checked> Agora</label>
+            <label class="check"><input type="radio" name="when-${n}" value="later"> Programar</label>
+            <input type="datetime-local" data-when aria-label="Dia e hora" hidden>
+          </fieldset>
+          <div class="dlg-actions"><button class="primary" type="submit" data-submit>Publicar agora</button><span class="note" data-busy aria-live="polite"></span></div>
+        </form>
+        <div class="net-preview" data-preview aria-label="Prévia do post"></div>
+      </div>
+      ${n === 'fb' ? `<section class="card page-look" aria-labelledby="h-look">
+        <div class="section-head"><h2 id="h-look">Aparência da Página</h2><select data-page aria-label="Página"></select></div>
+        <div class="look" data-look></div>
+        <div class="image-actions left"><button class="soft" type="button" data-set="perfil">Trocar foto de perfil</button><button class="soft" type="button" data-set="capa">Trocar capa</button></div>
+        <p class="note">Escolha uma foto da biblioteca. Capa: 1640×624. Foto de perfil: quadrada, a partir de 320×320.</p>
+      </section>` : ''}
+      <section class="card" aria-labelledby="h-net-posts-${n}">
+        <div class="section-head"><h2 id="h-net-posts-${n}">Posts</h2>
+          <div class="tabs" data-tabs role="tablist" aria-label="Filtrar posts">
+            <button data-status="pending" class="active" role="tab">Próximos</button><button data-status="sent" role="tab">Publicados</button><button data-status="failed" role="tab">Falhas</button><button data-status="canceled" role="tab">Cancelados</button>
+          </div></div>
+        <div class="posts" data-posts></div>
+      </section>
+    </div>`;
+  const q = (sel) => v.querySelector(sel);
+  const st = netState[n];
+  const form = q('[data-form]');
+  form.addEventListener('input', () => renderNetPreview(n));
+  form.addEventListener('change', (e) => {
+    if (e.target.name === `when-${n}`) {
+      const later = e.target.value === 'later';
+      q('[data-when]').hidden = !later;
+      if (later && !q('[data-when]').value) q('[data-when]').value = nowStamp(60).replace(' ', 'T');
+      q('[data-submit]').textContent = later ? 'Programar' : 'Publicar agora';
+    }
+    renderNetPreview(n);
+  });
+  q('[data-format]')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-f]');
+    if (!b) return;
+    st.format = b.dataset.f;
+    v.querySelectorAll('[data-f]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    renderNetPreview(n);
+  });
+  q('[data-lib]').onclick = async () => {
+    const { media: all } = await api('/api/media');
+    const opts = all.filter((m) => (m.kind === 'image' || m.kind === 'video') && !st.media.some((x) => x.id === m.id));
+    if (!opts.length) return toast(all.length ? 'Não há outras fotos ou vídeos na biblioteca' : 'A biblioteca está vazia: use "Enviar arquivo"', true);
+    const pending = ask('Escolher da biblioteca', `<input type="search" id="pick-search" placeholder="Buscar pelo nome" autocomplete="off">
+      <div class="pick-grid">${opts.map((m) => `<label class="pick" data-name="${esc(m.name.toLowerCase())}"><input type="checkbox" name="media" value="${m.id}"><span class="cm-thumb ${m.kind}">${mediaThumb(m)}</span><small>${esc(m.name)}</small></label>`).join('')}</div>`, 'Incluir');
+    $('pick-search').oninput = (ev) => {
+      const s2 = ev.target.value.trim().toLowerCase();
+      document.querySelectorAll('#ask-body .pick').forEach((el) => (el.hidden = s2 && !el.dataset.name.includes(s2)));
+    };
+    const r = await pending;
+    if (!r) return;
+    for (const id of r.all('media').map(Number)) st.media.push(opts.find((m) => m.id === id));
+    renderNetMedia(n);
+  };
+  q('[data-upload]').onclick = () => q('[data-file]').click();
+  q('[data-file]').onchange = async (e) => {
+    const files = [...e.target.files];
+    e.target.value = '';
+    for (const f of files) {
+      q('[data-busy]').textContent = `Enviando ${f.name}...`;
+      const li = document.createElement('li');
+      li.innerHTML = '<small></small><span class="bar"><span></span></span>';
+      const id = await uploadOne(f, li);
+      if (!id) { toast(`${f.name}: ${li.querySelector('small').textContent}`, true); continue; }
+      const { media: all } = await api('/api/media');
+      const m = all.find((x) => x.id === id);
+      if (m) st.media.push(m);
+    }
+    q('[data-busy]').textContent = '';
+    renderNetMedia(n);
+  };
+  q('[data-media]').onclick = (e) => {
+    const b = e.target.closest('[data-mv]');
+    if (!b) return;
+    const i = Number(b.dataset.i);
+    if (b.dataset.mv === 'x') st.media.splice(i, 1);
+    else if (i > 0) [st.media[i - 1], st.media[i]] = [st.media[i], st.media[i - 1]];
+    renderNetMedia(n);
+  };
+  form.onsubmit = (e) => { e.preventDefault(); submitNet(n); };
+  q('[data-tabs]').onclick = (e) => {
+    const b = e.target.closest('button[data-status]');
+    if (!b) return;
+    st.tab = b.dataset.status;
+    v.querySelectorAll('[data-tabs] button').forEach((x) => x.classList.toggle('active', x === b));
+    loadNetPosts(n);
+  };
+  q('[data-posts]').onclick = (e) => onPostClick(e, () => loadNet(n));
+  if (n === 'fb') {
+    q('[data-page]').onchange = () => loadPageLook();
+    v.querySelectorAll('[data-set]').forEach((b) => (b.onclick = () => setPageImage(b.dataset.set)));
+  }
+}
+const netView = (n) => $(n === 'ig' ? 'view-instagram' : 'view-facebook');
+function renderNetMedia(n) {
+  const st = netState[n];
+  netView(n).querySelector('[data-media]').innerHTML = st.media.map((m, i) => `<li><span class="cm-thumb ${m.kind}">${mediaThumb(m)}</span><span class="cm-name"><b>${esc(m.name)}</b><small>${esc(KIND_LABEL[m.kind])} · ${fmtSize(m.size)}</small></span>
+    ${i ? `<button type="button" class="quiet" data-mv="up" data-i="${i}" aria-label="Subir ${esc(m.name)}">↑</button>` : ''}<button type="button" class="quiet danger" data-mv="x" data-i="${i}" aria-label="Tirar ${esc(m.name)}">Tirar</button></li>`).join('');
+  renderNetPreview(n);
+}
+// Regras de cada rede, para avisar antes de publicar (o servidor confere de novo).
+function netWhy(n, media, format, text) {
+  if (media.some((m) => m.kind !== 'image' && m.kind !== 'video')) return 'Só fotos e vídeos.';
+  if (n === 'ig') {
+    if (!media.length) return 'O Instagram precisa de pelo menos uma foto ou um vídeo.';
+    if (media.some((m) => m.kind === 'image' && m.mime !== 'image/jpeg')) return 'O Instagram só aceita fotos em JPG.';
+    if (media.some((m) => m.kind === 'video' && !['video/mp4', 'video/quicktime'].includes(m.mime))) return 'O Instagram só aceita vídeos MP4 ou MOV.';
+    if (media.length > 10) return 'No máximo 10 mídias (carrossel).';
+    if (format === 'story' && media.length > 1) return 'Um story leva uma mídia só.';
+  } else {
+    if (media.some((m) => m.kind === 'video') && media.length > 1) return 'No Facebook, vídeo vai sozinho.';
+    if (media.length > 10) return 'No máximo 10 fotos.';
+    if (!media.length && !text.trim()) return 'Escreva o texto ou escolha uma foto.';
+  }
+  return '';
+}
+function renderNetPreview(n) {
+  const v = netView(n);
+  const st = netState[n];
+  const text = v.querySelector('[data-text]').value;
+  const accs = socialAccounts.filter((a) => a.network === NETS[n].network && v.querySelector(`[data-acc="${a.id}"]`)?.checked);
+  const acc = accs[0] || socialAccounts.find((a) => a.network === NETS[n].network);
+  const later = v.querySelector(`[name="when-${n}"]:checked`)?.value === 'later';
+  const when = later && v.querySelector('[data-when]').value ? shortDate(v.querySelector('[data-when]').value.replace('T', ' ')) : 'Agora';
+  const shown = renderTemplate(text, null, new Date().getHours());
+  v.querySelector('[data-count]').textContent = `${text.length}/${NETS[n].max}`;
+  const why = netWhy(n, st.media, st.format, text);
+  v.querySelector('[data-hint]').textContent = why || (n === 'ig' ? (st.format === 'story' ? 'Vai como story (some em 24 h).' : st.media.length > 1 ? `Vai como carrossel de ${st.media.length}.` : st.media[0]?.kind === 'video' ? 'Vai como Reels.' : '') : '');
+  v.querySelector('[data-hint]').classList.toggle('err', !!why);
+  const first = st.media[0];
+  const shot = first ? (first.kind === 'video' ? `<video src="${esc(first.url)}#t=0.5" preload="metadata" muted playsinline></video><span class="play" aria-hidden="true"></span>` : `<img src="${esc(first.url)}" alt="">`) : '';
+  const avatar = acc?.picture ? `<img src="${esc(acc.picture)}" alt="">` : '';
+  const who = acc ? (acc.username || acc.name) : NETS[n].name;
+  v.querySelector('[data-preview]').innerHTML = n === 'ig'
+    ? (st.format === 'story'
+      ? `<div class="ig-story">${shot || '<span class="ph">Escolha uma foto ou vídeo</span>'}<span class="ig-story-head"><span class="av">${avatar}</span><b>${esc(who)}</b><small>${esc(when)}</small></span></div>`
+      : `<div class="ig-post"><div class="ig-head"><span class="av">${avatar}</span><b>${esc(who)}</b><small>${esc(when)}</small></div>
+          <div class="ig-media">${shot || '<span class="ph">Escolha uma foto ou vídeo</span>'}${st.media.length > 1 ? `<span class="count">1/${st.media.length}</span>` : ''}</div>
+          ${st.media.length > 1 ? `<div class="dots">${st.media.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>` : ''}
+          <div class="ig-icons" aria-hidden="true"><i class="h"></i><i class="c"></i><i class="s"></i></div>
+          <p class="ig-cap"><b>${esc(who)}</b> ${esc(shown)}</p></div>`)
+    : `<div class="fb-post"><div class="fb-head"><span class="av">${avatar}</span><span><b>${esc(acc?.name || 'Sua Página')}</b><small>${esc(when)} · 🌐</small></span></div>
+        ${shown.trim() ? `<p class="fb-text">${esc(shown)}</p>` : ''}
+        ${st.media.length ? `<div class="fb-media n${Math.min(st.media.length, 4)}">${st.media.slice(0, 4).map((m, i) => `<span>${m.kind === 'video' ? `<video src="${esc(m.url)}#t=0.5" preload="metadata" muted playsinline></video><span class="play" aria-hidden="true"></span>` : `<img src="${esc(m.url)}" alt="">`}${i === 3 && st.media.length > 4 ? `<b class="more">+${st.media.length - 4}</b>` : ''}</span>`).join('')}</div>` : ''}
+        <div class="fb-bar" aria-hidden="true"><span>Curtir</span><span>Comentar</span><span>Compartilhar</span></div></div>`;
+}
+async function loadNet(n) {
+  const v = netView(n);
+  if (!v.childElementCount) buildNet(n);
+  const r = await api('/api/social');
+  socialAccounts = r.accounts;
+  const N = NETS[n];
+  const accs = r.accounts.filter((a) => a.network === N.network);
+  v.querySelector('[data-empty]').hidden = !!accs.length;
+  v.querySelector('[data-body]').hidden = !accs.length;
+  v.querySelector('[data-accounts]').innerHTML = accs.slice(0, 6).map((a) => `<span class="acc-chip">${a.picture ? `<img src="${esc(a.picture)}" alt="">` : ''}${esc(a.username ? '@' + a.username : a.name)}</span>`).join('') + (accs.length > 6 ? `<span class="acc-chip">+${accs.length - 6}</span>` : '');
+  if (!accs.length) return;
+  const box = v.querySelector('[data-accs]');
+  const checked = new Set([...box.querySelectorAll('input:checked')].map((i) => i.value));
+  box.innerHTML = '<legend class="sub">Publicar em</legend>' + accs.map((a, i) => `<label class="check acc-opt"><input type="checkbox" value="${a.id}" data-acc="${a.id}" ${checked.size ? (checked.has(String(a.id)) ? 'checked' : '') : (i === 0 ? 'checked' : '')}>${a.picture ? `<img src="${esc(a.picture)}" alt="">` : ''}${esc(a.username ? '@' + a.username : a.name)}</label>`).join('');
+  if (n === 'fb') {
+    const sel = v.querySelector('[data-page]');
+    const cur = sel.value;
+    sel.innerHTML = accs.map((a) => `<option value="${esc(a.ext_id)}">${esc(a.name)}</option>`).join('');
+    if (cur) sel.value = cur;
+    loadPageLook();
+  }
+  renderNetPreview(n);
+  loadNetPosts(n);
+}
+async function loadNetPosts(n) {
+  const v = netView(n);
+  const st = netState[n];
+  const [{ posts: list }, { posts: all }] = await Promise.all([
+    api(`/api/posts?rede=${n}&status=${st.tab}`),
+    api(`/api/posts?rede=${n}&status=all&de=${nowStamp().slice(0, 10)}`),
+  ]);
+  const today = nowStamp().slice(0, 10);
+  const t = all.filter((p) => p.send_at.startsWith(today));
+  v.querySelector('[data-stats]').innerHTML = `
+    <span><b>${t.filter((p) => p.status === 'sent').length}</b> publicado(s) hoje</span>
+    <span><b>${t.filter((p) => p.status === 'pending').length}</b> ainda hoje</span>
+    <span><b>${all.filter((p) => p.status === 'pending').length}</b> programado(s) no total</span>
+    ${t.some((p) => p.status === 'failed') ? `<span class="bad"><b>${t.filter((p) => p.status === 'failed').length}</b> falha(s) hoje</span>` : ''}`;
+  const box = v.querySelector('[data-posts]');
+  if (!list.length) { box.innerHTML = `<p class="empty">${st.tab === 'pending' ? 'Nada programado. Crie um post acima ou peça para a IA.' : 'Nada aqui.'}</p>`; return; }
+  const byDay = new Map();
+  for (const p of list) (byDay.get(p.send_at.slice(0, 10)) || byDay.set(p.send_at.slice(0, 10), []).get(p.send_at.slice(0, 10))).push(p);
+  box.innerHTML = [...byDay].map(([day, items]) => `<section class="post-day"><h3>${esc(dayTitle(day))} <span class="note">${items.length} post(s)</span></h3><div class="post-grid">${items.map(postCard).join('')}</div></section>`).join('');
+}
+async function submitNet(n) {
+  const v = netView(n);
+  const st = netState[n];
+  const N = NETS[n];
+  const text = v.querySelector('[data-text]').value;
+  const accs = socialAccounts.filter((a) => a.network === N.network && v.querySelector(`[data-acc="${a.id}"]`)?.checked);
+  if (!accs.length) return toast('Marque pelo menos uma conta', true);
+  const why = netWhy(n, st.media, st.format, text);
+  if (why) return toast(why, true);
+  const later = v.querySelector(`[name="when-${n}"]:checked`).value === 'later';
+  const when = later ? v.querySelector('[data-when]').value.replace('T', ' ') : nowStamp(2); // 2 min: o motor não pega antes do "Publicar agora"
+  if (later && !when) return toast('Escolha o dia e a hora', true);
+  const btn = v.querySelector('[data-submit]');
+  const busy = v.querySelector('[data-busy]');
+  btn.disabled = true;
+  try {
+    const r = await send('/api/posts/batch', 'POST', { lote: N.name, envios: accs.map((a) => ({ quando: when, rede: N.network, conta: a.ext_id, texto: text, midias: st.media.map((m) => '#' + m.id), formato: st.format || undefined })) });
+    if (later) toast(`${r.created} post(s) programado(s)`);
+    else {
+      let ok = 0;
+      for (const id of r.ids) {
+        busy.textContent = `Publicando ${ok + 1} de ${r.ids.length}...${st.media.some((m) => m.kind === 'video') ? ' Vídeo pode levar alguns minutos.' : ''}`;
+        try { await send(`/api/posts/${id}/send-now`, 'POST'); ok++; } catch (err) {
+          await send('/api/posts/cancel', 'POST', { ids: [id] }).catch(() => {});
+          toast(`Não publicou: ${err.message}`, true);
+        }
+      }
+      if (ok) toast(`✅ Publicado em ${ok} conta(s)`);
+    }
+    st.media = [];
+    v.querySelector('[data-text]').value = '';
+    renderNetMedia(n);
+  } catch (err) { toast(err.message, true); }
+  btn.disabled = false;
+  busy.textContent = '';
+  loadNetPosts(n);
+}
+async function loadPageLook() {
+  const v = netView('fb');
+  const id = v.querySelector('[data-page]').value;
+  const look = v.querySelector('[data-look]');
+  if (!id) return;
+  look.innerHTML = '<p class="note">Carregando...</p>';
+  try {
+    const p = await api('/api/social/page/' + encodeURIComponent(id));
+    look.innerHTML = `<div class="look-cover">${p.capa ? `<img src="${esc(p.capa)}" alt="Capa atual">` : '<span>Sem capa</span>'}</div>
+      <div class="look-row"><span class="look-pic">${p.foto ? `<img src="${esc(p.foto)}" alt="Foto atual">` : ''}</span>
+      <span><b>${esc(p.nome)}</b><small>${p.seguidores ?? p.curtidas ?? 0} seguidores${p.categoria ? ' · ' + esc(p.categoria) : ''}</small>${p.link ? `<a class="link" href="${esc(p.link)}" target="_blank" rel="noopener">Abrir no Facebook</a>` : ''}</span></div>`;
+  } catch (err) { look.innerHTML = `<p class="err">${esc(err.message)}</p>`; }
+}
+async function setPageImage(kind) {
+  const v = netView('fb');
+  const page = v.querySelector('[data-page]').value;
+  const { media: all } = await api('/api/media');
+  const imgs = all.filter((m) => m.kind === 'image');
+  if (!imgs.length) return toast('Suba a imagem em Mídias primeiro', true);
+  const r = await ask(kind === 'capa' ? 'Escolher a capa' : 'Escolher a foto de perfil', `<div class="pick-grid">${imgs.map((m, i) => `<label class="pick"><input type="radio" name="media" value="${m.id}" ${i ? '' : 'checked'}><span class="cm-thumb image">${mediaThumb(m)}</span><small>${esc(m.name)}</small></label>`).join('')}</div>`, kind === 'capa' ? 'Usar como capa' : 'Usar como foto');
+  if (!r) return;
+  try {
+    toast('Enviando para o Facebook...');
+    await send('/api/social/page-image', 'POST', { page, mediaId: Number(r.media), kind });
+    toast(kind === 'capa' ? '✅ Capa trocada' : '✅ Foto de perfil trocada');
+    setTimeout(loadPageLook, 1500);
+  } catch (err) { toast(err.message, true); }
+}
 
 // ---- Chaves de API ----
 async function loadKeys() {
@@ -1785,5 +2107,5 @@ document.querySelectorAll('[data-close]').forEach((b) => (b.onclick = () => b.cl
   route();
   refreshStatus();
   setInterval(refreshStatus, 3000);
-  setInterval(() => { if (!$('view-hoje').hidden) loadDashboard(); }, 10000);
+  setInterval(() => { if (!$('view-hoje').hidden) loadDashboard(); if (!$('view-inicio').hidden) loadOverview(); }, 10000);
 })();

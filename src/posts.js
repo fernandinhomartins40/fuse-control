@@ -157,9 +157,12 @@ async function importBatch(userId, data, { uploaded = new Map(), groups = null, 
   return { ok: true, batch, created: ids.length, ids, errors, warnings };
 }
 
-function list(userId, { status, batch, from, to, limit = 500 } = {}) {
+// Canal: ig (Instagram), fb (Facebook) ou wa (WhatsApp: grupos e pessoas).
+const NET_SQL = { ig: "target LIKE 'ig:%'", fb: "target LIKE 'fb:%'", wa: "(target IS NULL OR (target NOT LIKE 'ig:%' AND target NOT LIKE 'fb:%'))" };
+function list(userId, { status, batch, from, to, net, limit = 500 } = {}) {
   const where = ['user_id = ?'];
   const args = [userId];
+  if (NET_SQL[net]) where.push(NET_SQL[net]);
   if (status && status !== 'all') { where.push('status = ?'); args.push(status); }
   if (batch) { where.push('batch = ?'); args.push(batch); }
   if (from) { where.push('send_at >= ?'); args.push(String(from)); }
@@ -189,6 +192,33 @@ const pendingCount = (userId) => sql.prepare("SELECT COUNT(*) AS n FROM posts WH
 const markSent = (id, link = null) => sql.prepare("UPDATE posts SET status = 'sent', error = NULL, link = ?, sent_at = datetime('now', 'localtime') WHERE id = ?").run(link, id);
 const markFailed = (id, error) => sql.prepare("UPDATE posts SET status = 'failed', error = ? WHERE id = ?").run(String(error).slice(0, 300), id);
 const setTarget = (id, target, name) => sql.prepare('UPDATE posts SET target = ?, target_name = ? WHERE id = ?').run(target, name, id);
+// Edita um programado que ainda não saiu: texto, data/hora e mídias (nome, "#id").
+function update(userId, id, { texto, quando, midias } = {}) {
+  const p = sql.prepare("SELECT * FROM posts WHERE user_id = ? AND id = ? AND status = 'pending'").get(userId, id);
+  if (!p) throw new Error('Programado não encontrado ou já enviado');
+  const text = texto === undefined ? p.text : String(texto).slice(0, 4000);
+  let sendAt = p.send_at;
+  if (quando !== undefined) {
+    const d = parseWhen(quando);
+    if (!d) throw new Error('"quando" inválido (use "2026-12-09 08:00")');
+    sendAt = stamp(d);
+  }
+  let ids = p.media_ids;
+  if (midias !== undefined) {
+    ids = [].concat(midias).map((ref) => {
+      const m = media.findByRef(userId, ref);
+      if (!m) throw new Error(`mídia "${ref}" não encontrada na biblioteca`);
+      return m.id;
+    }).join(',');
+  }
+  if (!text.trim() && !ids) throw new Error('sem texto e sem mídias');
+  const net = social.isSocial(p.target) ? (p.target.startsWith('ig:') ? 'instagram' : 'facebook') : null;
+  const why = net && social.check(net, (ids ? ids.split(',') : []).map((x) => media.get(userId, Number(x))), p.format, text);
+  if (why) throw new Error(why);
+  sql.prepare('UPDATE posts SET text = ?, send_at = ?, media_ids = ? WHERE id = ?').run(text, sendAt, ids, id);
+  return list(userId, { status: 'all' }).find((x) => x.id === id);
+}
+
 const today = (userId) => list(userId, { from: stamp(new Date()).slice(0, 10), to: stamp(new Date()).slice(0, 10) });
 
-module.exports = { parseWhen, stamp, findGroup, importBatch, list, batches, cancel, retry, dueList, pendingCount, markSent, markFailed, setTarget, today };
+module.exports = { update, parseWhen, stamp, findGroup, importBatch, list, batches, cancel, retry, dueList, pendingCount, markSent, markFailed, setTarget, today };

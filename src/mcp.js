@@ -44,6 +44,8 @@ const TOOLS = [
   { name: 'listar_grupos', description: 'Grupos do WhatsApp conectado (id, nome, participantes).', inputSchema: obj({}) },
   { name: 'foto_perfil_pagina', description: 'Troca a foto de perfil de uma Página do Facebook por uma foto da biblioteca (suba antes com subir_midia_*). Quadrada, mínimo 320x320.', inputSchema: obj({ pagina: str('Nome da Página (listar_redes)'), midia: str('Nome na biblioteca ou "#id"') }, ['pagina', 'midia']) },
   { name: 'capa_pagina', description: 'Troca a capa de uma Página do Facebook por uma foto da biblioteca. Tamanho recomendado 1640x624 (mínimo 400x150).', inputSchema: obj({ pagina: str('Nome da Página (listar_redes)'), midia: str('Nome na biblioteca ou "#id"') }, ['pagina', 'midia']) },
+  { name: 'ver_pagina', description: 'Informações de uma Página do Facebook: nome, sobre, descrição, site, telefone, curtidas, seguidores, foto e capa.', inputSchema: obj({ pagina: str('Nome da Página (listar_redes)') }, ['pagina']) },
+  { name: 'editar_info_pagina', description: 'Altera textos da Página do Facebook. Só os campos enviados mudam.', inputSchema: obj({ pagina: str(), sobre: str('Texto curto do "Sobre" (até 255)'), descricao: str('Descrição longa'), site: str(), telefone: str() }, ['pagina']) },
   { name: 'listar_redes', description: 'Contas do Instagram e Páginas do Facebook conectadas (para usar em "rede"/"conta" no agendar_lote).', inputSchema: obj({}) },
   { name: 'guia_formato', description: 'Formato completo do lote de envios programados, com exemplo.', inputSchema: obj({}) },
   // mídias
@@ -54,7 +56,9 @@ const TOOLS = [
   { name: 'apagar_midia', description: 'Apaga uma mídia que não está em envio programado pendente.', inputSchema: obj({ midia: str('Nome ou "#id"') }, ['midia']) },
   // programados por data
   { name: 'agendar_lote', description: 'Agenda vários envios com data e hora. Valida tudo antes; se houver erro nada é gravado. simular=true só valida.', inputSchema: obj({ lote: str('Nome do lote'), padrao: obj({ grupo: str(), para: str(), rede: str(), redes: arr(str()), conta: str(), formato: str(), midia_primeiro: bool() }), envios: arr(ENVIO), simular: bool() }, ['envios']) },
-  { name: 'listar_programados', description: 'Envios programados por data.', inputSchema: obj({ status: { type: 'string', enum: ['pending', 'sent', 'failed', 'canceled', 'all'] }, lote: str(), de: str('AAAA-MM-DD'), ate: str('AAAA-MM-DD') }) },
+  { name: 'listar_programados', description: 'Envios e posts programados por data (WhatsApp, Instagram e Facebook).', inputSchema: obj({ status: { type: 'string', enum: ['pending', 'sent', 'failed', 'canceled', 'all'] }, rede: { type: 'string', enum: ['whatsapp', 'instagram', 'facebook'] }, lote: str(), de: str('AAAA-MM-DD'), ate: str('AAAA-MM-DD') }) },
+  { name: 'postar_agora', description: 'Publica/envia na hora (sem esperar o motor) e devolve o link do post. Mesmos campos de um envio do lote, sem "quando": rede/redes + conta (Instagram/Facebook) ou grupo/para (WhatsApp).', inputSchema: obj({ rede: str('"instagram" ou "facebook"'), redes: arr(str()), conta: str(), formato: str('"story" (só Instagram)'), grupo: str(), para: str(), texto: str(), midias: MIDIAS }) },
+  { name: 'editar_programado', description: 'Muda texto/legenda, data e hora ou as mídias de um programado que ainda não saiu.', inputSchema: obj({ id: int(), texto: str(), quando: str('"AAAA-MM-DD HH:MM"'), midias: MIDIAS }, ['id']) },
   { name: 'listar_lotes', description: 'Lotes com contagem de pendentes, enviados e falhas.', inputSchema: obj({}) },
   { name: 'cancelar_programados', description: 'Cancela envios ainda não enviados, por ids ou lote inteiro.', inputSchema: obj({ ids: arr(int()), lote: str() }) },
   { name: 'enviar_programado_agora', description: 'Adianta um envio programado: manda agora.', inputSchema: obj({ id: int() }, ['id']) },
@@ -227,13 +231,38 @@ async function callTool(user, name, a = {}) {
       return r;
     }
     case 'listar_programados':
-      return posts.list(uid, { status: a.status || 'pending', batch: a.lote, from: a.de, to: a.ate, limit: 300 })
+      return posts.list(uid, { status: a.status || 'pending', batch: a.lote, from: a.de, to: a.ate, net: { whatsapp: 'wa', instagram: 'ig', facebook: 'fb' }[a.rede], limit: 300 })
         .map((p) => ({ id: p.id, lote: p.batch, quando: p.send_at, destino: p.target_name || p.target, formato: p.format || undefined, texto: p.text, midias: p.media.map((m) => m.name), status: p.status, erro: p.error, link: p.link || undefined }));
     case 'listar_lotes': return posts.batches(uid);
     case 'cancelar_programados': {
       const n = posts.cancel(uid, { ids: (a.ids || []).map(Number), batch: a.lote });
       if (n) store.event(uid, 'info', `${n} envio(s) programado(s) cancelado(s) pela IA.`);
       return { cancelados: n };
+    }
+    case 'postar_agora': {
+      const pad = (n) => String(n).padStart(2, '0');
+      const d = new Date(Date.now() + 2 * 60000); // 2 min à frente: o motor não pega o mesmo post enquanto ele é publicado aqui
+      const envio = { ...a, quando: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` };
+      const r = await posts.importBatch(uid, { lote: 'Postado agora', envios: [envio] }, { groups: await groupsOf(uid).catch(() => null) });
+      if (!r.ok) throw new Error(r.errors.join(' | '));
+      const out = [];
+      for (const id of r.ids) {
+        // Se não saiu agora, cancela: "postar agora" não deve sair sozinho mais tarde.
+        try { await engine.runPostNow(uid, id); } catch (err) { posts.cancel(uid, { ids: [id] }); out.push({ id, ok: false, erro: err.message }); continue; }
+        const p = posts.list(uid, { status: 'sent', limit: 50 }).find((x) => x.id === id);
+        out.push({ id, ok: true, destino: p?.target_name, link: p?.link || undefined });
+      }
+      return out;
+    }
+    case 'editar_programado': {
+      const p = posts.update(uid, Number(a.id), { texto: a.texto, quando: a.quando, midias: a.midias });
+      return { id: p.id, quando: p.send_at, destino: p.target_name, texto: p.text, midias: p.media.map((m) => m.name) };
+    }
+    case 'ver_pagina': return social.pageInfo(uid, a.pagina);
+    case 'editar_info_pagina': {
+      const r = await social.updatePageInfo(uid, a.pagina, a);
+      store.event(uid, 'ok', `Informações da Página ${r.nome} alteradas pela IA.`);
+      return r;
     }
     case 'enviar_programado_agora': await engine.runPostNow(uid, Number(a.id)); return { enviado: true };
     case 'reprogramar': {

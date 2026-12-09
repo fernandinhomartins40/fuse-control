@@ -220,6 +220,36 @@ app.get('/api/whatsapp/groups', wrap(async (req, res) => {
 
 // ---- Painel e ajustes do envio automático ----
 app.get('/api/dashboard', (req, res) => res.json(engine.dashboard(req.user.id)));
+// Início: resumo dos três canais e a agenda de hoje de todos eles.
+app.get('/api/overview', (req, res) => {
+  const uid = req.user.id;
+  const d = engine.dashboard(uid);
+  const day = posts.stamp(new Date()).slice(0, 10);
+  const week = posts.stamp(new Date(Date.now() + 7 * 86400000));
+  const accs = social.accounts(uid);
+  const net = (n, network) => {
+    const today = posts.list(uid, { net: n, status: 'all', from: day, to: day }).filter((p) => p.status !== 'canceled');
+    const next = posts.list(uid, { net: n, status: 'pending', limit: 1 })[0] || null;
+    const last = posts.list(uid, { net: n, status: 'sent', limit: 1 })[0] || null;
+    return {
+      accounts: accs.filter((a) => a.network === network).length,
+      sent: today.filter((p) => p.status === 'sent').length, pending: today.filter((p) => p.status === 'pending').length, failed: today.filter((p) => p.status === 'failed').length,
+      week: posts.list(uid, { net: n, status: 'pending', to: week }).length,
+      next, last,
+    };
+  };
+  const agenda = [
+    ...d.schedulesToday.map((s) => ({ channel: 'wa', time: s.time, title: s.name, sub: `Recorrente · ${s.target}`, status: s.sent ? 'sent' : s.skipped ? 'canceled' : 'pending', kind: 'rec', id: s.id })),
+    ...posts.list(uid, { status: 'all', from: day, to: day }).filter((p) => p.status !== 'canceled').map((p) => ({
+      channel: social.isSocial(p.target) ? p.target.slice(0, 2) : 'wa', time: p.send_at.slice(11), title: p.target_name || p.target,
+      sub: p.text.slice(0, 90), media: p.media[0] || null, status: p.status, kind: 'post', id: p.id, link: p.link,
+    })),
+  ].sort((a, b) => (a.time < b.time ? -1 : 1));
+  res.json({
+    whatsapp: { state: wa.get(uid).state, health: d.health, healthText: d.healthText, sentToday: d.sentToday, limit: d.limit, autoOn: d.autoOn, paused: d.paused, pending: d.pending },
+    instagram: net('ig', 'instagram'), facebook: net('fb', 'facebook'), agenda, events: d.events.slice(0, 15),
+  });
+});
 
 const publicConfig = (cfg) => {
   const { warmupDay, strikes, lastRestrictedDay, ...rest } = cfg;
@@ -522,7 +552,10 @@ const groupsIfReady = async (userId) => {
   const c = wa.get(userId);
   return c.state === 'ready' ? c.listGroups().catch(() => null) : null;
 };
-app.get('/api/posts', (req, res) => res.json({ posts: posts.list(req.user.id, { status: req.query.status, batch: req.query.lote || req.query.batch, from: req.query.de, to: req.query.ate }) }));
+app.get('/api/posts', (req, res) => res.json({ posts: posts.list(req.user.id, { status: req.query.status, batch: req.query.lote || req.query.batch, from: req.query.de, to: req.query.ate, net: req.query.rede }) }));
+app.patch('/api/posts/:id', (req, res) => {
+  try { res.json(posts.update(req.user.id, Number(req.params.id), req.body || {})); } catch (err) { res.status(400).json({ error: err.message }); }
+});
 app.get('/api/posts/batches', (req, res) => res.json({ batches: posts.batches(req.user.id) }));
 // JSON direto (API/IA): { lote, padrao, envios: [...], simular }
 app.post('/api/posts/batch', wrap(async (req, res) => {
@@ -580,6 +613,12 @@ app.get('/api/social/callback', async (req, res) => {
 app.post('/api/social/token', noKey, wrap(async (req, res) => {
   social.saveApp(req.user.id, { baseUrl: baseUrl(req) });
   res.json(await social.importPages(req.user.id, req.body?.token || ''));
+}));
+app.get('/api/social/page/:id', wrap(async (req, res) => res.json(await social.pageInfo(req.user.id, req.params.id))));
+app.post('/api/social/page-image', wrap(async (req, res) => {
+  const r = await social.setPageImage(req.user.id, req.body?.page, media.get(req.user.id, Number(req.body?.mediaId)), req.body?.kind === 'capa' ? 'capa' : 'perfil');
+  store.event(req.user.id, 'ok', `${req.body?.kind === 'capa' ? 'Capa' : 'Foto de perfil'} da Página ${r.pagina} trocada.`);
+  res.json(r);
 }));
 app.delete('/api/social/accounts/:id', noKey, (req, res) => res.json({ removed: social.removeAccount(req.user.id, Number(req.params.id)) }));
 

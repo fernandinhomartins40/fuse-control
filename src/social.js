@@ -263,6 +263,25 @@ async function setPageImage(userId, pageRef, m, kind) {
   return { pagina: acc.name, link: `https://www.facebook.com/${acc.ext_id}` };
 }
 
+// Informações da Página (para a IA ver e editar).
+const PAGE_FIELDS = 'name,about,description,website,phone,link,fan_count,followers_count,category,picture{url},cover{source}';
+async function pageInfo(userId, pageRef) {
+  const acc = findAccount(userId, 'facebook', pageRef);
+  const p = await graph(`/${acc.ext_id}`, { token: acc.token, params: { fields: PAGE_FIELDS } });
+  return { nome: p.name, sobre: p.about || '', descricao: p.description || '', site: p.website || '', telefone: p.phone || '', categoria: p.category, curtidas: p.fan_count, seguidores: p.followers_count, link: p.link, foto: p.picture?.data?.url || null, capa: p.cover?.source || null };
+}
+async function updatePageInfo(userId, pageRef, { sobre, descricao, site, telefone } = {}) {
+  const acc = findAccount(userId, 'facebook', pageRef);
+  const params = {};
+  if (sobre !== undefined) params.about = String(sobre).slice(0, 255);
+  if (descricao !== undefined) params.description = String(descricao).slice(0, 5000);
+  if (site !== undefined) params.website = String(site);
+  if (telefone !== undefined) params.phone = String(telefone);
+  if (!Object.keys(params).length) throw new Error('nada para alterar (sobre, descricao, site, telefone)');
+  await graph(`/${acc.ext_id}`, { method: 'POST', token: acc.token, params });
+  return pageInfo(userId, acc.ext_id);
+}
+
 // Publica um programado (linha de posts com target "ig:…" ou "fb:…").
 async function publish(userId, p) {
   const [pre, extId] = p.target.split(/:(.+)/);
@@ -277,4 +296,4 @@ async function publish(userId, p) {
   return network === 'instagram' ? publishInstagram(userId, acc, files, text, p.format) : publishFacebook(userId, acc, files, text);
 }
 
-module.exports = { setPageImage, SCOPES, NET_LABEL, PREFIX, isSocial, getApp, saveApp, appOut, connectUrl, finishConnect, importPages, accounts, accountLabel, removeAccount, findAccount, check, publicUrl, verifyPublic, publish };
+module.exports = { pageInfo, updatePageInfo, setPageImage, SCOPES, NET_LABEL, PREFIX, isSocial, getApp, saveApp, appOut, connectUrl, finishConnect, importPages, accounts, accountLabel, removeAccount, findAccount, check, publicUrl, verifyPublic, publish };

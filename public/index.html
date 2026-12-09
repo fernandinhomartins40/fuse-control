@@ -13,29 +13,64 @@
 <body>
   <a class="skip" href="#main">Pular para o conteúdo</a>
 
-  <header class="topbar">
-    <span class="logo">zapfuse</span>
-    <nav class="nav" aria-label="Seções">
-      <a href="#hoje" data-view="hoje">Hoje</a>
-      <a href="#campanhas" data-view="campanhas">Campanhas</a>
-      <a href="#agendamentos" data-view="agendamentos">Agendamentos</a>
-      <a href="#midias" data-view="midias">Mídias</a>
-      <a href="#contatos" data-view="contatos">Contatos</a>
-      <a href="#verificar" data-view="verificar">Verificar</a>
-      <a href="#ajustes" data-view="ajustes">Ajustes</a>
-      <a href="/guia.html" target="_blank" rel="noopener">Guia</a>
-    </nav>
-    <div class="top-actions">
-      <button id="badge" class="status-chip" type="button" aria-haspopup="dialog" title="Conexão com o WhatsApp">...</button>
-      <span id="user" class="user"><img id="user-pic" alt="" hidden><span id="user-name"></span></span>
-      <button id="btn-password" class="quiet" type="button">Senha</button>
-      <button id="btn-logout-app" class="quiet" type="button">Sair</button>
+  <aside class="sidebar" id="sidebar">
+    <div class="side-top">
+      <span class="logo">zapfuse</span>
+      <button id="btn-menu" class="menu-btn" type="button" aria-expanded="false" aria-controls="side-nav">Menu</button>
     </div>
-  </header>
+    <nav id="side-nav" class="side-nav" aria-label="Seções">
+      <a href="#inicio" data-view="inicio"><i class="ico ico-home" aria-hidden="true"></i>Início</a>
+      <div class="nav-group">
+        <p class="nav-title"><i class="brand wa" aria-hidden="true"></i>WhatsApp</p>
+        <button id="badge" class="status-chip" type="button" aria-haspopup="dialog" title="Conexão com o WhatsApp">...</button>
+        <a href="#hoje" data-view="hoje">Painel</a>
+        <a href="#campanhas" data-view="campanhas">Campanhas</a>
+        <a href="#agendamentos" data-view="agendamentos">Agendamentos</a>
+        <a href="#contatos" data-view="contatos">Contatos</a>
+        <a href="#verificar" data-view="verificar">Verificar números</a>
+      </div>
+      <div class="nav-group">
+        <p class="nav-title">Redes sociais</p>
+        <a href="#instagram" data-view="instagram"><i class="brand ig" aria-hidden="true"></i>Instagram</a>
+        <a href="#facebook" data-view="facebook"><i class="brand fb" aria-hidden="true"></i>Facebook</a>
+      </div>
+      <div class="nav-group">
+        <p class="nav-title">Geral</p>
+        <a href="#midias" data-view="midias">Mídias</a>
+        <a href="#ajustes" data-view="ajustes">Ajustes</a>
+        <a href="/guia.html" target="_blank" rel="noopener">Guia</a>
+      </div>
+    </nav>
+    <div class="side-foot">
+      <span id="user" class="user"><img id="user-pic" alt="" hidden><span id="user-name"></span></span>
+      <span class="side-links"><button id="btn-password" class="quiet" type="button">Senha</button><button id="btn-logout-app" class="quiet" type="button">Sair</button></span>
+    </div>
+  </aside>
 
   <main id="main" class="main">
-    <!-- ================= HOJE ================= -->
-    <section id="view-hoje" class="view" aria-labelledby="h-today">
+    <!-- ================= INÍCIO (todos os canais) ================= -->
+    <section id="view-inicio" class="view" aria-labelledby="h-home">
+      <div class="view-head"><h1 id="h-home">Início</h1><p id="home-date" class="lead flat"></p></div>
+      <div id="ov-channels" class="channels"></div>
+      <div class="today-grid">
+        <section class="card" aria-labelledby="h-agenda">
+          <div class="section-head"><h2 id="h-agenda">Agenda de hoje</h2></div>
+          <ol id="ov-agenda" class="agenda"></ol>
+        </section>
+        <section class="card" aria-labelledby="h-ov-events">
+          <div class="section-head"><h2 id="h-ov-events">O que aconteceu</h2></div>
+          <ol id="ov-events" class="events"></ol>
+        </section>
+      </div>
+    </section>
+
+    <!-- ================= INSTAGRAM / FACEBOOK (montadas pelo app.js) ================= -->
+    <section id="view-instagram" class="view net-view" data-net="ig" aria-labelledby="h-net-ig" hidden></section>
+    <section id="view-facebook" class="view net-view" data-net="fb" aria-labelledby="h-net-fb" hidden></section>
+
+    <!-- ================= WHATSAPP: PAINEL ================= -->
+    <section id="view-hoje" class="view" aria-labelledby="h-today" hidden>
+      <div class="view-head"><p class="channel-title"><i class="brand wa big" aria-hidden="true"></i>WhatsApp</p></div>
       <div class="today-hero" id="today-hero">
         <div class="hero-main">
           <p class="hero-health"><span id="health-dot" class="health-dot"></span><span id="health-text">Carregando...</span></p>
@@ -71,7 +106,7 @@
     <section id="view-campanhas" class="view" aria-labelledby="h-camps" hidden>
       <div id="campaign-list-view">
         <div class="view-head">
-          <h1 id="h-camps">Campanhas</h1>
+          <h1 id="h-camps"><i class="brand wa big" aria-hidden="true"></i>Campanhas</h1>
           <button id="btn-new-campaign" class="primary" type="button">Nova campanha</button>
         </div>
         <p class="lead">Cada campanha tem a sua mensagem e a sua lista. Só as <b>ativas</b> são enviadas, todas juntas respeitando o limite do dia.</p>
@@ -169,10 +204,9 @@
     <section id="view-agendamentos" class="view" aria-labelledby="h-scheds" hidden>
       <div id="schedule-list-view">
         <div class="view-head">
-          <h1 id="h-scheds">Agendamentos</h1>
+          <h1 id="h-scheds"><i class="brand wa big" aria-hidden="true"></i>Agendamentos do WhatsApp</h1>
           <div class="head-actions">
             <a class="btn soft" href="#midias">Biblioteca de mídia</a>
-            <button id="btn-new-social" class="soft" type="button">Novo post nas redes</button>
             <button id="btn-import" class="primary" type="button">Importar lote</button>
           </div>
         </div>
@@ -329,7 +363,7 @@
     <!-- ================= CONTATOS ================= -->
     <section id="view-contatos" class="view" aria-labelledby="h-contacts" hidden>
       <div class="view-head">
-        <h1 id="h-contacts">Contatos</h1>
+        <h1 id="h-contacts"><i class="brand wa big" aria-hidden="true"></i>Contatos</h1>
         <div class="head-actions">
           <button id="btn-find-names" class="soft" type="button">Buscar nomes</button>
           <button id="btn-verify" class="soft" type="button">Verificar números</button>
@@ -376,7 +410,7 @@
 
     <!-- ================= VERIFICAR ================= -->
     <section id="view-verificar" class="view" aria-labelledby="h-verify" hidden>
-      <div class="view-head"><h1 id="h-verify">Verificar números</h1></div>
+      <div class="view-head"><h1 id="h-verify"><i class="brand wa big" aria-hidden="true"></i>Verificar números</h1></div>
       <p class="lead">O <b>WhatsApp verificador</b> confere, um por um e devagar, se cada número existe no WhatsApp e traz o nome quando o WhatsApp mostra. <b>Ele nunca envia mensagens.</b> Quem tem WhatsApp pode virar contato; quem não tem fica separado.</p>
       <div class="verify-top">
         <section class="card verify-run" aria-labelledby="h-vrun">

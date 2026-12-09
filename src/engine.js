@@ -461,7 +461,7 @@ function dashboard(userId) {
     pending,
     schedulesToday,
     events: store.events(userId, 40),
-    postsToday: posts.today(userId).filter((p) => p.status !== 'canceled').map((p) => ({ id: p.id, time: p.send_at.slice(11), target: p.target_name || p.target, status: p.status, text: p.text.slice(0, 80), media: p.media.length })),
+    postsToday: posts.today(userId).filter((p) => p.status !== 'canceled' && !social.isSocial(p.target)).map((p) => ({ id: p.id, time: p.send_at.slice(11), target: p.target_name || p.target, status: p.status, text: p.text.slice(0, 80), media: p.media.length })),
   };
 }
 

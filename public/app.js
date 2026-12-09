@@ -89,7 +89,7 @@ function ask(title, html, okText = 'OK') {
 const confirmBox = (title, text, okText = 'Confirmar') => ask(title, `<p>${esc(text)}</p>`, okText).then((r) => r !== null);
 
 // ---- Navegação ----
-const VIEWS = ['inicio', 'hoje', 'campanhas', 'agendamentos', 'instagram', 'facebook', 'metricas', 'midias', 'contatos', 'verificar', 'ajustes'];
+const VIEWS = ['inicio', 'hoje', 'campanhas', 'agendamentos', 'instagram', 'facebook', 'metricas', 'midias', 'contatos', 'verificar', 'ajustes', 'estudio'];
 function route() {
   const [name, arg] = location.hash.slice(1).split('/');
   const view = VIEWS.includes(name) ? name : 'inicio';
@@ -107,6 +107,7 @@ function route() {
   if (view === 'verificar') loadVerify();
   if (view === 'ajustes') { showPane(arg); loadSettings(); loadKeys(); loadSocial(); loadEmailSettings(); }
   if (view === 'metricas') loadMetrics();
+  if (view === 'estudio') loadStudio(arg);
   window.scrollTo(0, 0);
 }
 window.onhashchange = route;
@@ -2708,3 +2709,468 @@ $('ch-editor').addEventListener('submit', async (e) => {
     openChannelCampaign(r.id);
   } catch (err) { toast(err.message, true); }
 });
+
+// ---- Estúdio: marcas, conversa com os agentes (Claude Code / Codex), editor de artes e contas ----
+const st = { data: null, brandId: Number(localStorage.getItem('st-brand')) || null, tab: 'chat', chats: [], chatId: null, chat: null, msgs: [], lastId: 0, poll: null, att: [] };
+const ST_TABS = ['chat', 'acervo', 'editor', 'contas'];
+const curBrand = () => st.data?.brands.find((b) => b.id === st.brandId) || null;
+const mdLite = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`\n]+)`/g, '<code>$1</code>')
+  .split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
+
+async function loadStudio(tab) {
+  try { st.data = await api('/api/studio'); } catch (err) { return toast(err.message, true); }
+  if (!curBrand()) st.brandId = st.data.brands[0]?.id || null;
+  $('st-brand').innerHTML = st.data.brands.map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join('');
+  $('st-brand').hidden = !st.data.brands.length;
+  if (st.brandId) $('st-brand').value = st.brandId;
+  $('st-asset-role').innerHTML = Object.entries(st.data.roles).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
+  renderCreds();
+  showStudioTab(ST_TABS.includes(tab) ? tab : st.tab);
+}
+function showStudioTab(tab) {
+  st.tab = tab;
+  const none = !st.data.brands.length;
+  $('st-empty').hidden = !none || tab === 'contas' || tab === 'editor';
+  document.querySelectorAll('#st-tabs button').forEach((b) => { b.classList.toggle('active', b.dataset.tab === tab); b.setAttribute('aria-selected', String(b.dataset.tab === tab)); });
+  ST_TABS.forEach((t) => ($('st-pane-' + t).hidden = t !== tab || (none && (t === 'chat' || t === 'acervo'))));
+  if (tab === 'chat' && !none) loadChats();
+  if (tab === 'acervo' && !none) renderBrand();
+  if (tab === 'editor') edDraw();
+}
+$('st-tabs').onclick = (e) => {
+  const b = e.target.closest('[data-tab]');
+  if (!b) return;
+  history.replaceState(null, '', '#estudio/' + b.dataset.tab);
+  showStudioTab(b.dataset.tab);
+};
+$('st-brand').onchange = () => { st.brandId = Number($('st-brand').value); localStorage.setItem('st-brand', st.brandId); st.chatId = null; showStudioTab(st.tab); };
+$('st-new-brand').onclick = async () => {
+  const r = await ask('Nova marca', '<label for="ask-brand">Nome do app ou produto</label><input id="ask-brand" name="name" type="text" maxlength="80" required>', 'Criar');
+  if (!r) return;
+  try {
+    const b = await send('/api/studio/brands', 'POST', { name: r.name });
+    st.brandId = b.id;
+    localStorage.setItem('st-brand', b.id);
+    toast('Marca criada. Agora ponha o logo e a identidade visual no acervo.');
+    loadStudio('acervo');
+  } catch (err) { toast(err.message, true); }
+};
+
+// Conversas
+async function loadChats(openId) {
+  const { chats } = await api('/api/studio/chats?brand=' + st.brandId);
+  st.chats = chats;
+  if (openId) st.chatId = openId;
+  if (!chats.some((c) => c.id === st.chatId)) st.chatId = chats[0]?.id || null;
+  openChat(st.chatId);
+}
+function renderChatList() {
+  $('st-chat-list').innerHTML = st.chats.length
+    ? st.chats.map((c) => `<li><button type="button" data-chat="${c.id}" aria-current="${c.id === st.chatId}"><b>${esc(c.title || 'Conversa nova')}</b><small>${esc(c.engineLabel)} · ${esc(shortDate(c.updated_at))}${c.running ? ' · trabalhando' : ''}</small></button></li>`).join('')
+    : '<li class="empty-line">Nenhuma conversa ainda.</li>';
+}
+async function openChat(id) {
+  clearTimeout(st.poll);
+  Object.assign(st, { chatId: id, chat: null, msgs: [], lastId: 0 });
+  renderChatList();
+  $('st-form').hidden = !id;
+  if (!id) {
+    $('st-thread-head').innerHTML = '';
+    $('st-log').innerHTML = '<li class="empty-line">Comece uma conversa: o <b>Claude Code</b> planeja e escreve as campanhas; o <b>Codex</b> gera as imagens. O Claude Code também chama o Codex quando precisa de imagem.</li>';
+    return;
+  }
+  await pollChat();
+}
+async function pollChat() {
+  const id = st.chatId;
+  const r = await api(`/api/studio/chats/${id}?after=${st.lastId}`).catch((err) => (toast(err.message, true), null));
+  if (!r || id !== st.chatId) return;
+  st.msgs.push(...r.messages);
+  if (r.messages.length) st.lastId = r.messages[r.messages.length - 1].id;
+  const finished = st.chat?.running && !r.chat.running;
+  st.chat = r.chat;
+  renderThread(r.messages.length > 0);
+  if (r.chat.running && !$('view-estudio').hidden) st.poll = setTimeout(pollChat, 2000);
+  if (finished) refreshChatList();
+}
+async function refreshChatList() {
+  const { chats } = await api('/api/studio/chats?brand=' + st.brandId).catch(() => ({ chats: st.chats }));
+  st.chats = chats;
+  renderChatList();
+}
+function renderThread(scroll) {
+  const c = st.chat;
+  $('st-thread-head').innerHTML = `<h2>${esc(c.title || 'Conversa nova')}</h2><span class="pill">${esc(c.engineLabel)}</span><button type="button" class="quiet danger" data-del-chat>Apagar</button>`;
+  const out = [];
+  let steps = [];
+  const flush = () => {
+    if (steps.length) out.push(`<li><details class="st-steps"><summary>${steps.length} passo(s) do agente</summary><ul>${steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ul></details></li>`);
+    steps = [];
+  };
+  for (const m of st.msgs) {
+    if (m.role === 'tool') { steps.push(m.text); continue; }
+    flush();
+    const pics = m.media.length ? `<div class="st-media">${m.media.map((md) => `<figure><a href="${esc(md.url)}" target="_blank" rel="noopener"><img src="${esc(md.url)}" alt="${esc(md.name)}" loading="lazy"></a>${m.role === 'user' ? '' : `<figcaption><button type="button" class="soft" data-ed-open="${md.id}">Abrir no editor</button><a class="quiet" href="#midias/${md.id}">Ver em Mídias</a></figcaption>`}</figure>`).join('')}</div>` : '';
+    out.push(`<li class="st-msg-${esc(m.role)}">${m.role === 'assistant' ? mdLite(m.text) : esc(m.text)}${pics}</li>`);
+  }
+  flush();
+  if (c.running) out.push('<li class="st-working"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Trabalhando… pode sair da página: a resposta fica salva aqui.</li>');
+  else if (!st.msgs.length) out.push(`<li class="empty-line">Peça o que precisar para <b>${esc(curBrand()?.name || '')}</b>. Ex.: “Crie 3 posts de feed para a promoção de Natal, com o logo no canto e chamada para baixar o app”.</li>`);
+  $('st-log').innerHTML = out.join('');
+  $('st-stop').hidden = !c.running;
+  $('st-send').disabled = c.running;
+  if (scroll) $('st-log').scrollTop = $('st-log').scrollHeight;
+}
+$('st-chat-list').onclick = (e) => { const b = e.target.closest('[data-chat]'); if (b) openChat(Number(b.dataset.chat)); };
+document.querySelector('.st-new').onclick = async (e) => {
+  const b = e.target.closest('[data-engine]');
+  if (!b) return;
+  if (!st.data.creds[b.dataset.engine]) {
+    toast(`Conecte o ${b.dataset.engine === 'claude' ? 'Claude Code' : 'Codex'} primeiro`, true);
+    history.replaceState(null, '', '#estudio/contas');
+    return showStudioTab('contas');
+  }
+  try {
+    const c = await send('/api/studio/chats', 'POST', { brand: st.brandId, engine: b.dataset.engine });
+    await loadChats(c.id);
+    $('st-input').focus();
+  } catch (err) { toast(err.message, true); }
+};
+$('st-thread-head').onclick = async (e) => {
+  if (!e.target.closest('[data-del-chat]')) return;
+  if (!(await confirmBox('Apagar conversa', 'A conversa some. As peças já salvas continuam em Mídias.', 'Apagar'))) return;
+  try { await send('/api/studio/chats/' + st.chatId, 'DELETE'); st.chatId = null; loadChats(); } catch (err) { toast(err.message, true); }
+};
+$('st-log').onclick = (e) => {
+  const b = e.target.closest('[data-ed-open]');
+  if (!b) return;
+  const m = st.msgs.flatMap((x) => x.media).find((x) => x.id === Number(b.dataset.edOpen));
+  if (!m) return;
+  history.replaceState(null, '', '#estudio/editor');
+  showStudioTab('editor');
+  edAddImage(m, 'bg');
+};
+function renderAtt() {
+  $('st-att').innerHTML = st.att.map((m, i) => `<li><img src="${esc(m.url)}" alt="${esc(m.name)}"><button type="button" data-rm-att="${i}" aria-label="Tirar ${esc(m.name)}">×</button></li>`).join('');
+}
+$('st-att').onclick = (e) => { const b = e.target.closest('[data-rm-att]'); if (b) { st.att.splice(Number(b.dataset.rmAtt), 1); renderAtt(); } };
+$('st-attach').onclick = async () => { st.att.push(...(await pickLibrary((m) => m.kind === 'image', st.att.map((m) => m.id)))); renderAtt(); };
+$('st-input').onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('st-form').requestSubmit(); } };
+$('st-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $('st-input').value.trim();
+  if (!text || !st.chatId) return;
+  $('st-send').disabled = true;
+  try {
+    await send(`/api/studio/chats/${st.chatId}/send`, 'POST', { text, media: st.att.map((m) => m.id) });
+    $('st-input').value = '';
+    st.att = [];
+    renderAtt();
+    clearTimeout(st.poll);
+    await pollChat();
+    refreshChatList();
+  } catch (err) { toast(err.message, true); $('st-send').disabled = false; }
+};
+$('st-stop').onclick = async () => { try { await send(`/api/studio/chats/${st.chatId}/stop`, 'POST'); } catch (err) { toast(err.message, true); } };
+
+// Acervo e guia da marca
+function renderBrand() {
+  const b = curBrand();
+  if (!b) return;
+  $('sb-name').value = b.name;
+  $('sb-about').value = b.about;
+  $('sb-voice').value = b.voice;
+  $('sb-colors').value = b.colors;
+  $('sb-rules').value = b.rules;
+  const roles = st.data.roles;
+  $('st-assets').innerHTML = b.assets.length ? b.assets.map((m) => `<div class="st-asset"><img src="${esc(m.url)}" alt="${esc(m.name)}" loading="lazy"><small title="${esc(m.name)}">${esc(m.name)}</small>
+    <label class="sr-only" for="sa-${m.id}">Papel de ${esc(m.name)}</label><select id="sa-${m.id}" data-asset-role="${m.id}">${Object.entries(roles).map(([k, v]) => `<option value="${k}"${k === m.role ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select>
+    <button type="button" class="quiet danger" data-rm-asset="${m.id}">Tirar do acervo</button></div>`).join('')
+    : '<p class="empty-line">Acervo vazio. Comece pelo logo (de preferência PNG com fundo transparente) e pelas imagens da identidade visual.</p>';
+}
+async function addAssets(ids, role = $('st-asset-role').value) {
+  if (!ids.length) return;
+  try {
+    await send(`/api/studio/brands/${st.brandId}/assets`, 'POST', { ids, role });
+    toast(`${ids.length} imagem(ns) no acervo`);
+    await loadStudio('acervo');
+  } catch (err) { toast(err.message, true); }
+}
+$('st-asset-lib').onclick = async () => addAssets((await pickLibrary((m) => m.kind === 'image', curBrand().assets.map((m) => m.id))).map((m) => m.id));
+$('st-asset-up').onclick = () => $('st-asset-file').click();
+$('st-asset-file').onchange = async (e) => {
+  const fd = new FormData();
+  [...e.target.files].forEach((f) => fd.append('files', f));
+  fd.append('folder', `Acervo - ${curBrand().name}`);
+  e.target.value = '';
+  try {
+    const r = await send('/api/media', 'POST', fd);
+    if (r.errors?.length) toast(r.errors[0], true);
+    addAssets(r.media.map((m) => m.id));
+  } catch (err) { toast(err.message, true); }
+};
+$('st-assets').onchange = (e) => { const s = e.target.closest('[data-asset-role]'); if (s) addAssets([Number(s.dataset.assetRole)], s.value); };
+$('st-assets').onclick = async (e) => {
+  const b = e.target.closest('[data-rm-asset]');
+  if (!b) return;
+  try { await send(`/api/studio/brands/${st.brandId}/assets/${b.dataset.rmAsset}`, 'DELETE'); loadStudio('acervo'); } catch (err) { toast(err.message, true); }
+};
+$('st-brand-form').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    await send('/api/studio/brands', 'POST', { id: st.brandId, name: $('sb-name').value, about: $('sb-about').value, voice: $('sb-voice').value, colors: $('sb-colors').value, rules: $('sb-rules').value });
+    await loadStudio('acervo');
+    $('sb-saved').textContent = 'Guia salvo. Os agentes leem esta versão no próximo pedido.';
+  } catch (err) { toast(err.message, true); }
+};
+$('sb-delete').onclick = async () => {
+  if (!(await confirmBox('Apagar marca', `Apagar "${curBrand().name}" com as conversas? As imagens continuam em Mídias.`, 'Apagar'))) return;
+  try { await send('/api/studio/brands/' + st.brandId, 'DELETE'); st.brandId = null; loadStudio('chat'); } catch (err) { toast(err.message, true); }
+};
+
+// Contas
+function renderCreds() {
+  const c = st.data.creds;
+  $('st-not-owner').hidden = c.owner;
+  const pill = (el, ok) => { $(el).textContent = ok ? 'Conectado' : 'Não conectado'; $(el).className = 'pill' + (ok ? ' ok' : ''); };
+  pill('st-claude-state', c.claude);
+  pill('st-codex-state', c.codex);
+  $('st-claude-off').hidden = !c.claude;
+  $('st-codex-off').hidden = !c.codex;
+  const miss = ['claude', 'codex'].filter((k) => !c.installed[k]);
+  $('st-install').hidden = !miss.length;
+  $('st-install').textContent = miss.length ? 'Os agentes ainda não estão instalados neste servidor; chegam na próxima atualização.' : '';
+}
+async function saveStudioCreds(body, msg) {
+  try { st.data.creds = await send('/api/studio/creds', 'PUT', body); renderCreds(); toast(msg); } catch (err) { toast(err.message, true); }
+}
+$('st-claude-form').onsubmit = (e) => { e.preventDefault(); saveStudioCreds({ claudeToken: $('st-claude-token').value }, 'Claude Code conectado'); $('st-claude-token').value = ''; };
+$('st-claude-off').onclick = async () => { if (await confirmBox('Desconectar o Claude Code', 'O token sai do servidor.', 'Desconectar')) saveStudioCreds({ claudeToken: '' }, 'Claude Code desconectado'); };
+$('st-codex-form').onsubmit = (e) => { e.preventDefault(); saveStudioCreds({ codexAuth: $('st-codex-auth').value }, 'Codex conectado'); $('st-codex-auth').value = ''; };
+$('st-codex-off').onclick = async () => { if (await confirmBox('Desconectar o Codex', 'O login do Codex sai do servidor.', 'Desconectar')) saveStudioCreds({ codexAuth: '' }, 'Codex desconectado'); };
+let codexPoll;
+function renderDevice(r) {
+  const box = $('st-codex-device');
+  box.hidden = false;
+  if (r.done) {
+    clearTimeout(codexPoll);
+    box.innerHTML = r.ok ? '<p><b>Pronto, Codex conectado.</b></p>' : `<p>Não deu certo. Tente de novo.</p><pre>${esc(r.text || '')}</pre>`;
+    return loadStudio('contas');
+  }
+  box.innerHTML = r.url && r.code
+    ? `<ol class="steps"><li>Abra <a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a> (pode ser no celular).</li><li>Entre na sua conta do ChatGPT.</li><li>Digite este código:<div class="st-code">${esc(r.code)}</div></li><li>Esta tela confirma sozinha quando terminar.</li></ol>`
+    : `<p>Esperando o Codex…</p><pre>${esc(r.text || '')}</pre>`;
+  codexPoll = setTimeout(async () => renderDevice(await api('/api/studio/codex-login').catch(() => ({ done: true, text: 'Falha ao consultar' }))), 3000);
+}
+$('st-codex-login').onclick = async () => {
+  clearTimeout(codexPoll);
+  $('st-codex-login').disabled = true;
+  try { renderDevice(await send('/api/studio/codex-login', 'POST')); } catch (err) { toast(err.message, true); } finally { $('st-codex-login').disabled = false; }
+};
+
+// Editor de artes (camadas: fundo, imagens/logo e textos). O logo entra do arquivo original, nunca redesenhado.
+const ed = { w: 1080, h: 1350, bg: '#ffffff', layers: [], sel: -1, drag: null };
+const edCv = $('ed-canvas');
+const edCtx = edCv.getContext('2d');
+edCv.tabIndex = 0;
+const ED_FONTS = ['Bricolage Grotesque', 'Atkinson Hyperlegible', 'Arial', 'Georgia', 'Impact'];
+const loadImg = (url) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('Não consegui abrir a imagem')); i.src = url; });
+const edFont = (l) => `${l.weight} ${l.size}px "${l.font}"`;
+function edLines(l) {
+  edCtx.font = edFont(l);
+  const max = l.width * ed.w;
+  const lines = [];
+  for (const para of String(l.text).split('\n')) {
+    let cur = '';
+    for (const w of para.split(/\s+/)) {
+      const t = cur ? cur + ' ' + w : w;
+      if (cur && edCtx.measureText(t).width > max) { lines.push(cur); cur = w; } else cur = t;
+    }
+    lines.push(cur);
+  }
+  return lines;
+}
+function edBox(l) {
+  if (l.kind === 'img') { const h = l.w * l.img.height / l.img.width; return { x: l.x - l.w / 2, y: l.y - h / 2, w: l.w, h }; }
+  const lines = edLines(l);
+  const w = Math.max(...lines.map((t) => edCtx.measureText(t).width), 10);
+  const h = lines.length * l.size * 1.15;
+  const x = l.align === 'left' ? l.x : l.align === 'right' ? l.x - w : l.x - w / 2;
+  return { x, y: l.y - h / 2, w, h, lines };
+}
+function edDraw(exporting = false) {
+  if (edCv.width !== ed.w || edCv.height !== ed.h) { edCv.width = ed.w; edCv.height = ed.h; }
+  const c = edCtx;
+  c.save();
+  c.fillStyle = ed.bg;
+  c.fillRect(0, 0, ed.w, ed.h);
+  for (const l of ed.layers) {
+    if (l.kind === 'bg') {
+      const s = Math.max(ed.w / l.img.width, ed.h / l.img.height);
+      c.drawImage(l.img, (ed.w - l.img.width * s) / 2, (ed.h - l.img.height * s) / 2, l.img.width * s, l.img.height * s);
+    } else if (l.kind === 'img') {
+      const b = edBox(l);
+      c.drawImage(l.img, b.x, b.y, b.w, b.h);
+    } else {
+      if (!document.fonts.check(edFont(l))) document.fonts.load(edFont(l)).then(() => edDraw());
+      const b = edBox(l);
+      if (l.box) { c.fillStyle = l.boxColor; const p = l.size * .35; c.fillRect(b.x - p, b.y - p, b.w + p * 2, b.h + p * 2); }
+      c.font = edFont(l);
+      c.fillStyle = l.color;
+      c.textAlign = l.align;
+      c.textBaseline = 'middle';
+      c.shadowColor = l.shadow ? 'rgba(0,0,0,.45)' : 'transparent';
+      c.shadowBlur = l.shadow ? l.size * .25 : 0;
+      c.shadowOffsetY = l.shadow ? l.size * .06 : 0;
+      b.lines.forEach((t, i) => c.fillText(t, l.x, b.y + l.size * 1.15 * (i + .5)));
+      c.shadowColor = 'transparent';
+    }
+  }
+  const s = ed.layers[ed.sel];
+  if (!exporting && s && s.kind !== 'bg') {
+    const b = edBox(s);
+    c.strokeStyle = '#4b44b8';
+    c.lineWidth = 4;
+    c.setLineDash([14, 10]);
+    c.strokeRect(b.x - 6, b.y - 6, b.w + 12, b.h + 12);
+  }
+  c.restore();
+  if (!exporting) edPanel();
+}
+const layerName = (l) => (l.kind === 'bg' ? `Fundo: ${l.name}` : l.kind === 'img' ? l.name : `Texto: ${String(l.text).split('\n')[0].slice(0, 30)}`);
+let edPanelSel = null;
+function edPanel() {
+  $('ed-layers').innerHTML = ed.layers.map((l, i) => [i, l]).reverse().map(([i, l]) => `<li><button type="button" class="layer" data-layer="${i}" aria-current="${i === ed.sel}">${esc(layerName(l))}</button></li>`).join('') || '<li class="empty-line">Comece por uma imagem de fundo ou uma cor.</li>';
+  const l = ed.layers[ed.sel];
+  if (l === edPanelSel) return; // não redesenha os campos enquanto a pessoa digita
+  edPanelSel = l;
+  if (!l) { $('ed-props').innerHTML = ''; return; }
+  const order = `<div class="dlg-actions"><button type="button" class="soft" data-ed-act="up">Para frente</button><button type="button" class="soft" data-ed-act="down">Para trás</button>${l.kind === 'bg' ? '' : '<button type="button" class="soft" data-ed-act="center">Centralizar</button>'}<button type="button" class="quiet danger" data-ed-act="del">Remover</button></div>`;
+  if (l.kind === 'bg') { $('ed-props').innerHTML = `<p class="note">O fundo cobre a arte inteira.</p>${order}`; return; }
+  if (l.kind === 'img') {
+    $('ed-props').innerHTML = `<label for="ep-w">Tamanho</label><input id="ep-w" type="range" min="40" max="${ed.w * 2}" value="${Math.round(l.w)}" data-prop="w">${order}`;
+    return;
+  }
+  const opts = (list, cur) => list.map(([v, t]) => `<option value="${esc(v)}"${String(v) === String(cur) ? ' selected' : ''}>${esc(t)}</option>`).join('');
+  $('ed-props').innerHTML = `<label for="ep-t">Texto</label><textarea id="ep-t" rows="3" data-prop="text">${esc(l.text)}</textarea>
+    <div class="row"><div><label for="ep-f">Fonte</label><select id="ep-f" data-prop="font">${opts(ED_FONTS.map((f) => [f, f]), l.font)}</select></div>
+    <div><label for="ep-wt">Peso</label><select id="ep-wt" data-prop="weight">${opts([['400', 'Normal'], ['700', 'Negrito'], ['800', 'Extra']], l.weight)}</select></div></div>
+    <label for="ep-s">Tamanho da letra</label><input id="ep-s" type="range" min="16" max="260" value="${l.size}" data-prop="size">
+    <label for="ep-wd">Largura da caixa</label><input id="ep-wd" type="range" min="20" max="100" value="${Math.round(l.width * 100)}" data-prop="width">
+    <div class="row"><div><label for="ep-c">Cor</label><input id="ep-c" type="color" value="${l.color}" data-prop="color"></div>
+    <div><label for="ep-al">Alinhar</label><select id="ep-al" data-prop="align">${opts([['left', 'Esquerda'], ['center', 'Centro'], ['right', 'Direita']], l.align)}</select></div></div>
+    <label class="check"><input type="checkbox" data-prop="shadow"${l.shadow ? ' checked' : ''}> Sombra</label>
+    <div class="row"><label class="check"><input type="checkbox" data-prop="box"${l.box ? ' checked' : ''}> Faixa atrás do texto</label><div><label for="ep-bc" class="sr-only">Cor da faixa</label><input id="ep-bc" type="color" value="${l.boxColor}" data-prop="boxColor"></div></div>${order}`;
+}
+$('ed-props').oninput = (e) => {
+  const el = e.target.closest('[data-prop]');
+  const l = ed.layers[ed.sel];
+  if (!el || !l) return;
+  const k = el.dataset.prop;
+  l[k] = el.type === 'checkbox' ? el.checked : ['w', 'size'].includes(k) ? Number(el.value) : k === 'width' ? Number(el.value) / 100 : el.value;
+  edDraw();
+};
+$('ed-props').onclick = (e) => {
+  const b = e.target.closest('[data-ed-act]');
+  const i = ed.sel;
+  if (!b || i < 0) return;
+  const L = ed.layers;
+  const a = b.dataset.edAct;
+  if (a === 'del') { L.splice(i, 1); ed.sel = -1; }
+  if (a === 'up' && i < L.length - 1) { [L[i], L[i + 1]] = [L[i + 1], L[i]]; ed.sel = i + 1; }
+  if (a === 'down' && i > 0) { [L[i], L[i - 1]] = [L[i - 1], L[i]]; ed.sel = i - 1; }
+  if (a === 'center') L[i].x = ed.w / 2;
+  edPanelSel = null;
+  edDraw();
+};
+$('ed-layers').onclick = (e) => { const b = e.target.closest('[data-layer]'); if (b) { ed.sel = Number(b.dataset.layer); edDraw(); } };
+async function edAddImage(m, kind) {
+  try {
+    const img = await loadImg(m.url);
+    if (kind === 'bg') {
+      ed.layers = ed.layers.filter((l) => l.kind !== 'bg');
+      ed.layers.unshift({ kind: 'bg', name: m.name, img });
+      ed.sel = 0;
+    } else {
+      ed.layers.push({ kind: 'img', name: m.name, img, x: ed.w / 2, y: kind === 'logo' ? ed.h * .1 : ed.h / 2, w: Math.min(img.width, ed.w * (kind === 'logo' ? .3 : .6)) });
+      ed.sel = ed.layers.length - 1;
+    }
+    edDraw();
+  } catch (err) { toast(err.message, true); }
+}
+$('ed-add-bg').onclick = async () => { const [m] = await pickLibrary((x) => x.kind === 'image'); if (m) edAddImage(m, 'bg'); };
+$('ed-add-img').onclick = async () => (await pickLibrary((x) => x.kind === 'image')).forEach((m) => edAddImage(m, 'img'));
+$('ed-add-logo').onclick = async () => {
+  const ids = (curBrand()?.assets || []).map((m) => m.id);
+  if (!ids.length) return toast('O acervo desta marca está vazio. Ponha o logo em Acervo da marca.', true);
+  (await pickLibrary((x) => ids.includes(x.id))).forEach((m) => edAddImage(m, 'logo'));
+};
+$('ed-add-text').onclick = () => {
+  ed.layers.push({ kind: 'text', text: 'Seu texto aqui', x: ed.w / 2, y: ed.h / 2, size: 96, color: '#1c1f3d', font: ED_FONTS[0], weight: '800', align: 'center', width: .8, shadow: false, box: false, boxColor: '#ffc93c' });
+  ed.sel = ed.layers.length - 1;
+  edDraw();
+  $('ep-t')?.select();
+};
+$('ed-bg').oninput = (e) => { ed.bg = e.target.value; edDraw(); };
+$('ed-size').onchange = (e) => {
+  const [w, h] = e.target.value.split('x').map(Number);
+  for (const l of ed.layers) if (l.kind !== 'bg') { l.x *= w / ed.w; l.y *= h / ed.h; }
+  Object.assign(ed, { w, h });
+  edDraw();
+};
+const edPoint = (e) => { const r = edCv.getBoundingClientRect(); return { x: (e.clientX - r.left) * ed.w / r.width, y: (e.clientY - r.top) * ed.h / r.height }; };
+edCv.onpointerdown = (e) => {
+  const p = edPoint(e);
+  ed.sel = -1;
+  for (let i = ed.layers.length - 1; i >= 0; i--) {
+    const l = ed.layers[i];
+    if (l.kind === 'bg') continue;
+    const b = edBox(l);
+    if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) {
+      ed.sel = i;
+      ed.drag = { dx: p.x - l.x, dy: p.y - l.y };
+      edCv.setPointerCapture(e.pointerId);
+      break;
+    }
+  }
+  edDraw();
+};
+edCv.onpointermove = (e) => {
+  const l = ed.layers[ed.sel];
+  if (!ed.drag || !l) return;
+  const p = edPoint(e);
+  l.x = p.x - ed.drag.dx;
+  l.y = p.y - ed.drag.dy;
+  edDraw();
+};
+edCv.onpointerup = () => { ed.drag = null; };
+edCv.onkeydown = (e) => {
+  const l = ed.layers[ed.sel];
+  const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (!l || l.kind === 'bg' || !d) return;
+  e.preventDefault();
+  const step = e.shiftKey ? 50 : 10;
+  l.x += d[0] * step;
+  l.y += d[1] * step;
+  edDraw();
+};
+function edBlob() {
+  edDraw(true);
+  return new Promise((ok) => edCv.toBlob((b) => { edDraw(); ok(b); }, 'image/png'));
+}
+const edName = () => `arte-${(curBrand()?.name || 'estudio').toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-')}-${Date.now()}.png`;
+$('ed-save').onclick = async () => {
+  if (!ed.layers.length) return toast('A arte está vazia', true);
+  const fd = new FormData();
+  fd.append('files', await edBlob(), edName());
+  fd.append('folder', curBrand()?.folder || 'Estúdio');
+  try { await send('/api/media', 'POST', fd); toast(`Arte salva em Mídias${curBrand() ? `, pasta "${curBrand().folder}"` : ''}`); } catch (err) { toast(err.message, true); }
+};
+$('ed-download').onclick = async () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(await edBlob());
+  a.download = edName();
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+};
+$('ed-clear').onclick = async () => { if (await confirmBox('Limpar a arte', 'Tira todas as camadas do editor.', 'Limpar')) { ed.layers = []; ed.sel = -1; edDraw(); } };

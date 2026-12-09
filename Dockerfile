@@ -16,6 +16,13 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 
+# Estúdio: agentes Claude Code e Codex (rodam na pasta de cada marca) + Python/Pillow para aplicar o logo original nas artes.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends python3 python3-pil git ripgrep \
+ && rm -rf /var/lib/apt/lists/* \
+ && npm install -g @anthropic-ai/claude-code @openai/codex \
+ && npm cache clean --force
+
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json package-lock.json ./
 COPY src ./src

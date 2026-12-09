@@ -11,6 +11,7 @@ const checker = require('./checker');
 const social = require('./social');
 const insights = require('./insights');
 const outreach = require('./outreach');
+const studio = require('./studio');
 const { parseList } = require('./phone');
 const { FORMAT_GUIDE } = require('./guide');
 
@@ -29,7 +30,7 @@ Campanhas por canal (além do WhatsApp): e-mail pelo Velomail (adicionar_emails 
 Métricas: melhores_conteudos (o que engaja por formato, dia e hora) e metricas_posts/metricas_conta antes de sugerir conteúdo;
 anúncios (gestão de tráfego): contas_anuncio -> metricas_anuncios (nivel campaign/ad) -> alterar_anuncio só com confirmação do usuário.
 Mídias são citadas pelo nome do arquivo na biblioteca ou por "#id". Mantenha a biblioteca organizada em pastas: ao subir, passe "pasta"
-(ex.: "Instagram - Reels", "Aulas de março"); para arrumar o que já existe, listar_pastas + listar_midias -> mover_midias / renomear_pasta. Comece por painel para ver o estado. Não é para envio em massa a desconhecidos.`;
+(ex.: "Instagram - Reels", "Aulas de março"); para arrumar o que já existe, listar_pastas + listar_midias -> mover_midias / renomear_pasta. Marcas (Estúdio): antes de criar peças para um app/produto, ver_marca traz o guia e o acervo (logo e referências, por id); nunca altere o logo. Comece por painel para ver o estado. Não é para envio em massa a desconhecidos.`;
 
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const str = (description) => ({ type: 'string', ...(description && { description }) });
@@ -81,6 +82,11 @@ const TOOLS = [
   { name: 'guia_formato', description: 'Formato completo do lote de envios programados, com exemplo.', inputSchema: obj({}) },
   // mídias
   { name: 'listar_midias', description: 'Biblioteca de mídia, com a pasta e onde cada arquivo é usado.', inputSchema: obj({ busca: str('Parte do nome'), tipo: { type: 'string', enum: ['image', 'video', 'audio', 'document'] }, pasta: str('Só desta pasta; "" = só as sem pasta') }) },
+  // estúdio (marcas e acervo visual)
+  { name: 'listar_marcas', description: 'Marcas do Estúdio (cada app/produto do usuário) com o acervo: logo, identidade visual e referências.', inputSchema: obj({}) },
+  { name: 'ver_marca', description: 'Guia completo de uma marca (descrição, tom de voz, cores, o que nunca fazer, acervo com ids das mídias). Leia antes de criar peças: use as imagens do acervo como referência e nunca altere o logo.', inputSchema: obj({ marca: str('Nome ou id') }, ['marca']) },
+  { name: 'salvar_marca', description: 'Cria ou altera uma marca (passe id para alterar). Campos vazios ficam como estão ao alterar.', inputSchema: obj({ id: int(), nome: str(), sobre: str('O que é, para quem, oferta'), tom_de_voz: str(), cores: str('Cores (hex) e fontes'), nunca_fazer: str() }) },
+  { name: 'acervo_marca', description: 'Põe imagens da biblioteca no acervo da marca (ou tira com remover=true). papel: logo, identidade, produto, referencia, pessoa.', inputSchema: obj({ marca: str('Nome ou id'), midias: arr(str(), 'Nomes ou "#id"'), papel: { type: 'string', enum: ['logo', 'identidade', 'produto', 'referencia', 'pessoa'] }, nota: str(), remover: bool() }, ['marca', 'midias']) },
   { name: 'listar_pastas', description: 'Pastas da biblioteca de mídia, com quantos arquivos cada uma tem ("" = sem pasta).', inputSchema: obj({}) },
   { name: 'mover_midias', description: 'Organiza: põe mídias numa pasta (cria a pasta se não existe). pasta "" tira da pasta. Use nomes claros, ex.: "Instagram - Reels", "Aulas de março", "Campanha Natal".', inputSchema: obj({ midias: arr(str(), 'Nomes ou "#id"'), pasta: str() }, ['midias', 'pasta']) },
   { name: 'renomear_pasta', description: 'Renomeia uma pasta (os arquivos vão junto). nome "" desfaz a pasta: os arquivos ficam sem pasta, nada é apagado.', inputSchema: obj({ pasta: str(), nome: str() }, ['pasta', 'nome']) },
@@ -233,6 +239,13 @@ const scheduleView = (userId, s) => ({
   conteudos: store.scheduleItems(s.id).map((i) => ({ id: i.id, texto: i.text, midia: i.media_id ? media.get(userId, i.media_id)?.name : i.image || undefined, ja_enviado: !!i.used_at })),
 });
 
+function findBrand(uid, ref) {
+  const all = studio.brands(uid);
+  const s = String(ref ?? '').trim().toLowerCase();
+  const b = all.find((x) => String(x.id) === s.replace(/^#/, '')) || all.find((x) => x.name.toLowerCase() === s) || all.find((x) => x.name.toLowerCase().includes(s));
+  if (!b) throw new Error(`Marca "${ref}" não encontrada. Marcas: ${all.map((x) => x.name).join(', ') || 'nenhuma'}`);
+  return b;
+}
 async function callTool(user, name, a = {}) {
   const uid = user.id;
   switch (name) {
@@ -318,6 +331,15 @@ async function callTool(user, name, a = {}) {
       }
       if (a.pasta) media.move(uid, [m.id], a.pasta);
       return media.out(media.get(uid, m.id));
+    }
+    case 'listar_marcas': return studio.brands(uid).map((b) => ({ id: b.id, nome: b.name, pasta_das_pecas: b.folder, acervo: b.assets.map((m) => ({ id: m.id, nome: m.name, papel: m.role })) }));
+    case 'ver_marca': { const b = findBrand(uid, a.marca); return { id: b.id, guia: studio.guideText(uid, b) }; }
+    case 'salvar_marca': { const b = studio.saveBrand(uid, { id: a.id, name: a.nome, about: a.sobre, voice: a.tom_de_voz, colors: a.cores, rules: a.nunca_fazer }); return { id: b.id, nome: b.name }; }
+    case 'acervo_marca': {
+      const b = findBrand(uid, a.marca);
+      const ids = (a.midias || []).map((r) => findMedia(uid, r).id);
+      if (a.remover) return { removidas: ids.reduce((n, id) => n + studio.removeAsset(uid, b.id, id).removed, 0) };
+      return { adicionadas: studio.addAssets(uid, b.id, ids, a.papel, a.nota).adicionadas };
     }
     case 'listar_pastas': return media.folders(uid).map((f) => ({ pasta: f.name, arquivos: f.count, tamanho: f.size }));
     case 'mover_midias': return media.move(uid, (a.midias || []).map((r) => findMedia(uid, r).id), a.pasta);

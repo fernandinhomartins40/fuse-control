@@ -42,6 +42,8 @@ const TOOLS = [
   { name: 'painel', description: 'Estado de hoje: WhatsApp conectado (número), saúde do número, envios de campanha, agendamentos e programados do dia, pausas e últimos eventos.', inputSchema: obj({}) },
   { name: 'historico', description: 'Últimos envios feitos (campanha, programado, recorrente), com situação e erro.', inputSchema: obj({ limite: int('Padrão 50, máx. 300') }) },
   { name: 'listar_grupos', description: 'Grupos do WhatsApp conectado (id, nome, participantes).', inputSchema: obj({}) },
+  { name: 'foto_perfil_pagina', description: 'Troca a foto de perfil de uma Página do Facebook por uma foto da biblioteca (suba antes com subir_midia_*). Quadrada, mínimo 320x320.', inputSchema: obj({ pagina: str('Nome da Página (listar_redes)'), midia: str('Nome na biblioteca ou "#id"') }, ['pagina', 'midia']) },
+  { name: 'capa_pagina', description: 'Troca a capa de uma Página do Facebook por uma foto da biblioteca. Tamanho recomendado 1640x624 (mínimo 400x150).', inputSchema: obj({ pagina: str('Nome da Página (listar_redes)'), midia: str('Nome na biblioteca ou "#id"') }, ['pagina', 'midia']) },
   { name: 'listar_redes', description: 'Contas do Instagram e Páginas do Facebook conectadas (para usar em "rede"/"conta" no agendar_lote).', inputSchema: obj({}) },
   { name: 'guia_formato', description: 'Formato completo do lote de envios programados, com exemplo.', inputSchema: obj({}) },
   // mídias
@@ -194,6 +196,12 @@ async function callTool(user, name, a = {}) {
       const list = social.accounts(uid).map((x) => ({ rede: x.network, conta: x.username ? '@' + x.username : x.name, pagina: x.name }));
       if (!list.length) throw new Error('Nenhuma rede conectada. O usuário conecta em Ajustes > Instagram e Facebook, na tela.');
       return list;
+    }
+    case 'foto_perfil_pagina':
+    case 'capa_pagina': {
+      const r = await social.setPageImage(uid, a.pagina, media.findByRef(uid, a.midia), name === 'capa_pagina' ? 'capa' : 'perfil');
+      store.event(uid, 'ok', `${name === 'capa_pagina' ? 'Capa' : 'Foto de perfil'} da Página ${r.pagina} trocada pela IA.`);
+      return r;
     }
     case 'guia_formato': return FORMAT_GUIDE;
 

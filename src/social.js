@@ -8,7 +8,7 @@ const { renderText } = require('./template');
 
 const sql = db.raw;
 const GRAPH = 'https://graph.facebook.com/v23.0';
-const SCOPES = 'pages_show_list,pages_read_engagement,pages_manage_posts,instagram_basic,instagram_content_publish,business_management';
+const SCOPES = 'pages_show_list,pages_read_engagement,pages_manage_posts,pages_manage_metadata,instagram_basic,instagram_content_publish,business_management';
 
 sql.exec(`
   CREATE TABLE IF NOT EXISTS social_apps (
@@ -249,6 +249,20 @@ async function publishFacebook(userId, acc, files, text) {
   return { id: r.id, url: `https://www.facebook.com/${r.id}` };
 }
 
+// Foto de perfil ou capa de uma Página do Facebook (a Meta baixa a imagem pelo link público).
+async function setPageImage(userId, pageRef, m, kind) {
+  const acc = findAccount(userId, 'facebook', pageRef);
+  if (!m || m.kind !== 'image') throw new Error('escolha uma foto (JPG ou PNG) da biblioteca');
+  const url = publicUrl(userId, m);
+  if (kind === 'perfil') {
+    await graph(`/${acc.ext_id}/picture`, { method: 'POST', token: acc.token, params: { picture: url } });
+  } else {
+    const photo = await graph(`/${acc.ext_id}/photos`, { method: 'POST', token: acc.token, params: { url, published: 'false' } });
+    await graph(`/${acc.ext_id}`, { method: 'POST', token: acc.token, params: { cover: photo.id } });
+  }
+  return { pagina: acc.name, link: `https://www.facebook.com/${acc.ext_id}` };
+}
+
 // Publica um programado (linha de posts com target "ig:…" ou "fb:…").
 async function publish(userId, p) {
   const [pre, extId] = p.target.split(/:(.+)/);
@@ -263,4 +277,4 @@ async function publish(userId, p) {
   return network === 'instagram' ? publishInstagram(userId, acc, files, text, p.format) : publishFacebook(userId, acc, files, text);
 }
 
-module.exports = { SCOPES, NET_LABEL, PREFIX, isSocial, getApp, saveApp, appOut, connectUrl, finishConnect, importPages, accounts, accountLabel, removeAccount, findAccount, check, publicUrl, verifyPublic, publish };
+module.exports = { setPageImage, SCOPES, NET_LABEL, PREFIX, isSocial, getApp, saveApp, appOut, connectUrl, finishConnect, importPages, accounts, accountLabel, removeAccount, findAccount, check, publicUrl, verifyPublic, publish };

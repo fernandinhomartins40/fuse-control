@@ -233,7 +233,7 @@ async function loadVerify(full = true) {
         <input class="v-name" data-v-edit="${i.id}" value="${esc(nameOf(i) || '')}" placeholder="Sem nome: escreva aqui" maxlength="80" aria-label="Nome de ${esc(formatPhone(i.phone))}">
         <span>${esc(formatPhone(i.phone))}${i.wa_name && !i.name ? ' · <span class="st checked">nome do WhatsApp</span>' : ''}${i.contact_id ? ' · <span class="st sent">contato</span>' : ''}</span>
       </span>
-      <a class="wa-open" href="${esc(waLink(i.phone))}" target="zapfuse-wa" rel="noopener" data-v-open="${i.id}" aria-label="Abrir ${esc(formatPhone(i.phone))} no WhatsApp">WhatsApp</a>
+      <a class="wa-open" href="${esc(waLink(i.phone))}" target="zapfuse-wa" rel="noopener" data-v-open="${i.id}" aria-label="Abrir ${esc(formatPhone(i.phone))} no WhatsApp"><i class="fa-brands fa-whatsapp" aria-hidden="true"></i>WhatsApp</a>
     </li>`).join('') || '<li class="empty-line">Ninguém ainda.</li>';
   }
   $('vc-invalid').innerHTML = by.invalid.map((i) => `${line(i)}<button class="quiet" data-v-del="${i.id}" aria-label="Tirar da lista">✕</button></li>`).join('') || '<li class="empty-line">Ninguém.</li>';
@@ -550,7 +550,7 @@ function showCampaignImage() {
   $('camp-media').innerHTML = list.length ? list.map((m, i) => `<li>
       <span class="cm-thumb ${m.kind}">${mediaThumb(m)}</span>
       <span class="cm-name"><b>${esc(m.name)}</b><small>${KIND_LABEL[m.kind] || 'Arquivo'}${m.size ? ' · ' + fmtSize(m.size) : ''}</small></span>
-      ${m.lib && i > (c0(list)) ? `<button class="quiet" type="button" data-cm-up="${m.id}" aria-label="Subir">↑</button>` : ''}
+      ${m.lib && i > (c0(list)) ? `<button class="quiet" type="button" data-cm-up="${m.id}" aria-label="Subir"><i class="fa-solid fa-arrow-up" aria-hidden="true"></i></button>` : ''}
       <button class="quiet danger" type="button" data-cm-remove="${m.id}">Tirar</button>
     </li>`).join('') : '<li class="empty-line">Sem mídia: vai só o texto.</li>';
   renderPhone();
@@ -673,7 +673,7 @@ function renderPhone() {
   $('wa-avatar').textContent = (previewContact?.name || '?').trim().charAt(0).toUpperCase() || '?';
   const time = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   $('wa-clock').textContent = time;
-  const meta = `<span class="wa-meta">${time}<i class="wa-ticks" aria-hidden="true"></i></span>`;
+  const meta = `<span class="wa-meta">${time}<i class="fa-solid fa-check-double wa-ticks" aria-hidden="true"></i></span>`;
   const text = renderTemplate($('camp-text').value, previewContact?.name);
   const parts = [];
   if (text.trim()) parts.push(`<div class="wa-msg"><span class="wa-text">${esc(text)}</span>${meta}</div>`);
@@ -1009,8 +1009,8 @@ function dayTitle(day) {
 // Balão de mídia no estilo do WhatsApp (miniatura real da foto e o primeiro quadro do vídeo).
 function mediaBubble(m, meta) {
   if (m.kind === 'image') return `<div class="wa-msg wa-img"><img src="${esc(m.url)}" alt="${esc(m.name)}" loading="lazy">${meta}</div>`;
-  if (m.kind === 'video') return `<div class="wa-msg wa-img wa-video"><video src="${esc(m.url)}#t=0.5" preload="metadata" muted playsinline></video><span class="play" aria-hidden="true"></span>${meta}</div>`;
-  if (m.kind === 'audio') return `<div class="wa-msg wa-audio"><span class="play-sm" aria-hidden="true"></span><span class="wave" aria-hidden="true"></span><small>${esc(m.name)}</small>${meta}</div>`;
+  if (m.kind === 'video') return `<div class="wa-msg wa-img wa-video"><video src="${esc(m.url)}#t=0.5" preload="metadata" muted playsinline></video><span class="play" aria-hidden="true"><i class="fa-solid fa-play"></i></span>${meta}</div>`;
+  if (m.kind === 'audio') return `<div class="wa-msg wa-audio"><span class="play-sm" aria-hidden="true"><i class="fa-solid fa-play"></i></span><span class="wave" aria-hidden="true"><i class="fa-solid fa-wave-square"></i><i class="fa-solid fa-wave-square"></i><i class="fa-solid fa-wave-square"></i></span><small>${esc(m.name)}</small>${meta}</div>`;
   return `<div class="wa-msg wa-doc"><span class="doc-ico" aria-hidden="true">${esc((m.name.split('.').pop() || 'doc').toUpperCase())}</span><span><b>${esc(m.name)}</b><small>${fmtSize(m.size)}</small></span>${meta}</div>`;
 }
 const NET = { ig: 'Instagram', fb: 'Facebook' };
@@ -1021,7 +1021,7 @@ function postCard(p) {
   const who = p.target_name || (p.target ? formatPhone(p.target) : '');
   const hour = Number(p.send_at.slice(11, 13));
   const time = p.send_at.slice(11);
-  const ticks = p.status === 'sent' ? '<i class="wa-ticks" aria-hidden="true"></i>' : '';
+  const ticks = p.status === 'sent' ? '<i class="fa-solid fa-check-double wa-ticks" aria-hidden="true"></i>' : '';
   const meta = `<span class="wa-meta">${time}${ticks}</span>`;
   const text = renderTemplate(p.text, isGroup ? null : p.target_name, hour);
   const bubbles = [];
@@ -1031,7 +1031,7 @@ function postCard(p) {
   return `<article class="post-card ${p.status}">
     <header>
       <b class="post-time">${esc(time)}</b>
-      <span class="post-avatar ${isGroup ? 'group' : ''}" aria-hidden="true">${isGroup ? '' : esc((p.target_name || '?').charAt(0).toUpperCase())}</span>
+      <span class="post-avatar ${isGroup ? 'group' : ''}" aria-hidden="true">${isGroup ? '<i class="fa-solid fa-users"></i>' : esc((p.target_name || '?').charAt(0).toUpperCase())}</span>
       <span class="post-who"><b>${esc(who)}</b><small>${isGroup ? 'Grupo' : 'Pessoa'}${p.batch ? ` · ${esc(p.batch)}` : ''}</small></span>
       <span class="pill ${p.status === 'sent' ? 'ok' : p.status === 'pending' ? 'active' : 'paused'}">${POST_LABEL[p.status]}</span>
     </header>
@@ -1053,11 +1053,11 @@ function socialCard(p, net) {
   const time = p.send_at.slice(11);
   const first = p.media[0];
   const kind = p.format === 'story' ? 'Story' : first?.kind === 'video' ? (net === 'Instagram' ? 'Reels' : 'Vídeo') : p.media.length > 1 ? (net === 'Instagram' ? 'Carrossel' : `${p.media.length} fotos`) : first ? 'Foto' : 'Texto';
-  const shot = first ? (first.kind === 'video' ? `<video src="${esc(first.url)}#t=0.5" preload="metadata" muted playsinline></video><span class="play" aria-hidden="true"></span>` : `<img src="${esc(first.url)}" alt="${esc(first.name)}" loading="lazy">`) : '';
+  const shot = first ? (first.kind === 'video' ? `<video src="${esc(first.url)}#t=0.5" preload="metadata" muted playsinline></video><span class="play" aria-hidden="true"><i class="fa-solid fa-play"></i></span>` : `<img src="${esc(first.url)}" alt="${esc(first.name)}" loading="lazy">`) : '';
   return `<article class="post-card social ${net === 'Instagram' ? 'ig' : 'fb'} ${p.status}">
     <header>
       <b class="post-time">${esc(time)}</b>
-      <span class="post-avatar net" aria-hidden="true">${net === 'Instagram' ? 'IG' : 'f'}</span>
+      <span class="post-avatar net" aria-hidden="true"><i class="fa-brands ${net === 'Instagram' ? 'fa-instagram' : 'fa-facebook-f'}"></i></span>
       <span class="post-who"><b>${esc(String(p.target_name || net).replace(/ \((Instagram|Facebook)\)$/, ''))}</b><small>${esc(net)} · ${esc(kind)}${p.batch ? ` · ${esc(p.batch)}` : ''}</small></span>
       <span class="pill ${p.status === 'sent' ? 'ok' : p.status === 'pending' ? 'active' : 'paused'}">${p.status === 'sent' ? 'Publicado' : POST_LABEL[p.status]}</span>
     </header>
@@ -1184,11 +1184,11 @@ function mediaThumb(m, big = false) {
   if (m.kind === 'image') return `<img src="${esc(m.url)}" alt="" loading="lazy">`;
   if (m.kind === 'video') return big
     ? `<video src="${esc(m.url)}" controls preload="metadata" playsinline></video>`
-    : `<video src="${esc(m.url)}#t=0.5" preload="metadata" muted playsinline></video><span class="play" aria-hidden="true"></span>`;
+    : `<video src="${esc(m.url)}#t=0.5" preload="metadata" muted playsinline></video><span class="play" aria-hidden="true"><i class="fa-solid fa-play"></i></span>`;
   if (m.kind === 'audio') return big
-    ? `<div class="thumb-ico audio" aria-hidden="true"></div><audio src="${esc(m.url)}" controls preload="metadata"></audio>`
-    : '<div class="thumb-ico audio" aria-hidden="true"></div>';
-  return `<div class="thumb-ico doc" aria-hidden="true"><span>${esc((m.name.split('.').pop() || 'doc').toUpperCase())}</span></div>`;
+    ? `<div class="thumb-ico audio" aria-hidden="true"><i class="fa-solid fa-music"></i></div><audio src="${esc(m.url)}" controls preload="metadata"></audio>`
+    : '<div class="thumb-ico audio" aria-hidden="true"><i class="fa-solid fa-music"></i></div>';
+  return `<div class="thumb-ico doc" aria-hidden="true"><span><i class="fa-solid fa-file-lines"></i>${esc((m.name.split('.').pop() || 'doc').toUpperCase())}</span></div>`;
 }
 function useBadge(m) {
   if (m.pending) return `<span class="use pending">${m.pending} programado(s) · ${esc(shortWhen(m.next))}</span>`;
@@ -1381,7 +1381,7 @@ async function loadSocial() {
   $('soc-config').value = r.configId;
   $('btn-social-connect').hidden = !(r.appId && r.hasSecret);
   $('social-setup').open = !r.accounts.length;
-  $('social-accounts').innerHTML = r.accounts.length ? r.accounts.map((a) => `<li><span class="post-avatar net ${a.network === 'instagram' ? 'ig' : 'fb'}" aria-hidden="true">${a.picture ? `<img src="${esc(a.picture)}" alt="">` : a.network === 'instagram' ? 'IG' : 'f'}</span><span><b>${esc(a.username ? '@' + a.username : a.name)}</b><small>${a.network === 'instagram' ? `Instagram · ligado à Página ${esc(socialAccounts.find((x) => x.network === 'facebook' && x.ext_id === a.page_id)?.name || '')}` : 'Página do Facebook'}</small></span><button class="quiet danger" type="button" data-unlink="${a.id}">Desconectar</button></li>`).join('')
+  $('social-accounts').innerHTML = r.accounts.length ? r.accounts.map((a) => `<li><span class="post-avatar net ${a.network === 'instagram' ? 'ig' : 'fb'}" aria-hidden="true">${a.picture ? `<img src="${esc(a.picture)}" alt="">` : `<i class="fa-brands ${a.network === 'instagram' ? 'fa-instagram' : 'fa-facebook-f'}"></i>`}</span><span><b>${esc(a.username ? '@' + a.username : a.name)}</b><small>${a.network === 'instagram' ? `Instagram · ligado à Página ${esc(socialAccounts.find((x) => x.network === 'facebook' && x.ext_id === a.page_id)?.name || '')}` : 'Página do Facebook'}</small></span><button class="quiet danger" type="button" data-unlink="${a.id}">Desconectar</button></li>`).join('')
     : '<li class="empty-line">Nenhuma conta conectada.</li>';
 }
 $('form-social').onsubmit = async (e) => {
@@ -1436,7 +1436,7 @@ $('btn-menu').onclick = () => {
 };
 
 // ---- Início: os três canais e a agenda de hoje ----
-const CH = { wa: { name: 'WhatsApp', cls: 'wa', href: '#hoje' }, ig: { name: 'Instagram', cls: 'ig', href: '#instagram' }, fb: { name: 'Facebook', cls: 'fb', href: '#facebook' } };
+const CH = { wa: { name: 'WhatsApp', cls: 'wa', fa: 'fa-whatsapp', href: '#hoje' }, ig: { name: 'Instagram', cls: 'ig', fa: 'fa-instagram', href: '#instagram' }, fb: { name: 'Facebook', cls: 'fb', fa: 'fa-facebook', href: '#facebook' } };
 const nowStamp = (min = 0) => {
   const d = new Date(Date.now() + min * 60000);
   const p = (n) => String(n).padStart(2, '0');
@@ -1457,22 +1457,22 @@ async function loadOverview() {
   const waState = w.state === 'ready' ? (w.health === 'red' ? 'Pausado' : 'Conectado') : w.state === 'qr' ? 'Desconectado' : 'Abrindo';
   $('ov-channels').innerHTML = `
     <a class="channel wa" href="#hoje">
-      <span class="ch-head"><i class="brand wa big" aria-hidden="true"></i><b>WhatsApp</b><span class="pill ${w.state === 'ready' && w.health !== 'red' ? 'ok' : 'paused'}">${waState}</span></span>
+      <span class="ch-head"><i class="fa-brands fa-whatsapp brand wa big" aria-hidden="true"></i><b>WhatsApp</b><span class="pill ${w.state === 'ready' && w.health !== 'red' ? 'ok' : 'paused'}">${waState}</span></span>
       <p class="ch-big"><b>${w.sentToday}</b> de ${w.limit} mensagens de campanha</p>
       <p class="ch-sub">${esc(w.healthText || '')} Envio automático ${w.autoOn ? 'ligado' : 'desligado'}.</p>
     </a>
     <a class="channel ig" href="#instagram">
-      <span class="ch-head"><i class="brand ig big" aria-hidden="true"></i><b>Instagram</b><span class="pill ${o.instagram.accounts ? 'ok' : 'paused'}">${o.instagram.accounts} conta(s)</span></span>
+      <span class="ch-head"><i class="fa-brands fa-instagram brand ig big" aria-hidden="true"></i><b>Instagram</b><span class="pill ${o.instagram.accounts ? 'ok' : 'paused'}">${o.instagram.accounts} conta(s)</span></span>
       ${netSummary('ig', o.instagram)}
     </a>
     <a class="channel fb" href="#facebook">
-      <span class="ch-head"><i class="brand fb big" aria-hidden="true"></i><b>Facebook</b><span class="pill ${o.facebook.accounts ? 'ok' : 'paused'}">${o.facebook.accounts} Página(s)</span></span>
+      <span class="ch-head"><i class="fa-brands fa-facebook brand fb big" aria-hidden="true"></i><b>Facebook</b><span class="pill ${o.facebook.accounts ? 'ok' : 'paused'}">${o.facebook.accounts} Página(s)</span></span>
       ${netSummary('fb', o.facebook)}
     </a>`;
   const label = { sent: 'Feito', pending: 'Aguardando', failed: 'Não saiu', canceled: 'Hoje não' };
   $('ov-agenda').innerHTML = o.agenda.length ? o.agenda.map((a) => `<li class="ag ${a.status}">
       <b class="time">${esc(a.time)}</b>
-      <i class="brand ${CH[a.channel].cls}" title="${CH[a.channel].name}" aria-label="${CH[a.channel].name}"></i>
+      <i class="fa-brands ${CH[a.channel].fa} brand ${CH[a.channel].cls}" title="${CH[a.channel].name}" aria-label="${CH[a.channel].name}"></i>
       ${a.media ? `<span class="ag-thumb">${mediaThumb(a.media)}</span>` : ''}
       <span class="ag-txt"><b>${esc(String(a.title).replace(/ \((Instagram|Facebook)\)$/, ''))}</b><small>${esc(a.sub || '')}</small></span>
       <span class="pill ${a.status === 'sent' ? 'ok' : a.status === 'pending' ? 'active' : 'paused'}">${label[a.status]}</span>
@@ -1493,7 +1493,7 @@ function buildNet(n) {
   const N = NETS[n];
   const v = $(n === 'ig' ? 'view-instagram' : 'view-facebook');
   v.innerHTML = `
-    <div class="view-head"><h1 id="h-net-${n}"><i class="brand ${n} big" aria-hidden="true"></i>${N.name}</h1><div class="net-accounts"><span data-accounts class="net-accounts"></span><button class="quiet" type="button" data-refresh>Atualizar contas</button></div></div>
+    <div class="view-head"><h1 id="h-net-${n}"><i class="fa-brands ${n === 'ig' ? 'fa-instagram' : 'fa-facebook'} brand ${n} big" aria-hidden="true"></i>${N.name}</h1><div class="net-accounts"><span data-accounts class="net-accounts"></span><button class="quiet" type="button" data-refresh>Atualizar contas</button></div></div>
     <section class="card net-empty" data-empty hidden>
       <h2>Nenhuma conta do ${N.name} conectada</h2>
       <p class="note">Conecte em Ajustes, no cartão "Instagram e Facebook". Depois disso, você publica e programa por aqui.</p>
@@ -1622,7 +1622,7 @@ const netView = (n) => $(n === 'ig' ? 'view-instagram' : 'view-facebook');
 function renderNetMedia(n) {
   const st = netState[n];
   netView(n).querySelector('[data-media]').innerHTML = st.media.map((m, i) => `<li><span class="cm-thumb ${m.kind}">${mediaThumb(m)}</span><span class="cm-name"><b>${esc(m.name)}</b><small>${esc(KIND_LABEL[m.kind])} · ${fmtSize(m.size)}</small></span>
-    ${i ? `<button type="button" class="quiet" data-mv="up" data-i="${i}" aria-label="Subir ${esc(m.name)}">↑</button>` : ''}<button type="button" class="quiet danger" data-mv="x" data-i="${i}" aria-label="Tirar ${esc(m.name)}">Tirar</button></li>`).join('');
+    ${i ? `<button type="button" class="quiet" data-mv="up" data-i="${i}" aria-label="Subir ${esc(m.name)}"><i class="fa-solid fa-arrow-up" aria-hidden="true"></i></button>` : ''}<button type="button" class="quiet danger" data-mv="x" data-i="${i}" aria-label="Tirar ${esc(m.name)}">Tirar</button></li>`).join('');
   renderNetPreview(n);
 }
 // Regras de cada rede, para avisar antes de publicar (o servidor confere de novo).
@@ -1655,7 +1655,7 @@ function renderNetPreview(n) {
   v.querySelector('[data-hint]').textContent = why || (n === 'ig' ? (st.format === 'story' ? 'Vai como story (some em 24 h).' : st.media.length > 1 ? `Vai como carrossel de ${st.media.length}.` : st.media[0]?.kind === 'video' ? 'Vai como Reels.' : '') : '');
   v.querySelector('[data-hint]').classList.toggle('err', !!why);
   const first = st.media[0];
-  const shot = first ? (first.kind === 'video' ? `<video src="${esc(first.url)}#t=0.5" preload="metadata" muted playsinline></video><span class="play" aria-hidden="true"></span>` : `<img src="${esc(first.url)}" alt="">`) : '';
+  const shot = first ? (first.kind === 'video' ? `<video src="${esc(first.url)}#t=0.5" preload="metadata" muted playsinline></video><span class="play" aria-hidden="true"><i class="fa-solid fa-play"></i></span>` : `<img src="${esc(first.url)}" alt="">`) : '';
   const avatar = acc?.picture ? `<img src="${esc(acc.picture)}" alt="">` : '';
   const who = acc ? (acc.username || acc.name) : NETS[n].name;
   v.querySelector('[data-preview]').innerHTML = n === 'ig'
@@ -1664,12 +1664,12 @@ function renderNetPreview(n) {
       : `<div class="ig-post"><div class="ig-head"><span class="av">${avatar}</span><b>${esc(who)}</b><small>${esc(when)}</small></div>
           <div class="ig-media">${shot || '<span class="ph">Escolha uma foto ou vídeo</span>'}${st.media.length > 1 ? `<span class="count">1/${st.media.length}</span>` : ''}</div>
           ${st.media.length > 1 ? `<div class="dots">${st.media.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>` : ''}
-          <div class="ig-icons" aria-hidden="true"><i class="h"></i><i class="c"></i><i class="s"></i></div>
+          <div class="ig-icons" aria-hidden="true"><i class="fa-regular fa-heart"></i><i class="fa-regular fa-comment"></i><i class="fa-regular fa-paper-plane"></i><i class="fa-regular fa-bookmark save"></i></div>
           <p class="ig-cap"><b>${esc(who)}</b> ${esc(shown)}</p></div>`)
-    : `<div class="fb-post"><div class="fb-head"><span class="av">${avatar}</span><span><b>${esc(acc?.name || 'Sua Página')}</b><small>${esc(when)} · 🌐</small></span></div>
+    : `<div class="fb-post"><div class="fb-head"><span class="av">${avatar}</span><span><b>${esc(acc?.name || 'Sua Página')}</b><small>${esc(when)} · <i class="fa-solid fa-earth-americas" aria-hidden="true"></i></small></span></div>
         ${shown.trim() ? `<p class="fb-text">${esc(shown)}</p>` : ''}
-        ${st.media.length ? `<div class="fb-media n${Math.min(st.media.length, 4)}">${st.media.slice(0, 4).map((m, i) => `<span>${m.kind === 'video' ? `<video src="${esc(m.url)}#t=0.5" preload="metadata" muted playsinline></video><span class="play" aria-hidden="true"></span>` : `<img src="${esc(m.url)}" alt="">`}${i === 3 && st.media.length > 4 ? `<b class="more">+${st.media.length - 4}</b>` : ''}</span>`).join('')}</div>` : ''}
-        <div class="fb-bar" aria-hidden="true"><span>Curtir</span><span>Comentar</span><span>Compartilhar</span></div></div>`;
+        ${st.media.length ? `<div class="fb-media n${Math.min(st.media.length, 4)}">${st.media.slice(0, 4).map((m, i) => `<span>${m.kind === 'video' ? `<video src="${esc(m.url)}#t=0.5" preload="metadata" muted playsinline></video><span class="play" aria-hidden="true"><i class="fa-solid fa-play"></i></span>` : `<img src="${esc(m.url)}" alt="">`}${i === 3 && st.media.length > 4 ? `<b class="more">+${st.media.length - 4}</b>` : ''}</span>`).join('')}</div>` : ''}
+        <div class="fb-bar" aria-hidden="true"><span><i class="fa-regular fa-thumbs-up"></i>Curtir</span><span><i class="fa-regular fa-comment"></i>Comentar</span><span><i class="fa-solid fa-share"></i>Compartilhar</span></div></div>`;
 }
 async function loadNet(n) {
   const v = netView(n);

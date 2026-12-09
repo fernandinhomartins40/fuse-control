@@ -77,6 +77,31 @@ jobs:
             console.log('eventos por nível (últimos 2 dias):', JSON.stringify(db.prepare("SELECT level, COUNT(*) n FROM events WHERE created_at >= datetime('now','localtime','-2 days') GROUP BY level").all()));
           }
           JS
+          echo; echo "=== Tokens da Meta (só validade e permissões; sem nomes nem valores) ==="
+          docker exec -i "$C" node - <<'JS' || true
+          const db = new (require('better-sqlite3'))('/app/data/envios.db', { readonly: true });
+          const has = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'social_apps'").get();
+          (async () => {
+            if (!has) return;
+            for (const a of db.prepare('SELECT * FROM social_apps WHERE app_id IS NOT NULL AND app_secret IS NOT NULL').all()) {
+              const app = `${a.app_id}|${a.app_secret}`;
+              const need = { facebook: ['pages_manage_posts', 'pages_read_engagement', 'pages_show_list'], instagram: ['instagram_basic', 'instagram_content_publish'] };
+              let i = 0;
+              for (const acc of db.prepare('SELECT network, ext_id, token FROM social_accounts WHERE user_id = ? ORDER BY network').all(a.user_id)) {
+                i++;
+                const q = new URLSearchParams({ input_token: acc.token, access_token: app });
+                const d = (await (await fetch('https://graph.facebook.com/v23.0/debug_token?' + q)).json()).data || {};
+                const miss = need[acc.network].filter((s) => !(d.scopes || []).includes(s));
+                let extra = '';
+                if (acc.network === 'instagram') {
+                  const r = await (await fetch(`https://graph.facebook.com/v23.0/${acc.ext_id}/content_publishing_limit?fields=quota_usage,config&access_token=${acc.token}`)).json();
+                  extra = r.error ? `limite: erro ${r.error.code}` : `limite: ${JSON.stringify(r.data?.[0] || {})}`;
+                }
+                console.log(` conta ${a.user_id} #${i} ${acc.network} | válido: ${d.is_valid} | tipo: ${d.type} | expira: ${d.expires_at ? (d.expires_at === 0 ? 'nunca' : new Date(d.expires_at * 1000).toISOString().slice(0, 10)) : 'nunca'} | faltam: ${miss.join(',') || 'nada'} ${extra}`);
+              }
+            }
+          })();
+          JS
           echo; echo "=== Arquivos de dados no container (sem as sessões do navegador) ==="
           docker exec "$C" sh -c 'cd /app/data && find . -path ./wa-sessions -prune -o -type f -printf "%TY-%Tm-%Td %10s %p\n" | sort' | head -60
           docker exec "$C" sh -c 'du -sh /app/data/wa-sessions/* 2>/dev/null'

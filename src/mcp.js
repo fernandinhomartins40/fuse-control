@@ -87,6 +87,7 @@ const TOOLS = [
   { name: 'ver_marca', description: 'Guia completo de uma marca (descrição, tom de voz, cores, o que nunca fazer, acervo com ids das mídias). Leia antes de criar peças: use as imagens do acervo como referência e nunca altere o logo.', inputSchema: obj({ marca: str('Nome ou id') }, ['marca']) },
   { name: 'salvar_marca', description: 'Cria ou altera uma marca (passe id para alterar). Campos vazios ficam como estão ao alterar.', inputSchema: obj({ id: int(), nome: str(), sobre: str('O que é, para quem, oferta'), tom_de_voz: str(), cores: str('Cores (hex) e fontes'), nunca_fazer: str() }) },
   { name: 'acervo_marca', description: 'Põe imagens da biblioteca no acervo da marca (ou tira com remover=true). papel: logo, identidade, produto, referencia, pessoa.', inputSchema: obj({ marca: str('Nome ou id'), midias: arr(str(), 'Nomes ou "#id"'), papel: { type: 'string', enum: ['logo', 'identidade', 'produto', 'referencia', 'pessoa'] }, nota: str(), remover: bool() }, ['marca', 'midias']) },
+  { name: 'uso_agentes', description: 'Conta conectada e quanto do limite do plano já foi usado no Claude Code e no Codex do Estúdio (sessão de 5 horas, semana, quando renova).', inputSchema: obj({}) },
   { name: 'listar_pastas', description: 'Pastas da biblioteca de mídia, com quantos arquivos cada uma tem ("" = sem pasta).', inputSchema: obj({}) },
   { name: 'mover_midias', description: 'Organiza: põe mídias numa pasta (cria a pasta se não existe). pasta "" tira da pasta. Use nomes claros, ex.: "Instagram - Reels", "Aulas de março", "Campanha Natal".', inputSchema: obj({ midias: arr(str(), 'Nomes ou "#id"'), pasta: str() }, ['midias', 'pasta']) },
   { name: 'renomear_pasta', description: 'Renomeia uma pasta (os arquivos vão junto). nome "" desfaz a pasta: os arquivos ficam sem pasta, nada é apagado.', inputSchema: obj({ pasta: str(), nome: str() }, ['pasta', 'nome']) },
@@ -341,6 +342,7 @@ async function callTool(user, name, a = {}) {
       if (a.remover) return { removidas: ids.reduce((n, id) => n + studio.removeAsset(uid, b.id, id).removed, 0) };
       return { adicionadas: studio.addAssets(uid, b.id, ids, a.papel, a.nota).adicionadas };
     }
+    case 'uso_agentes': return studio.usage(uid, true);
     case 'listar_pastas': return media.folders(uid).map((f) => ({ pasta: f.name, arquivos: f.count, tamanho: f.size }));
     case 'mover_midias': return media.move(uid, (a.midias || []).map((r) => findMedia(uid, r).id), a.pasta);
     case 'renomear_pasta': return media.renameFolder(uid, a.pasta, a.nome);

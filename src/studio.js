@@ -53,6 +53,8 @@ sql.exec(`
   );
 `);
 
+try { sql.exec('ALTER TABLE studio_chats ADD COLUMN model TEXT'); } catch { /* coluna já existe */ }
+
 const ROLES = { logo: 'Logo', identidade: 'Identidade visual', produto: 'Produto / tela do app', referencia: 'Referência de estilo', pessoa: 'Pessoa / modelo' };
 const ENGINES = { claude: 'Claude Code', codex: 'Codex' };
 const PORT = Number(process.env.PORT) || 3000;
@@ -130,6 +132,7 @@ async function claudeLoginCode(uid, code) {
   await waitFor(() => cur.done, 45000);
   if (cur.done && cur.code === 0) {
     fs.writeFileSync(path.join(claudeDir(uid), LOGIN_MARK), new Date().toISOString());
+    usageCache.delete(uid);
     return { ok: true };
   }
   if (!cur.done) cur.child.kill('SIGTERM');
@@ -138,6 +141,7 @@ async function claudeLoginCode(uid, code) {
 function claudeLogout(uid) {
   assertOwner(uid);
   for (const f of ['.credentials.json', LOGIN_MARK]) fs.rmSync(path.join(claudeDir(uid), f), { force: true });
+  usageCache.delete(uid);
   return { ok: true };
 }
 
@@ -168,7 +172,7 @@ function codexServer(uid) {
   };
   const notify = (m) => {
     const p = m.params || {};
-    if (m.method === 'account/login/completed' && s.login) Object.assign(s.login, { done: true, ok: !!p.success, error: p.error || null });
+    if (m.method === 'account/login/completed' && s.login) { Object.assign(s.login, { done: true, ok: !!p.success, error: p.error || null }); usageCache.delete(uid); }
     if (p.threadId) s.watchers.get(p.threadId)?.(m.method, p);
   };
   let buf = '';
@@ -215,7 +219,108 @@ async function codexLoginStatus(uid) {
 async function codexLogout(uid) {
   assertOwner(uid);
   await (await codexServer(uid)).req('account/logout', {});
+  usageCache.delete(uid);
   return { ok: true };
+}
+
+// ---- Uso dos planos: o mesmo que o /usage do Claude Code e o painel de limites da extensão do Codex ----
+const usageCache = new Map();
+function runCli(bin, args, env, ms = 20000) {
+  return new Promise((ok, no) => {
+    const child = spawn(bin, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    child.stdout.on('data', (d) => (out += d));
+    child.stderr.on('data', (d) => (out += d));
+    const t = setTimeout(() => child.kill('SIGTERM'), ms);
+    child.on('error', (err) => { clearTimeout(t); no(err); });
+    child.on('close', (code) => { clearTimeout(t); code === 0 ? ok(out) : no(new Error(lastLines(out) || `${bin} saiu com erro`)); });
+  });
+}
+const iso = (v) => (v == null || v === '' ? null : new Date(typeof v === 'number' ? v * 1000 : v).toISOString());
+// Resposta de /api/oauth/usage -> [{ label, percent, resetsAt }]
+function claudeLimits(u) {
+  const name = (l) => (l.group === 'session' || l.kind === 'session' ? 'Sessão (5 horas)'
+    : typeof l.scope === 'string' && l.scope ? `Semana (${l.scope})` : l.kind === 'weekly_all' || l.group === 'weekly' ? 'Semana (todos os modelos)' : String(l.kind || 'Limite'));
+  if (Array.isArray(u.limits) && u.limits.length) return u.limits.map((l) => ({ label: name(l), percent: l.percent_precise ?? l.percent ?? 0, resetsAt: iso(l.resets_at) }));
+  return [['five_hour', 'Sessão (5 horas)'], ['seven_day', 'Semana (todos os modelos)'], ['seven_day_opus', 'Semana (Opus)'], ['seven_day_sonnet', 'Semana (Sonnet)']]
+    .filter(([k]) => u[k]).map(([k, label]) => ({ label, percent: u[k].utilization ?? 0, resetsAt: iso(u[k].resets_at) }));
+}
+const money = (m) => (m && m.amount_minor != null
+  ? (m.amount_minor / 10 ** (m.exponent ?? 2)).toLocaleString('pt-BR', { style: 'currency', currency: m.currency || 'BRL' }) : null);
+async function claudeUsage(uid) {
+  if (!claudeLogged(uid)) return null;
+  const st = JSON.parse(await runCli('claude', ['auth', 'status', '--json'], agentEnv(uid)));
+  const out = { email: st.email || null, plan: st.subscriptionType || st.planTier || null, limits: [], notes: [] };
+  let cred = null;
+  try { cred = JSON.parse(fs.readFileSync(path.join(claudeDir(uid), '.credentials.json'), 'utf8')).claudeAiOauth; } catch { /* sem arquivo */ }
+  // shortcut: com o acesso vencido não renovamos aqui; a próxima conversa com o Claude renova e o uso volta.
+  if (!cred?.accessToken || (cred.expiresAt && cred.expiresAt < Date.now())) {
+    out.error = 'O uso aparece depois da próxima conversa com o Claude.';
+    return out;
+  }
+  const r = await fetch('https://api.anthropic.com/api/oauth/usage', {
+    headers: { Authorization: `Bearer ${cred.accessToken}`, 'anthropic-beta': 'oauth-2025-04-20', 'User-Agent': 'claude-code' },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!r.ok) { out.error = `O Claude não informou o uso agora (erro ${r.status}). Tente daqui a pouco.`; return out; }
+  const u = await r.json();
+  out.limits = claudeLimits(u);
+  if (u.spend?.enabled) out.notes.push(`Uso extra ligado: ${money(u.spend.used) || '0'} gastos${u.spend.limit ? ` de ${money(u.spend.limit)}` : ''} no mês.`);
+  return out;
+}
+const windowName = (m) => (m === 300 ? 'Sessão (5 horas)' : m === 10080 ? 'Semana' : !m ? 'Limite' : m < 1440 ? `${Math.round(m / 60)} horas` : `${Math.round(m / 1440)} dias`);
+// Resposta de account/rateLimits/read -> limites e avisos
+function codexLimits(r) {
+  const buckets = Object.values(r.rateLimitsByLimitId || {}).filter(Boolean);
+  const list = buckets.length ? buckets : [r.rateLimits].filter(Boolean);
+  const limits = [];
+  const notes = [];
+  for (const b of list) {
+    const tag = list.length > 1 && b.limitId !== 'codex' ? ` – ${b.limitName || b.limitId}` : '';
+    for (const w of [b.primary, b.secondary]) if (w) limits.push({ label: windowName(w.windowDurationMins) + tag, percent: w.usedPercent ?? 0, resetsAt: iso(w.resetsAt) });
+    if (b.credits?.unlimited) notes.push('Créditos ilimitados.');
+    else if (b.credits?.hasCredits) notes.push(`Créditos extras: ${b.credits.balance}.`);
+    if (b.rateLimitReachedType) notes.push('Limite atingido: o Codex volta a gerar quando o limite renovar.');
+  }
+  const n = r.rateLimitResetCredits?.availableCount || 0;
+  if (n) notes.push(`${n === 1 ? 'Você tem 1 renovação grátis' : `Você tem ${n} renovações grátis`} do limite (zera a semana e as 5 horas), para usar no app do Codex.`);
+  return { limits, notes };
+}
+async function codexUsage(uid) {
+  const s = await codexServer(uid);
+  const a = await s.req('account/read', {});
+  if (!a.account) return null;
+  const out = { email: a.account.email || null, plan: a.account.planType || null, limits: [], notes: [] };
+  try { Object.assign(out, codexLimits(await s.req('account/rateLimits/read', {}))); } catch (err) { out.error = `O Codex não informou o uso agora: ${err.message}`; }
+  return out;
+}
+// Modelos que dá para escolher na conversa ('' = o padrão da conta).
+const CLAUDE_MODELS = [{ id: '', label: 'Padrão' }, { id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }, { id: 'haiku', label: 'Haiku' }];
+async function models(uid) {
+  assertOwner(uid);
+  const codex = [{ id: '', label: 'Padrão' }];
+  if (onPath('codex')) {
+    try {
+      const s = await codexServer(uid);
+      s.models ||= ((await s.req('model/list', {})).data || []).filter((m) => !m.hidden).map((m) => ({ id: m.model, label: m.displayName || m.model }));
+      codex.push(...s.models);
+    } catch { /* sem login no Codex: fica só o padrão */ }
+  }
+  return { claude: CLAUDE_MODELS, codex };
+}
+
+async function usage(uid, fresh = false) {
+  assertOwner(uid);
+  const hit = usageCache.get(uid);
+  if (hit && !fresh && Date.now() - hit.at < 60000) return hit.data;
+  const fail = (err) => ({ error: err.message, limits: [], notes: [] });
+  const [claude, codex] = await Promise.all([
+    onPath('claude') ? claudeUsage(uid).catch(fail) : null,
+    onPath('codex') ? codexUsage(uid).catch(fail) : null,
+  ]);
+  const data = { claude, codex, at: new Date().toISOString() };
+  usageCache.set(uid, { at: Date.now(), data });
+  return data;
 }
 
 // Chave do MCP do ZapFuse que os agentes usam (criada uma vez; se for revogada na tela, cria outra).
@@ -303,18 +408,36 @@ ${list.map(line).join('\n') || '(vazio)'}
 
 ## Como trabalhar
 - Responda sempre em português do Brasil, de forma curta. Você está no Estúdio do ZapFuse criando campanhas publicitárias desta marca.
-- O LOGO É SAGRADO: nunca redesenhe, recrie, recolora ou distorça o logo. Quando a peça levar logo, gere a arte SEM o logo
-  e aplique o arquivo original por cima (Python com Pillow: \`python3\`), respeitando margem e proporção.
-- Use as imagens do acervo como referência visual (cores, estilo, produto) em toda geração de imagem.
-- Gerar imagens: use a geração de imagens do Codex ($imagegen), passando as referências. No Claude Code, chame o Codex pelo terminal:
-  \`codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -i marca/ARQUIVO.png -- '$imagegen <pedido detalhado>'\`
-  e depois copie a imagem gerada (em $CODEX_HOME/generated_images/) para saida/.
+- O LOGO É SAGRADO: nunca invente, redesenhe, recolora ou distorça o logo. Passe o arquivo do logo (marca/) como referência em
+  toda geração e confira o resultado: se o logo saiu diferente, gere de novo pedindo fidelidade total ao arquivo.
+  Só como último recurso aplique o arquivo original por cima (python3 com Pillow), respeitando margem e proporção.
+- Imagens: a arte INTEIRA sai da geração de imagens do Codex ($imagegen), com as imagens do acervo como referência (cores, estilo,
+  produto, telas reais). Nada de montar arte em HTML. No Claude Code, chame o Codex pelo terminal, com o pedido pela entrada padrão:
+  \`echo '$imagegen <pedido detalhado>' | codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -i marca/ARQUIVO.png -\`
+  e copie a imagem gerada (em $CODEX_HOME/generated_images/) para saida/. Texto em português dentro da imagem pode sair errado: confira.
+- Antes de criar, veja as peças da marca que já existem em Mídias (pasta "${folderOf(b)}") para manter o padrão.
+- Vídeos: use a skill "video-anuncio" (pasta video/: Remotion, narração e trilha). Renderize em video/out/ e só copie o MP4 pronto para saida/.
 - Formatos: feed 1080x1350 (4:5), quadrado 1080x1080, story/reels 1080x1920 (9:16). Deixe 250 px livres em cima e embaixo nos stories.
-- Salve toda peça final em saida/ (PNG ou JPG, nome claro, ex.: saida/natal-feed-01.png). Ela vai sozinha para Mídias do ZapFuse,
-  pasta "${folderOf(b)}". Anexos que o usuário mandou ficam em anexos/.
+- Salve toda peça final em saida/ (PNG, JPG ou MP4, nome claro, ex.: saida/natal-feed-01.png). Ela aparece na hora no Estúdio
+  e vai para Mídias, pasta "${folderOf(b)}". Anexos que o usuário mandou ficam em anexos/.
 - Você tem o MCP "zapfuse" (o app inteiro): métricas (melhores_conteudos), mídias, agendamentos no Instagram/Facebook/WhatsApp,
   campanhas e contatos. Antes de criar, olhe melhores_conteudos para saber o que engaja. Só agende ou publique quando o usuário pedir.
 `;
+}
+
+// Kit de vídeo (studio-video/: Remotion já instalado na imagem). Cada marca ganha uma cópia em video/ (uma vez, sem
+// node_modules, que fica ligado ao do kit) e os dois agentes ganham a skill video-anuncio.
+const VIDEO_KIT = process.env.STUDIO_VIDEO_KIT || path.join(__dirname, '..', 'studio-video');
+function prepareVideoKit(uid, dir) {
+  if (!fs.existsSync(path.join(VIDEO_KIT, 'package.json'))) return;
+  const vdir = path.join(dir, 'video');
+  if (!fs.existsSync(path.join(vdir, 'package.json'))) {
+    fs.cpSync(VIDEO_KIT, vdir, { recursive: true, filter: (src) => !['node_modules', 'out'].includes(path.relative(VIDEO_KIT, src).split(path.sep)[0]) });
+  }
+  const mods = path.join(VIDEO_KIT, 'node_modules');
+  if (fs.existsSync(mods) && !fs.existsSync(path.join(vdir, 'node_modules'))) fs.symlinkSync(mods, path.join(vdir, 'node_modules'), 'junction');
+  const skill = fs.readFileSync(path.join(VIDEO_KIT, 'SKILL.md'));
+  for (const home of [claudeDir(uid), codexHome(uid)]) fs.writeFileSync(path.join(mk(path.join(home, 'skills', 'video-anuncio')), 'SKILL.md'), skill);
 }
 
 // Copia o acervo para marca/ (com nomes legíveis) e escreve os guias. Devolve os caminhos do acervo.
@@ -332,6 +455,7 @@ function prepareWorkspace(uid, b) {
   const guide = guideText(uid, b, files);
   fs.writeFileSync(path.join(dir, 'AGENTS.md'), guide);
   fs.writeFileSync(path.join(dir, 'CLAUDE.md'), guide);
+  try { prepareVideoKit(uid, dir); } catch (err) { console.error('[estúdio] kit de vídeo', err.message); }
   return { dir, refs: files.map((f) => path.join(mdir, f)), logos: list.filter((m) => m.role === 'logo' || m.role === 'identidade').map((m) => path.join(mdir, files[list.indexOf(m)])) };
 }
 
@@ -344,12 +468,19 @@ const chat = (uid, id) => {
 const running = new Map(); // chatId -> processo
 const chats = (uid, brandId) => sql.prepare(`SELECT c.*, (SELECT COUNT(*) FROM studio_msgs WHERE chat_id = c.id AND role = 'user') AS pedidos FROM studio_chats c WHERE c.user_id = ? ${brandId ? 'AND c.brand_id = ?' : ''} ORDER BY c.updated_at DESC, c.id DESC`)
   .all(...[uid, brandId && Number(brandId)].filter(Boolean)).map((c) => ({ ...c, running: running.has(c.id), engineLabel: ENGINES[c.engine] }));
-function createChat(uid, brandId, engine) {
+const cleanModel = (m) => String(m || '').trim().slice(0, 80).replace(/[^\w.:\-[\]]/g, '');
+function createChat(uid, brandId, engine, model = '') {
   assertOwner(uid);
   brand(uid, brandId);
   if (!ENGINES[engine]) throw new Error('Escolha Claude Code ou Codex');
-  const r = sql.prepare('INSERT INTO studio_chats (user_id, brand_id, engine) VALUES (?, ?, ?)').run(uid, Number(brandId), engine);
+  const r = sql.prepare('INSERT INTO studio_chats (user_id, brand_id, engine, model) VALUES (?, ?, ?, ?)').run(uid, Number(brandId), engine, cleanModel(model));
   return { ...chat(uid, r.lastInsertRowid), running: false, engineLabel: ENGINES[engine] };
+}
+// Troca o modelo: vale a partir do próximo pedido.
+function setChatModel(uid, id, model) {
+  const c = chat(uid, id);
+  sql.prepare('UPDATE studio_chats SET model = ? WHERE id = ?').run(cleanModel(model), c.id);
+  return { ok: true, model: cleanModel(model) };
 }
 function removeChat(uid, id) {
   const c = chat(uid, id);
@@ -383,6 +514,7 @@ function claudeEvent(ev, on) {
       if (c.type === 'tool_use') on.msg('tool', `${c.name.replace(/^mcp__zapfuse__/, 'zapfuse: ')} ${short(c.input?.command || c.input?.file_path || c.input?.description || c.input)}`);
     }
   }
+  if (ev.type === 'result') on.ended = true;
   if (ev.type === 'result' && ev.is_error) on.msg('error', ev.result || ev.subtype || 'O Claude Code parou com erro');
 }
 // Codex (app-server): um item terminado vira uma linha na conversa.
@@ -399,22 +531,24 @@ function codexItem(it, on) {
   }
 }
 
-// Imagens/vídeos novos desde o início da execução (saida/ e as geradas pelo Codex) entram em Mídias.
-function newFiles(dirs, since) {
-  const out = [];
+// Imagens e vídeos de saida/ e das geradas pelo Codex: arquivo@data@tamanho de cada um. Novo = não estava lá quando o
+// pedido começou (a data sozinha não serve: cópia com cp -p ou no Windows mantém a data antiga).
+function mediaFiles(dirs) {
+  const out = new Map();
   const walk = (d) => {
     for (const e of fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }) : []) {
       const p = path.join(d, e.name);
       if (e.isDirectory()) walk(p);
-      else if (['image', 'video'].includes(media.typeOf(e.name)?.[0]) && fs.statSync(p).mtimeMs >= since) out.push(p);
+      else if (['image', 'video'].includes(media.typeOf(e.name)?.[0])) {
+        try { const st = fs.statSync(p); out.set(`${p}@${st.mtimeMs}@${st.size}`, p); } catch { /* apagado no meio */ }
+      }
     }
   };
   dirs.forEach(walk);
   return out;
 }
-function importOutputs(uid, b, files) {
+function importOutputs(uid, b, files, seen = new Set()) { // seen: a mesma imagem copiada para saida/ entra uma vez só
   const ids = [];
-  const seen = new Set(); // a mesma imagem copiada para saida/ entra uma vez só
   for (const f of files) {
     try {
       const buf = fs.readFileSync(f);
@@ -433,7 +567,7 @@ function runClaude(run, prompt) {
   const { uid, c, ws } = run;
   const key = agentKey(uid);
   const mcpConfig = { mcpServers: { zapfuse: { type: 'http', url: `http://127.0.0.1:${PORT}/mcp`, headers: { Authorization: `Bearer ${key}` } } } };
-  const args = ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions', '--mcp-config', JSON.stringify(mcpConfig), ...(c.agent_session ? ['--resume', c.agent_session] : [])];
+  const args = ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions', '--mcp-config', JSON.stringify(mcpConfig), ...(c.model ? ['--model', c.model] : []), ...(c.agent_session ? ['--resume', c.agent_session] : [])];
   const child = spawn('claude', args, { cwd: ws.dir, env: agentEnv(uid), stdio: ['ignore', 'pipe', 'pipe'] });
   run.kill = () => child.kill('SIGTERM');
   let buf = '', errTail = '';
@@ -449,13 +583,13 @@ function runClaude(run, prompt) {
   });
   child.stderr.on('data', (d) => { errTail = (errTail + d).slice(-1500); });
   child.on('error', (err) => run.finish(`Não consegui abrir o Claude Code: ${err.message}`));
-  child.on('close', (code) => run.finish(code && !run.said ? `O Claude Code parou (código ${code}). ${lastLines(errTail, 4)}`.trim() : null));
+  child.on('close', (code) => run.finish(code && !run.ended ? `O Claude Code parou (código ${code}). ${lastLines(errTail, 4)}`.trim() : null));
 }
 
 async function runCodex(run, prompt, attPaths) {
   const { uid, c, ws } = run;
   const s = await codexServer(uid);
-  const params = { cwd: ws.dir, approvalPolicy: 'never', sandbox: 'danger-full-access' };
+  const params = { cwd: ws.dir, approvalPolicy: 'never', sandbox: 'danger-full-access', ...(c.model ? { model: c.model } : {}) };
   const first = !c.agent_session;
   let threadId = c.agent_session;
   if (first) {
@@ -478,7 +612,7 @@ async function runCodex(run, prompt, attPaths) {
   });
   // Na primeira mensagem o acervo vai junto como imagem (o Codex "vê" o logo); depois, só os anexos novos.
   const imgs = [...(first ? ws.refs : []), ...attPaths].slice(0, 10);
-  await s.req('turn/start', { threadId, input: [{ type: 'text', text: prompt }, ...imgs.map((p) => ({ type: 'localImage', path: p }))] });
+  await s.req('turn/start', { threadId, ...(c.model ? { model: c.model } : {}), input: [{ type: 'text', text: prompt }, ...imgs.map((p) => ({ type: 'localImage', path: p }))] });
 }
 
 async function sendMessage(uid, chatId, { text, mediaIds = [] }) {
@@ -499,21 +633,35 @@ async function sendMessage(uid, chatId, { text, mediaIds = [] }) {
   addMsg(c.id, 'user', prompt, att.map((m) => m.id));
   if (!c.title) sql.prepare('UPDATE studio_chats SET title = ? WHERE id = ?').run(prompt.slice(0, 70), c.id);
 
-  const since = Date.now() - 1000;
+  const outDirs = [path.join(ws.dir, 'saida'), path.join(codexHome(uid), 'generated_images')];
+  const before = new Set(mediaFiles(outDirs).keys());
+  const hashes = new Set();
+  const seenAt = new Map(); // arquivo@data@tamanho -> 1 (visto) | 2 (importado). Só entra na 2ª varredura igual: nada pela metade
+  // Peças novas entram em Mídias enquanto o agente trabalha, para a tela mostrar a arte assim que fica pronta.
+  const scan = (final) => {
+    const ready = [];
+    for (const [key, f] of mediaFiles(outDirs)) {
+      if (before.has(key) || seenAt.get(key) === 2) continue;
+      if (final || seenAt.has(key)) { seenAt.set(key, 2); ready.push(f); } else seenAt.set(key, 1);
+    }
+    const ids = importOutputs(uid, b, ready, hashes);
+    if (ids.length) addMsg(c.id, 'assistant', `${ids.length === 1 ? 'Peça nova salva' : `${ids.length} peças novas salvas`} em Mídias, pasta "${folderOf(b)}".`, ids);
+  };
   const run = {
-    uid, c, ws, said: 0, kill: () => {},
+    uid, c, ws, ended: false, kill: () => {},
     session: (id) => { if (id && id !== c.agent_session) { c.agent_session = id; sql.prepare('UPDATE studio_chats SET agent_session = ? WHERE id = ?').run(id, c.id); } },
-    msg: (role, t, ids = []) => { run.said++; addMsg(c.id, role, t, ids); },
+    msg: (role, t, ids = []) => addMsg(c.id, role, t, ids),
     finish: (errText) => {
       if (running.get(c.id) !== run) return;
       clearTimeout(run.timer);
+      clearInterval(run.scanner);
       running.delete(c.id);
       if (errText) run.msg('error', errText);
-      const ids = importOutputs(uid, b, newFiles([path.join(ws.dir, 'saida'), path.join(codexHome(uid), 'generated_images')], since));
-      if (ids.length) addMsg(c.id, 'assistant', `${ids.length} peça(s) salva(s) em Mídias, pasta "${folderOf(b)}".`, ids);
+      scan(true);
     },
   };
   running.set(c.id, run);
+  run.scanner = setInterval(() => { try { scan(false); } catch (err) { console.error('[estúdio] varredura', err.message); } }, 3000);
   run.timer = setTimeout(() => { run.msg('error', 'Passou de 25 minutos: parei o agente.'); run.kill(); run.finish(); }, MAX_RUN_MS);
   try {
     if (c.engine === 'claude') runClaude(run, attPaths.length ? `${prompt}\n\nAnexos (imagens): ${attPaths.map((p) => path.relative(ws.dir, p)).join(', ')}` : prompt);
@@ -536,6 +684,7 @@ function stop(uid, chatId) {
 
 module.exports = {
   ROLES, ENGINES, isOwner, credsOut, claudeLoginStart, claudeLoginCode, claudeLogout, codexLogin, codexLoginStatus, codexLogout,
+  usage, claudeLimits, codexLimits, models,
   brands, brand, brandOut, saveBrand, removeBrand, addAssets, removeAsset, guideText,
-  chats, createChat, removeChat, messages, sendMessage, stop,
+  chats, createChat, setChatModel, removeChat, messages, sendMessage, stop,
 };

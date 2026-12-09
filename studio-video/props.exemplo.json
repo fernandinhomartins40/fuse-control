@@ -1,0 +1,12 @@
+{
+  "formato": "story",
+  "fonte": "Montserrat",
+  "cores": { "fundo": "#101436", "fundo2": "#3b2fb0", "texto": "#ffffff", "destaque": "#ffc93c" },
+  "logo": "",
+  "trilha": "",
+  "cenas": [
+    { "titulo": "Seu anúncio *começa* aqui", "subtitulo": "Troque os textos, as cenas e o logo no props.json", "duracao": 3 },
+    { "titulo": "Cada palavra entra *no tempo* da voz", "narracao": "", "duracao": 3 },
+    { "titulo": "Baixe *grátis*", "subtitulo": "Disponível no Google Play", "botao": "Baixar agora", "logoGrande": true, "duracao": 3.5 }
+  ]
+}

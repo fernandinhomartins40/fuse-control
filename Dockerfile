@@ -16,12 +16,18 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 
-# Estúdio: agentes Claude Code e Codex (rodam na pasta de cada marca) + Python/Pillow para aplicar o logo original nas artes.
+# Estúdio: agentes Claude Code e Codex (rodam na pasta de cada marca), Python/Pillow para o logo original nas artes,
+# e o kit de vídeo: Remotion (com o navegador de render), narração edge-tts (grátis) e numpy para a trilha.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends python3 python3-pil git ripgrep \
+ && apt-get install -y --no-install-recommends python3 python3-pil python3-numpy python3-pip git ripgrep \
  && rm -rf /var/lib/apt/lists/* \
+ && pip3 install --no-cache-dir --break-system-packages edge-tts \
  && npm install -g @anthropic-ai/claude-code @openai/codex \
  && npm cache clean --force
+
+COPY studio-video/package.json studio-video/package-lock.json ./studio-video/
+RUN cd studio-video && npm ci --no-audit --no-fund && npx remotion browser ensure && npm cache clean --force
+COPY studio-video ./studio-video
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json package-lock.json ./

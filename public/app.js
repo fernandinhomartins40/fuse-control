@@ -96,6 +96,7 @@ function route() {
   VIEWS.forEach((v) => ($('view-' + v).hidden = v !== view));
   document.querySelectorAll('.side-nav a').forEach((a) => a.setAttribute('aria-current', a.dataset.view === view ? 'page' : 'false'));
   document.body.classList.remove('menu-open');
+  document.body.classList.toggle('studio-mode', view === 'estudio');
   $('btn-menu').setAttribute('aria-expanded', 'false');
   if (view === 'inicio') loadOverview();
   if (view === 'instagram' || view === 'facebook') loadNet(view === 'instagram' ? 'ig' : 'fb');
@@ -2710,78 +2711,156 @@ $('ch-editor').addEventListener('submit', async (e) => {
   } catch (err) { toast(err.message, true); }
 });
 
-// ---- Estúdio: marcas, conversa com os agentes (Claude Code / Codex), editor de artes e contas ----
-const st = { data: null, brandId: Number(localStorage.getItem('st-brand')) || null, tab: 'chat', chats: [], chatId: null, chat: null, msgs: [], lastId: 0, poll: null, att: [] };
-const ST_TABS = ['chat', 'acervo', 'editor', 'contas'];
+// ---- Estúdio: uma tela só. Ferramentas (esquerda), palco com a arte (centro) e o agente (direita) ----
+const st = {
+  data: null, brandId: Number(localStorage.getItem('st-brand')) || null, engine: localStorage.getItem('st-engine') === 'codex' ? 'codex' : 'claude',
+  chats: [], chatId: null, chat: null, msgs: [], lastId: 0, poll: null, att: [], models: null, settings: false, piece: null,
+};
+const ENGINE_LABEL = { claude: 'Claude Code', codex: 'Codex' };
 const curBrand = () => st.data?.brands.find((b) => b.id === st.brandId) || null;
 const mdLite = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`\n]+)`/g, '<code>$1</code>')
   .split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
 
-async function loadStudio(tab) {
-  try { st.data = await api('/api/studio'); } catch (err) { return toast(err.message, true); }
+async function reloadStudio() {
+  st.data = await api('/api/studio');
   if (!curBrand()) st.brandId = st.data.brands[0]?.id || null;
-  $('st-brand').innerHTML = st.data.brands.map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join('');
-  $('st-brand').hidden = !st.data.brands.length;
+  const none = !st.data.brands.length;
+  $('st-brand').innerHTML = none ? '<option>Nenhuma marca</option>' : st.data.brands.map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join('');
+  $('st-brand').disabled = none;
+  $('st-edit-brand').disabled = none;
   if (st.brandId) $('st-brand').value = st.brandId;
   $('st-asset-role').innerHTML = Object.entries(st.data.roles).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
+  $('st-empty').hidden = !none;
+  edCv.hidden = none || !$('st-player').hidden;
+  $('st-input').disabled = none;
   renderCreds();
-  showStudioTab(ST_TABS.includes(tab) ? tab : st.tab);
+  renderKit();
 }
-function showStudioTab(tab) {
-  st.tab = tab;
-  const none = !st.data.brands.length;
-  $('st-empty').hidden = !none || tab === 'contas' || tab === 'editor';
-  document.querySelectorAll('#st-tabs button').forEach((b) => { b.classList.toggle('active', b.dataset.tab === tab); b.setAttribute('aria-selected', String(b.dataset.tab === tab)); });
-  ST_TABS.forEach((t) => ($('st-pane-' + t).hidden = t !== tab || (none && (t === 'chat' || t === 'acervo'))));
-  if (tab === 'chat' && !none) loadChats();
-  if (tab === 'acervo' && !none) renderBrand();
-  if (tab === 'editor') edDraw();
+async function loadStudio(arg) {
+  try { await reloadStudio(); } catch (err) { return toast(err.message, true); }
+  if (!st.models) api('/api/studio/models').then((m) => { st.models = m; renderModel(); }).catch(() => {});
+  setEngine(st.engine, false);
+  showSettings(arg === 'contas' || !st.data.creds.owner);
+  if (st.brandId) await loadChats();
+  else { st.chats = []; renderSessions(); openChat(null); }
+  edDraw();
 }
-$('st-tabs').onclick = (e) => {
-  const b = e.target.closest('[data-tab]');
-  if (!b) return;
-  history.replaceState(null, '', '#estudio/' + b.dataset.tab);
-  showStudioTab(b.dataset.tab);
+$('st-brand').onchange = () => {
+  st.brandId = Number($('st-brand').value);
+  localStorage.setItem('st-brand', st.brandId);
+  st.chatId = null;
+  renderKit();
+  loadChats();
 };
-$('st-brand').onchange = () => { st.brandId = Number($('st-brand').value); localStorage.setItem('st-brand', st.brandId); st.chatId = null; showStudioTab(st.tab); };
-$('st-new-brand').onclick = async () => {
+async function newBrand() {
   const r = await ask('Nova marca', '<label for="ask-brand">Nome do app ou produto</label><input id="ask-brand" name="name" type="text" maxlength="80" required>', 'Criar');
   if (!r) return;
   try {
     const b = await send('/api/studio/brands', 'POST', { name: r.name });
     st.brandId = b.id;
     localStorage.setItem('st-brand', b.id);
+    await loadStudio();
+    openBrand();
     toast('Marca criada. Agora ponha o logo e a identidade visual no acervo.');
-    loadStudio('acervo');
   } catch (err) { toast(err.message, true); }
+}
+$('st-new-brand').onclick = newBrand;
+$('st-empty-new').onclick = newBrand;
+
+// Acervo à mão na esquerda: clicar põe no palco (o logo entra do arquivo original).
+function renderKit() {
+  const b = curBrand();
+  $('st-kit').innerHTML = !b ? '' : b.assets.length
+    ? b.assets.map((m) => `<button type="button" data-kit="${m.id}" title="Pôr na arte: ${esc(m.name)}"><img src="${esc(m.url)}" alt="${esc(m.name)}" loading="lazy"></button>`).join('')
+    : '<p class="sx-kit-empty">Vazio. <button type="button" class="quiet" data-kit-edit>Pôr o logo e a identidade</button></p>';
+}
+$('st-kit').onclick = (e) => {
+  if (e.target.closest('[data-kit-edit]')) return openBrand();
+  const b = e.target.closest('[data-kit]');
+  const m = b && curBrand()?.assets.find((x) => x.id === Number(b.dataset.kit));
+  if (m) { closePlayer(); edAddImage(m, m.role === 'logo' ? 'logo' : 'img'); }
 };
 
-// Conversas
+// Conversas: uma por vez no painel; as abertas ficam no botão de conversas.
 async function loadChats(openId) {
-  const { chats } = await api('/api/studio/chats?brand=' + st.brandId);
+  if (!st.brandId) return;
+  const { chats } = await api('/api/studio/chats?brand=' + st.brandId).catch((err) => (toast(err.message, true), { chats: [] }));
   st.chats = chats;
-  if (openId) st.chatId = openId;
-  if (!chats.some((c) => c.id === st.chatId)) st.chatId = chats[0]?.id || null;
-  openChat(st.chatId);
+  const keep = openId || (chats.some((c) => c.id === st.chatId) ? st.chatId : chats.find((c) => c.engine === st.engine)?.id || null);
+  await openChat(keep);
 }
-function renderChatList() {
+async function refreshChats() {
+  const { chats } = await api('/api/studio/chats?brand=' + st.brandId).catch(() => ({ chats: st.chats }));
+  st.chats = chats;
+  renderSessions();
+}
+function renderSessions() {
+  $('st-sessions-count').textContent = st.chats.length || '';
   $('st-chat-list').innerHTML = st.chats.length
-    ? st.chats.map((c) => `<li><button type="button" data-chat="${c.id}" aria-current="${c.id === st.chatId}"><b>${esc(c.title || 'Conversa nova')}</b><small>${esc(c.engineLabel)} · ${esc(shortDate(c.updated_at))}${c.running ? ' · trabalhando' : ''}</small></button></li>`).join('')
-    : '<li class="empty-line">Nenhuma conversa ainda.</li>';
+    ? st.chats.map((c) => `<li><button type="button" class="sx-session" data-chat="${c.id}" aria-current="${c.id === st.chatId}"><i class="fa-solid ${c.engine === 'claude' ? 'fa-asterisk' : 'fa-terminal'}" aria-hidden="true"></i><span><b>${esc(c.title || 'Conversa nova')}</b><small>${esc(c.engineLabel)}, ${esc(shortDate(c.updated_at))}${c.running ? ', trabalhando' : ''}</small></span></button><button type="button" class="sx-icon" data-del-chat="${c.id}" aria-label="Apagar a conversa ${esc(c.title || 'nova')}"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button></li>`).join('')
+    : '<li class="empty-line">Nenhuma conversa nesta marca.</li>';
 }
-async function openChat(id) {
-  clearTimeout(st.poll);
-  Object.assign(st, { chatId: id, chat: null, msgs: [], lastId: 0 });
-  renderChatList();
-  $('st-form').hidden = !id;
-  if (!id) {
-    $('st-thread-head').innerHTML = '';
-    $('st-log').innerHTML = '<li class="empty-line">Comece uma conversa: o <b>Claude Code</b> planeja e escreve as campanhas; o <b>Codex</b> gera as imagens. O Claude Code também chama o Codex quando precisa de imagem.</li>';
+function toggleSessions(open = $('st-sessions').hidden) {
+  $('st-sessions').hidden = !open;
+  $('st-sessions-btn').setAttribute('aria-expanded', String(open));
+  if (open) { renderSessions(); $('st-chat-list').querySelector('button')?.focus(); }
+}
+$('st-sessions-btn').onclick = (e) => { e.stopPropagation(); toggleSessions(); };
+document.addEventListener('click', (e) => { if (!$('st-sessions').hidden && !e.target.closest('#st-sessions')) toggleSessions(false); });
+$('st-sessions').onkeydown = (e) => { if (e.key === 'Escape') { toggleSessions(false); $('st-sessions-btn').focus(); } };
+$('st-chat-list').onclick = async (e) => {
+  const del = e.target.closest('[data-del-chat]');
+  if (del) {
+    e.stopPropagation();
+    if (!(await confirmBox('Apagar conversa', 'A conversa some. As peças já salvas continuam em Mídias.', 'Apagar'))) return;
+    try {
+      await send('/api/studio/chats/' + del.dataset.delChat, 'DELETE');
+      if (Number(del.dataset.delChat) === st.chatId) st.chatId = null;
+      loadChats();
+    } catch (err) { toast(err.message, true); }
     return;
   }
-  await pollChat();
+  const b = e.target.closest('[data-chat]');
+  if (b) { toggleSessions(false); showSettings(false); openChat(Number(b.dataset.chat)); }
+};
+$('st-new-chat').onclick = () => { showSettings(false); openChat(null); $('st-input').focus(); };
+
+function setEngine(engine, open = true) {
+  st.engine = engine;
+  localStorage.setItem('st-engine', engine);
+  document.querySelectorAll('.sx-engine [data-engine]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.engine === engine)));
+  if (open) openChat(st.chats.find((c) => c.engine === engine)?.id || null);
+  else renderModel();
 }
-async function pollChat() {
+document.querySelector('.sx-engine').onclick = (e) => {
+  const b = e.target.closest('[data-engine]');
+  if (b && b.dataset.engine !== st.engine) { showSettings(false); setEngine(b.dataset.engine); }
+};
+
+function renderModel() {
+  const list = st.models?.[st.engine] || [{ id: '', label: 'Padrão' }];
+  const cur = st.chat ? st.chat.model || '' : localStorage.getItem('st-model-' + st.engine) || '';
+  $('st-model').innerHTML = list.map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join('')
+    + (list.some((m) => m.id === cur) ? '' : `<option value="${esc(cur)}">${esc(cur)}</option>`);
+  $('st-model').value = cur;
+}
+$('st-model').onchange = async () => {
+  const model = $('st-model').value;
+  localStorage.setItem('st-model-' + st.engine, model);
+  if (!st.chatId) return;
+  try { await send('/api/studio/chats/' + st.chatId, 'PUT', { model }); st.chat.model = model; toast('Modelo trocado: vale a partir do próximo pedido'); } catch (err) { toast(err.message, true); }
+};
+
+async function openChat(id) {
+  clearTimeout(st.poll);
+  Object.assign(st, { chatId: id, chat: null, msgs: [], lastId: 0, piece: null });
+  const c = st.chats.find((x) => x.id === id);
+  if (c && c.engine !== st.engine) setEngine(c.engine, false);
+  renderSessions();
+  if (!id) { renderModel(); renderThread(); renderPieces(); return; }
+  await pollChat(true);
+}
+async function pollChat(first = false) {
   const id = st.chatId;
   const r = await api(`/api/studio/chats/${id}?after=${st.lastId}`).catch((err) => (toast(err.message, true), null));
   if (!r || id !== st.chatId) return;
@@ -2789,18 +2868,18 @@ async function pollChat() {
   if (r.messages.length) st.lastId = r.messages[r.messages.length - 1].id;
   const finished = st.chat?.running && !r.chat.running;
   st.chat = r.chat;
+  if (first) renderModel();
   renderThread(r.messages.length > 0);
+  renderPieces();
+  // Peça nova aparece no palco na hora. Ao abrir a conversa, só se o editor estiver vazio.
+  const fresh = r.messages.filter((m) => m.role === 'assistant').flatMap((m) => m.media);
+  if (fresh.length && (!first || !ed.layers.length)) showPiece(fresh[fresh.length - 1]);
   if (r.chat.running && !$('view-estudio').hidden) st.poll = setTimeout(pollChat, 2000);
-  if (finished) refreshChatList();
-}
-async function refreshChatList() {
-  const { chats } = await api('/api/studio/chats?brand=' + st.brandId).catch(() => ({ chats: st.chats }));
-  st.chats = chats;
-  renderChatList();
+  if (finished || first) refreshChats();
 }
 function renderThread(scroll) {
   const c = st.chat;
-  $('st-thread-head').innerHTML = `<h2>${esc(c.title || 'Conversa nova')}</h2><span class="pill">${esc(c.engineLabel)}</span><button type="button" class="quiet danger" data-del-chat>Apagar</button>`;
+  $('st-thread-head').innerHTML = c ? `<b>${esc(c.title || 'Conversa nova')}</b>` : `<b>Nova conversa com o ${ENGINE_LABEL[st.engine]}</b>`;
   const out = [];
   let steps = [];
   const flush = () => {
@@ -2810,46 +2889,77 @@ function renderThread(scroll) {
   for (const m of st.msgs) {
     if (m.role === 'tool') { steps.push(m.text); continue; }
     flush();
-    const pics = m.media.length ? `<div class="st-media">${m.media.map((md) => `<figure><a href="${esc(md.url)}" target="_blank" rel="noopener"><img src="${esc(md.url)}" alt="${esc(md.name)}" loading="lazy"></a>${m.role === 'user' ? '' : `<figcaption><button type="button" class="soft" data-ed-open="${md.id}">Abrir no editor</button><a class="quiet" href="#midias/${md.id}">Ver em Mídias</a></figcaption>`}</figure>`).join('')}</div>` : '';
+    const pics = m.media.length ? `<div class="st-media">${m.media.map((md) => `<button type="button" data-piece="${md.id}" title="Mostrar no palco">${md.kind === 'video' ? `<video src="${esc(md.url)}#t=0.5" muted preload="metadata"></video><i class="fa-solid fa-play" aria-hidden="true"></i>` : `<img src="${esc(md.url)}" alt="${esc(md.name)}" loading="lazy">`}</button>`).join('')}</div>` : '';
     out.push(`<li class="st-msg-${esc(m.role)}">${m.role === 'assistant' ? mdLite(m.text) : esc(m.text)}${pics}</li>`);
   }
   flush();
-  if (c.running) out.push('<li class="st-working"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Trabalhando… pode sair da página: a resposta fica salva aqui.</li>');
-  else if (!st.msgs.length) out.push(`<li class="empty-line">Peça o que precisar para <b>${esc(curBrand()?.name || '')}</b>. Ex.: “Crie 3 posts de feed para a promoção de Natal, com o logo no canto e chamada para baixar o app”.</li>`);
-  $('st-log').innerHTML = out.join('');
-  $('st-stop').hidden = !c.running;
-  $('st-send').disabled = c.running;
-  if (scroll) $('st-log').scrollTop = $('st-log').scrollHeight;
-}
-$('st-chat-list').onclick = (e) => { const b = e.target.closest('[data-chat]'); if (b) openChat(Number(b.dataset.chat)); };
-document.querySelector('.st-new').onclick = async (e) => {
-  const b = e.target.closest('[data-engine]');
-  if (!b) return;
-  if (!st.data.creds[b.dataset.engine].ok) {
-    toast(`Entre na sua conta ${b.dataset.engine === 'claude' ? 'Claude' : 'do ChatGPT'} primeiro (aba Contas)`, true);
-    history.replaceState(null, '', '#estudio/contas');
-    return showStudioTab('contas');
+  if (c?.running) out.push('<li class="st-working"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Trabalhando… pode sair da página: a resposta fica salva aqui.</li>');
+  else if (!st.msgs.length) {
+    out.push(st.engine === 'claude'
+      ? `<li class="sx-hello"><b>Claude Code</b> planeja a campanha, escreve os textos, faz vídeos e chama o Codex para gerar as imagens de <b>${esc(curBrand()?.name || 'sua marca')}</b>.<br>Ex.: “Faça um reels de 20 segundos com narração mostrando o app”.</li>`
+      : `<li class="sx-hello"><b>Codex</b> gera as imagens com o acervo de <b>${esc(curBrand()?.name || 'sua marca')}</b> como referência.<br>Ex.: “Crie 3 posts de feed para o Natal, com o logo no canto”.</li>`);
   }
-  try {
-    const c = await send('/api/studio/chats', 'POST', { brand: st.brandId, engine: b.dataset.engine });
-    await loadChats(c.id);
-    $('st-input').focus();
-  } catch (err) { toast(err.message, true); }
-};
-$('st-thread-head').onclick = async (e) => {
-  if (!e.target.closest('[data-del-chat]')) return;
-  if (!(await confirmBox('Apagar conversa', 'A conversa some. As peças já salvas continuam em Mídias.', 'Apagar'))) return;
-  try { await send('/api/studio/chats/' + st.chatId, 'DELETE'); st.chatId = null; loadChats(); } catch (err) { toast(err.message, true); }
-};
+  $('st-log').innerHTML = out.join('');
+  $('st-stop').hidden = !c?.running;
+  $('st-send').disabled = !!c?.running;
+  if (scroll) $('st-log').scrollTop = $('st-log').scrollHeight;
+  renderLive();
+}
+// Faixa no palco: o que o agente está fazendo agora (e o brilho de "gerando imagem").
+function renderLive() {
+  const c = st.chat;
+  const last = c?.running ? [...st.msgs].reverse().find((m) => m.role === 'tool') : null;
+  const gen = !!last && /gerando imagem|imagegen/i.test(last.text);
+  $('st-live').hidden = !c?.running;
+  $('st-live').innerHTML = c?.running ? `<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i><b>${ENGINE_LABEL[c.engine]} ${gen ? 'gerando imagem' : 'trabalhando'}…</b><span>${esc(last?.text || '')}</span>` : '';
+  document.querySelector('.sx-canvas').classList.toggle('generating', gen);
+}
 $('st-log').onclick = (e) => {
-  const b = e.target.closest('[data-ed-open]');
-  if (!b) return;
-  const m = st.msgs.flatMap((x) => x.media).find((x) => x.id === Number(b.dataset.edOpen));
-  if (!m) return;
-  history.replaceState(null, '', '#estudio/editor');
-  showStudioTab('editor');
-  edAddImage(m, 'bg');
+  const b = e.target.closest('[data-piece]');
+  const m = b && st.msgs.flatMap((x) => x.media).find((x) => x.id === Number(b.dataset.piece));
+  if (m) showPiece(m);
 };
+
+// Peças da conversa (fila embaixo do palco)
+const pieces = () => {
+  const seen = new Set();
+  return st.msgs.filter((m) => m.role === 'assistant').flatMap((m) => m.media).filter((m) => !seen.has(m.id) && seen.add(m.id));
+};
+function renderPieces() {
+  const list = pieces();
+  $('st-pieces').innerHTML = list.length
+    ? list.map((m) => `<li><button type="button" data-piece="${m.id}" aria-current="${st.piece === m.id}" title="${esc(m.name)}">${m.kind === 'video' ? `<video src="${esc(m.url)}#t=0.5" muted preload="metadata"></video><i class="fa-solid fa-play" aria-hidden="true"></i>` : `<img src="${esc(m.url)}" alt="${esc(m.name)}" loading="lazy">`}</button></li>`).join('')
+    : '<li class="sx-strip-empty">As artes e os vídeos que o agente criar aparecem aqui e no palco.</li>';
+}
+$('st-pieces').onclick = (e) => {
+  const b = e.target.closest('[data-piece]');
+  const m = b && pieces().find((x) => x.id === Number(b.dataset.piece));
+  if (m) showPiece(m);
+};
+async function showPiece(m) {
+  st.piece = m.id;
+  renderPieces();
+  if (m.kind === 'video') {
+    $('st-video').src = m.url;
+    $('st-player').hidden = false;
+    edCv.hidden = true;
+    return;
+  }
+  closePlayer();
+  try {
+    const img = await loadImg(m.url);
+    edFitTo(img.width, img.height);
+  } catch { /* edAddImage avisa */ }
+  edAddImage(m, 'bg');
+}
+function closePlayer() {
+  $('st-video').pause();
+  $('st-player').hidden = true;
+  edCv.hidden = !st.data?.brands.length;
+}
+$('st-player-close').onclick = closePlayer;
+
+// Pedido (com anexo, ditado por voz e modelo)
 function renderAtt() {
   $('st-att').innerHTML = st.att.map((m, i) => `<li><img src="${esc(m.url)}" alt="${esc(m.name)}"><button type="button" data-rm-att="${i}" aria-label="Tirar ${esc(m.name)}">×</button></li>`).join('');
 }
@@ -2859,24 +2969,67 @@ $('st-input').onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.meta
 $('st-form').onsubmit = async (e) => {
   e.preventDefault();
   const text = $('st-input').value.trim();
-  if (!text || !st.chatId) return;
+  if (!text || !st.brandId) return;
+  if (!st.data.creds[st.engine].ok) {
+    toast(`Entre na sua conta ${st.engine === 'claude' ? 'Claude' : 'do ChatGPT'} primeiro`, true);
+    return showSettings(true);
+  }
+  stopDictation();
   $('st-send').disabled = true;
   try {
+    if (!st.chatId) {
+      const c = await send('/api/studio/chats', 'POST', { brand: st.brandId, engine: st.engine, model: $('st-model').value });
+      st.chats.unshift(c);
+      Object.assign(st, { chatId: c.id, chat: c, msgs: [], lastId: 0 });
+    }
     await send(`/api/studio/chats/${st.chatId}/send`, 'POST', { text, media: st.att.map((m) => m.id) });
     $('st-input').value = '';
     st.att = [];
     renderAtt();
     clearTimeout(st.poll);
     await pollChat();
-    refreshChatList();
+    refreshChats();
   } catch (err) { toast(err.message, true); $('st-send').disabled = false; }
 };
 $('st-stop').onclick = async () => { try { await send(`/api/studio/chats/${st.chatId}/stop`, 'POST'); } catch (err) { toast(err.message, true); } };
 
-// Acervo e guia da marca
+// Ditado: o navegador transforma a fala em texto no campo (Chrome e Edge).
+const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+let dictation = null;
+$('st-mic').hidden = !Speech;
+function stopDictation() { dictation?.stop(); }
+$('st-mic').onclick = () => {
+  if (dictation) return stopDictation();
+  const rec = new Speech();
+  rec.lang = 'pt-BR';
+  rec.continuous = true;
+  rec.interimResults = true;
+  const base = $('st-input').value.trim() ? $('st-input').value.trim() + ' ' : '';
+  rec.onresult = (e) => { $('st-input').value = base + [...e.results].map((r) => r[0].transcript).join(''); };
+  rec.onerror = (e) => {
+    if (!['aborted', 'no-speech'].includes(e.error)) toast(e.error === 'not-allowed' ? 'Libere o microfone para este site no navegador' : `O ditado parou (${e.error})`, true);
+  };
+  rec.onend = () => { dictation = null; $('st-mic').setAttribute('aria-pressed', 'false'); $('st-mic').classList.remove('rec'); };
+  dictation = rec;
+  rec.start();
+  $('st-mic').setAttribute('aria-pressed', 'true');
+  $('st-mic').classList.add('rec');
+  $('st-input').focus();
+};
+
+// Marca: acervo e guia (janela)
+function openBrand() {
+  if (!curBrand()) return;
+  renderBrand();
+  $('sb-saved').textContent = '';
+  if (!$('dlg-brand').open) $('dlg-brand').showModal();
+}
+$('st-edit-brand').onclick = openBrand;
+$('sb-close').onclick = () => $('dlg-brand').close();
 function renderBrand() {
   const b = curBrand();
   if (!b) return;
+  $('h-brand').textContent = b.name;
   $('sb-name').value = b.name;
   $('sb-about').value = b.about;
   $('sb-voice').value = b.voice;
@@ -2888,12 +3041,16 @@ function renderBrand() {
     <button type="button" class="quiet danger" data-rm-asset="${m.id}">Tirar do acervo</button></div>`).join('')
     : '<p class="empty-line">Acervo vazio. Comece pelo logo (de preferência PNG com fundo transparente) e pelas imagens da identidade visual.</p>';
 }
+async function afterBrandChange() {
+  await reloadStudio();
+  renderBrand();
+}
 async function addAssets(ids, role = $('st-asset-role').value) {
   if (!ids.length) return;
   try {
     await send(`/api/studio/brands/${st.brandId}/assets`, 'POST', { ids, role });
     toast(`${ids.length} imagem(ns) no acervo`);
-    await loadStudio('acervo');
+    await afterBrandChange();
   } catch (err) { toast(err.message, true); }
 }
 $('st-asset-lib').onclick = async () => addAssets((await pickLibrary((m) => m.kind === 'image', curBrand().assets.map((m) => m.id))).map((m) => m.id));
@@ -2913,35 +3070,83 @@ $('st-assets').onchange = (e) => { const s = e.target.closest('[data-asset-role]
 $('st-assets').onclick = async (e) => {
   const b = e.target.closest('[data-rm-asset]');
   if (!b) return;
-  try { await send(`/api/studio/brands/${st.brandId}/assets/${b.dataset.rmAsset}`, 'DELETE'); loadStudio('acervo'); } catch (err) { toast(err.message, true); }
+  try { await send(`/api/studio/brands/${st.brandId}/assets/${b.dataset.rmAsset}`, 'DELETE'); await afterBrandChange(); } catch (err) { toast(err.message, true); }
 };
 $('st-brand-form').onsubmit = async (e) => {
   e.preventDefault();
   try {
     await send('/api/studio/brands', 'POST', { id: st.brandId, name: $('sb-name').value, about: $('sb-about').value, voice: $('sb-voice').value, colors: $('sb-colors').value, rules: $('sb-rules').value });
-    await loadStudio('acervo');
+    await afterBrandChange();
     $('sb-saved').textContent = 'Guia salvo. Os agentes leem esta versão no próximo pedido.';
   } catch (err) { toast(err.message, true); }
 };
 $('sb-delete').onclick = async () => {
   if (!(await confirmBox('Apagar marca', `Apagar "${curBrand().name}" com as conversas? As imagens continuam em Mídias.`, 'Apagar'))) return;
-  try { await send('/api/studio/brands/' + st.brandId, 'DELETE'); st.brandId = null; loadStudio('chat'); } catch (err) { toast(err.message, true); }
+  try { await send('/api/studio/brands/' + st.brandId, 'DELETE'); $('dlg-brand').close(); st.brandId = null; st.chatId = null; loadStudio(); } catch (err) { toast(err.message, true); }
 };
 
-// Contas: o mesmo login das extensões do VS Code (Claude pelo link + código; ChatGPT por código).
+// Contas e limites (engrenagem do painel do agente)
+function showSettings(on) {
+  st.settings = on;
+  $('st-settings').hidden = !on;
+  $('st-chat-pane').hidden = on;
+  $('st-settings-btn').setAttribute('aria-pressed', String(on));
+  if (on) loadUsage();
+}
+$('st-settings-btn').onclick = () => showSettings(!st.settings);
+$('st-usage-refresh').onclick = () => loadUsage(true);
+const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+function untilText(iso) {
+  const min = Math.round((new Date(iso) - Date.now()) / 60000);
+  if (min <= 0) return 'Renovando agora';
+  const d = Math.floor(min / 1440);
+  const h = Math.floor((min % 1440) / 60);
+  const m = min % 60;
+  const when = new Date(iso).toLocaleString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  return `Renova em ${d ? `${plural(d, 'dia', 'dias')} e ${h} h` : h ? `${h} h ${m} min` : plural(m, 'minuto', 'minutos')} (${when})`;
+}
+function usageHtml(u) {
+  if (!u) return '';
+  const plan = u.plan ? `<span class="pill">Plano ${esc(u.plan.charAt(0).toUpperCase() + u.plan.slice(1))}</span>` : '';
+  const who = u.email || plan ? `<p class="sx-who">${u.email ? `<i class="fa-solid fa-circle-user" aria-hidden="true"></i><span>${esc(u.email)}</span>` : ''}${plan}</p>` : '';
+  const bars = (u.limits || []).map((l) => {
+    const p = Math.max(0, Math.min(100, Math.round(l.percent)));
+    const level = p >= 100 ? 'full' : p >= 80 ? 'high' : '';
+    const word = level === 'full' ? ', limite atingido' : level === 'high' ? ', quase no limite' : '';
+    return `<div class="sx-meter ${level}"><div class="sx-meter-head"><span>${esc(l.label)}</span><b>${p}% usado${word}</b></div><div class="sx-bar" aria-hidden="true"><i style="width:${p}%"></i></div>${l.resetsAt ? `<small>${esc(untilText(l.resetsAt))}</small>` : ''}</div>`;
+  }).join('');
+  const notes = (u.notes || []).map((n) => `<p class="note">${esc(n)}</p>`).join('');
+  return who + bars + notes + (u.error ? `<p class="note sx-warn"><i class="fa-solid fa-circle-info" aria-hidden="true"></i> ${esc(u.error)}</p>` : '');
+}
+async function loadUsage(fresh = false) {
+  if (!st.data?.creds.owner) return;
+  $('st-usage-refresh').disabled = true;
+  try {
+    const u = await api('/api/studio/usage' + (fresh ? '?fresh=1' : ''));
+    $('st-claude-usage').innerHTML = usageHtml(u.claude);
+    $('st-codex-usage').innerHTML = usageHtml(u.codex);
+  } catch (err) { toast(err.message, true); } finally { $('st-usage-refresh').disabled = false; }
+}
 function renderCreds() {
   const c = st.data.creds;
   $('st-not-owner').hidden = c.owner;
-  const pill = (el, ok, who) => { $(el).textContent = ok ? (who ? `Conectado: ${who}` : 'Conectado') : 'Não conectado'; $(el).className = 'pill' + (ok ? ' ok' : ''); };
+  const pill = (el, ok) => { $(el).textContent = ok ? 'Conectado' : 'Não conectado'; $(el).className = 'pill' + (ok ? ' ok' : ''); };
   pill('st-claude-state', c.claude.ok);
-  pill('st-codex-state', c.codex.ok, c.codex.email);
+  pill('st-codex-state', c.codex.ok);
   $('st-claude-off').hidden = !c.claude.ok;
   $('st-codex-off').hidden = !c.codex.ok;
   $('st-claude-login').textContent = c.claude.ok ? 'Entrar de novo' : 'Entrar com Claude';
   $('st-codex-login').textContent = c.codex.ok ? 'Entrar de novo' : 'Entrar com ChatGPT';
+  if (!c.claude.ok) $('st-claude-usage').innerHTML = '';
+  if (!c.codex.ok) $('st-codex-usage').innerHTML = '';
   const miss = ['claude', 'codex'].filter((k) => !c.installed[k]);
   $('st-install').hidden = !miss.length;
   $('st-install').textContent = miss.length ? 'Os agentes ainda não estão instalados neste servidor; chegam na próxima atualização.' : '';
+}
+async function afterLogin() {
+  await reloadStudio();
+  loadUsage(true);
+  api('/api/studio/models').then((m) => { st.models = m; renderModel(); }).catch(() => {});
 }
 $('st-claude-login').onclick = async () => {
   const b = $('st-claude-login');
@@ -2962,16 +3167,16 @@ $('st-claude-code-form').onsubmit = async (e) => {
     await send('/api/studio/claude-login/code', 'POST', { code: $('st-claude-code').value });
     $('st-claude-flow').hidden = true;
     toast('Claude Code conectado');
-    loadStudio('contas');
+    afterLogin();
   } catch (err) { toast(err.message, true); } finally { b.disabled = false; }
 };
 $('st-claude-off').onclick = async () => {
   if (!(await confirmBox('Sair da conta Claude', 'O Claude Code do Estúdio para de funcionar até você entrar de novo.', 'Sair'))) return;
-  try { await send('/api/studio/claude-logout', 'POST'); loadStudio('contas'); } catch (err) { toast(err.message, true); }
+  try { await send('/api/studio/claude-logout', 'POST'); afterLogin(); } catch (err) { toast(err.message, true); }
 };
 $('st-codex-off').onclick = async () => {
   if (!(await confirmBox('Sair da conta ChatGPT', 'O Codex do Estúdio para de funcionar até você entrar de novo.', 'Sair'))) return;
-  try { await send('/api/studio/codex-logout', 'POST'); loadStudio('contas'); } catch (err) { toast(err.message, true); }
+  try { await send('/api/studio/codex-logout', 'POST'); afterLogin(); } catch (err) { toast(err.message, true); }
 };
 let codexPoll;
 function renderDevice(r) {
@@ -2980,7 +3185,7 @@ function renderDevice(r) {
   if (r.done) {
     clearTimeout(codexPoll);
     box.innerHTML = r.ok ? '<p><b>Pronto, Codex conectado.</b></p>' : `<p>Não deu certo${r.text ? `: ${esc(r.text)}` : ''}. Clique em Entrar com ChatGPT de novo.</p>`;
-    return loadStudio('contas');
+    return afterLogin();
   }
   box.innerHTML = `<ol class="steps"><li>Abra <a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a> (pode ser no celular).</li><li>Entre na sua conta do ChatGPT.</li><li>Digite este código:<div class="st-code">${esc(r.code)}</div></li><li>Esta tela confirma sozinha quando terminar.</li></ol>`;
   codexPoll = setTimeout(async () => renderDevice(await api('/api/studio/codex-login').catch(() => ({ done: true, text: 'falha ao consultar' }))), 3000);
@@ -3135,12 +3340,19 @@ $('ed-add-text').onclick = () => {
   $('ep-t')?.select();
 };
 $('ed-bg').oninput = (e) => { ed.bg = e.target.value; edDraw(); };
-$('ed-size').onchange = (e) => {
-  const [w, h] = e.target.value.split('x').map(Number);
+function edResize(w, h) {
   for (const l of ed.layers) if (l.kind !== 'bg') { l.x *= w / ed.w; l.y *= h / ed.h; }
   Object.assign(ed, { w, h });
   edDraw();
-};
+}
+$('ed-size').onchange = (e) => edResize(...e.target.value.split('x').map(Number));
+// Peça gerada abre no tamanho dela (sem cortar); o formato aparece no seletor.
+function edFitTo(w, h) {
+  const v = `${w}x${h}`;
+  if (![...$('ed-size').options].some((o) => o.value === v)) $('ed-size').add(new Option(`Da peça (${w}×${h})`, v));
+  $('ed-size').value = v;
+  edResize(w, h);
+}
 const edPoint = (e) => { const r = edCv.getBoundingClientRect(); return { x: (e.clientX - r.left) * ed.w / r.width, y: (e.clientY - r.top) * ed.h / r.height }; };
 edCv.onpointerdown = (e) => {
   const p = edPoint(e);

@@ -4,3 +4,5 @@ data
 .github
 .env
 *.md
+studio-video/node_modules
+studio-video/out

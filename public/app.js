@@ -497,9 +497,13 @@ async function loadCampaigns() {
       <span class="camp-text">${esc((c.text || 'Sem mensagem ainda').slice(0, 140))}</span>
       <span class="bar"><span style="width:${pct}%"></span></span>
       <span class="camp-nums">${c.sent} de ${c.total} enviados · ${c.pending} na fila${c.replied ? ` · ${c.replied} resposta(s)` : ''}${c.failed ? ` · ${c.failed} não enviado(s)` : ''}</span>
+      ${c.last || c.next ? `<span class="camp-live">${c.last ? `<span><i class="fa-solid fa-check" aria-hidden="true"></i> Último: <b>${progWho(c.last)}</b> ${progAgo(c.last.quando)}</span>` : ''}${c.next && c.status === 'active' ? `<span><i class="fa-solid fa-paper-plane" aria-hidden="true"></i> Próximo: <b>${progWho(c.next)}</b></span>` : ''}</span>` : ''}
     </button>`;
   }).join('') : '<p class="empty">Nenhuma campanha. Crie a primeira.</p>';
+  clearTimeout(listTimer);
+  if (campaigns.some((c) => c.status === 'active')) listTimer = setTimeout(() => { if (!$('campaign-list-view').hidden && !$('view-campanhas').hidden) loadCampaigns(); }, 30000);
 }
+let listTimer = null;
 $('campaigns').onclick = (e) => {
   const b = e.target.closest('[data-camp]');
   if (b) openCampaign(Number(b.dataset.camp));
@@ -526,6 +530,7 @@ async function openCampaign(id) {
   setItemTab();
   await loadItems();
   refreshCampDiag();
+  refreshCampProgress();
   window.scrollTo(0, 0);
 }
 function closeCampaign() {
@@ -545,6 +550,40 @@ function renderSendDiag(el, d, started = false) {
     ? `<p><i class="fa-solid fa-circle-check" aria-hidden="true"></i> <b>${started ? 'Envios iniciados.' : 'Enviando.'}</b>${d.enviados_hoje != null ? ` ${esc(d.enviados_hoje)} de ${esc(d.limite_hoje)} hoje.` : ''}${quando}</p>`
     : `<p><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> <b>${started ? 'Pedi para começar, mas ainda falta:' : 'Os envios não estão saindo porque:'}</b></p><ul>${d.bloqueios.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>`;
 }
+// Andamento: barra, último enviado, próximo, últimos envios e a seguir. Atualiza sozinho com a campanha ativa.
+const progHm = (t) => (t ? String(t).slice(11, 16) : '');
+const progDay = (t) => { if (!t) return ''; const d = String(t).slice(0, 10); const hoje = new Date().toLocaleDateString('sv-SE'); return d === hoje ? 'hoje' : `${d.slice(8, 10)}/${d.slice(5, 7)}`; };
+const progAgo = (t) => { if (!t) return ''; const min = Math.round((Date.now() - new Date(String(t).replace(' ', 'T')).getTime()) / 60000); return min < 1 ? 'agora' : min < 60 ? `há ${min} min` : min < 1440 ? `há ${Math.floor(min / 60)} h` : `há ${Math.floor(min / 1440)} d`; };
+const progWho = (x) => esc(x.nome || (x.telefone ? formatPhone(x.telefone) : 'Sem nome'));
+function renderProgress(el, p) {
+  el.hidden = false;
+  const pct = (n) => (p.total ? Math.round((n / p.total) * 1000) / 10 : 0);
+  const done = p.enviados + p.falhas + (p.pulados || 0);
+  const last = p.recentes.find((r) => r.status === 'sent');
+  const next = p.a_seguir[0];
+  const nextNote = (x) => (x.livre_em ? `em descanso até ${progDay(x.livre_em)} ${progHm(x.livre_em)}` : x.nova_tentativa_ms ? `nova tentativa às ${new Date(x.nova_tentativa_ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : x.fora_da_janela_24h ? 'fora da janela de 24h (será pulado)' : '');
+  const parado = /^parado|pausada/.test(p.proximo_envio);
+  el.innerHTML = `
+    <div class="prog-head"><h2 id="h-prog">Andamento</h2><p><b>${num(p.enviados)}</b> de ${num(p.total)} enviados (${Math.round(pct(p.enviados))}%)${p.limite_hoje ? ` · ${num(p.enviados_hoje)} de ${num(p.limite_hoje)} hoje` : ''}</p></div>
+    <div class="prog-bar" role="img" aria-label="${num(p.enviados)} enviados, ${num(p.falhas)} falhas, ${num(p.na_fila)} na fila"><i class="sent" style="width:${pct(p.enviados)}%"></i><i class="fail" style="width:${pct(p.falhas + (p.pulados || 0))}%"></i></div>
+    <p class="prog-legend"><span class="k sent"></span>${num(p.enviados)} ${p.enviados === 1 ? 'enviado' : 'enviados'} <span class="k fail"></span>${num(p.falhas)} ${p.falhas === 1 ? 'falha' : 'falhas'}${p.pulados ? ` <span class="k fail"></span>${num(p.pulados)} ${p.pulados === 1 ? 'pulado' : 'pulados'}` : ''} <span class="k pend"></span>${num(p.na_fila)} na fila${p.responderam ? ` · ${num(p.responderam)} ${p.responderam === 1 ? 'respondeu' : 'responderam'}` : ''}</p>
+    <div class="prog-now">
+      <div class="prog-tile"><small>Último enviado</small>${last ? `<b><i class="fa-solid fa-check" aria-hidden="true"></i> ${progWho(last)}</b><span>${progAgo(last.quando)} · ${progDay(last.quando)} ${progHm(last.quando)}</span>` : '<b class="muted">Nenhum ainda</b>'}</div>
+      <div class="prog-tile next${parado ? ' stopped' : ''}"><small>Próximo</small>${next ? `<b><i class="fa-solid ${parado ? 'fa-pause' : 'fa-paper-plane'}" aria-hidden="true"></i> ${progWho(next)}</b><span>${esc(nextNote(next) || p.proximo_envio)}</span>` : `<b class="muted">${done && !p.na_fila ? 'Campanha concluída' : 'Fila vazia'}</b>`}</div>
+    </div>
+    <div class="prog-cols">
+      <div><h3>Últimos envios</h3><ol class="prog-feed">${p.recentes.map((r) => `<li class="${r.status}"><time>${progDay(r.quando) === 'hoje' ? progHm(r.quando) : `${progDay(r.quando)} ${progHm(r.quando)}`}</time><i class="fa-solid ${r.status === 'sent' ? 'fa-check' : r.status === 'skipped' ? 'fa-forward' : 'fa-xmark'}" aria-hidden="true"></i><span>${progWho(r)}${r.status !== 'sent' && r.erro ? `<small>${esc(r.erro)}</small>` : ''}</span><span class="sr-only">${r.status === 'sent' ? 'enviado' : r.status === 'skipped' ? 'pulado' : 'falhou'}</span></li>`).join('') || '<li class="empty-line">Nada enviado ainda.</li>'}</ol></div>
+      <div><h3>A seguir</h3><ol class="prog-next">${p.a_seguir.map((x) => `<li><span>${progWho(x)}${nextNote(x) ? `<small>${esc(nextNote(x))}</small>` : ''}</span></li>`).join('') || '<li class="empty-line">Ninguém na fila.</li>'}</ol>${p.na_fila > p.a_seguir.length ? `<p class="note">e mais ${num(p.na_fila - p.a_seguir.length)} na fila</p>` : ''}</div>
+    </div>`;
+}
+let progTimer = null;
+async function refreshCampProgress() {
+  clearTimeout(progTimer);
+  const c = currentCampaign;
+  if (!c || $('campaign-editor').hidden) return;
+  try { renderProgress($('camp-progress'), await api(`/api/campaigns/${c.id}/progress`)); } catch { return; }
+  if (c.status === 'active') progTimer = setTimeout(refreshCampProgress, 15000);
+}
 async function refreshCampDiag() {
   const c = currentCampaign;
   if (!c || c.status !== 'active') { $('camp-diag').hidden = true; return; }
@@ -559,6 +598,7 @@ $('btn-camp-start').onclick = async () => {
     currentCampaign = await api('/api/campaigns/' + currentCampaign.id);
     renderCampaignHead();
     renderSendDiag($('camp-diag'), d, true);
+    refreshCampProgress();
   } catch (err) { toast(err.message, true); } finally { b.disabled = false; }
 };
 function renderCampaignHead() {
@@ -686,6 +726,7 @@ $('btn-camp-toggle').onclick = async () => {
   currentCampaign = await send('/api/campaigns/' + c.id, 'PUT', { status });
   renderCampaignHead();
   refreshCampDiag();
+  refreshCampProgress();
   const d = await api('/api/dashboard');
   toast(status === 'active' ? (d.autoOn ? 'Campanha ativa. Ela entra no ritmo do envio automático.' : 'Campanha ativa. Ligue o envio automático na aba Hoje para começar.') : 'Campanha pausada.');
 };
@@ -2669,6 +2710,7 @@ async function openChannelCampaign(id) {
         <button class="quiet danger" type="button" data-ch-del>Apagar</button>` : ''}</div>
     </div>
     <div class="send-diag" data-ch-diag hidden aria-live="polite"></div>
+    <section class="card prog" data-ch-prog aria-labelledby="h-prog" hidden></section>
     <div class="editor-grid">
       <form class="card" data-ch-form>
         <h2><i class="${C.icon}" aria-hidden="true"></i> ${c ? 'Mensagem' : 'Nova campanha de ' + esc(C.name)}</h2>
@@ -2693,7 +2735,18 @@ async function openChannelCampaign(id) {
       </section>` : ''}
     </div>`;
   renderChMedia();
+  if (c) refreshChProgress(c.id);
   if (c?.status === 'active') api(`/api/outreach/campaigns/${c.id}/diagnosis`).then((d) => { if (chState.camp?.id === c.id) renderSendDiag(ed.querySelector('[data-ch-diag]'), d); }).catch(() => {});
+}
+async function refreshChProgress(id) {
+  clearTimeout(progTimer);
+  const el = $('ch-editor').querySelector('[data-ch-prog]');
+  if (!el || chState.camp?.id !== id || $('ch-editor').hidden) return;
+  let p;
+  try { p = await api(`/api/outreach/campaigns/${id}/progress`); } catch { return; }
+  if (chState.camp?.id !== id) return;
+  renderProgress(el, p);
+  if (p.status === 'active') progTimer = setTimeout(() => refreshChProgress(id), 15000);
 }
 function renderChMedia() {
   const box = $('ch-editor').querySelector('[data-ce-media]');

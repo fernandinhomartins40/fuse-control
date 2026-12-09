@@ -298,7 +298,14 @@ const campaignOut = (c) => c && {
   imageUrl: c.image ? `/api/files/${encodeURIComponent(c.image)}` : null,
   media: String(c.media_ids || '').split(',').filter(Boolean).map((id) => media.out(media.get(c.user_id, Number(id)))).filter(Boolean),
 };
-app.get('/api/campaigns', (req, res) => res.json({ campaigns: store.listCampaigns(req.user.id).map(campaignOut) }));
+// Lista com o último enviado e o próximo da fila de cada campanha (para o cartão mostrar o andamento).
+app.get('/api/campaigns', (req, res) => {
+  const cd = store.getConfig(req.user.id).cooldownDays;
+  res.json({ campaigns: store.listCampaigns(req.user.id).map((c) => {
+    const p = c.status === 'done' ? null : store.campaignProgress(req.user.id, c.id, cd);
+    return { ...campaignOut(c), last: p?.recentes.find((r) => r.status === 'sent') || null, next: p?.a_seguir[0] || null };
+  }) });
+});
 app.post('/api/campaigns', (req, res) => res.json(campaignOut(store.createCampaign(req.user.id, { name: req.body?.name }))));
 app.get('/api/campaigns/:id', (req, res) => {
   const c = store.getCampaign(req.user.id, req.params.id);
@@ -365,6 +372,7 @@ app.post('/api/campaigns/:id/audience', (req, res) => {
 });
 // Iniciar envios (botão nas campanhas): ativa, liga o automático, reconecta o WhatsApp e diz o que ainda impede.
 app.post('/api/campaigns/:id/start', wrap(async (req, res) => res.json(await engine.startSending(req.user.id, [Number(req.params.id)]))));
+app.get('/api/campaigns/:id/progress', (req, res) => { try { res.json(engine.progress(req.user.id, req.params.id)); } catch (err) { res.status(400).json({ error: err.message }); } });
 app.get('/api/send-diagnosis', (req, res) => res.json(engine.diagnose(req.user.id)));
 app.post('/api/campaigns/:id/items/reset', (req, res) => {
   try {
@@ -665,6 +673,7 @@ app.post('/api/outreach/campaigns/:id/audience', (req, res) => {
 app.post('/api/outreach/campaigns/:id/status', (req, res) => {
   try { res.json(outreach.setStatus(req.user.id, req.params.id, req.body?.status)); } catch (err) { res.status(400).json({ error: err.message }); }
 });
+app.get('/api/outreach/campaigns/:id/progress', (req, res) => { try { res.json(outreach.progress(req.user.id, req.params.id)); } catch (err) { res.status(400).json({ error: err.message }); } });
 app.get('/api/outreach/campaigns/:id/diagnosis', (req, res) => { try { res.json(outreach.diagnose(req.user.id, req.params.id)); } catch (err) { res.status(400).json({ error: err.message }); } });
 app.post('/api/outreach/campaigns/:id/start', wrap(async (req, res) => res.json(await outreach.startCampaign(req.user.id, req.params.id))));
 app.delete('/api/outreach/campaigns/:id', (req, res) => res.json({ ok: outreach.removeCampaign(req.user.id, req.params.id) }));

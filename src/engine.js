@@ -20,6 +20,8 @@ const hm = (s) => { const [h, m] = String(s).split(':').map(Number); return h * 
 const minutesOf = (d) => d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60;
 const at = (d, minutes) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x.getTime() + minutes * 60000; };
 const clock = (ms) => new Date(ms).toLocaleString('pt-BR', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+// Hoje: "hoje às 19:35"; outro dia: "qui., 09:12".
+const when = (ms) => (new Date(ms).toDateString() === new Date().toDateString() ? 'hoje às ' + new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : clock(ms));
 
 const effectiveLimit = (cfg) => (cfg.warmup ? Math.min(cfg.dailyLimit, cfg.warmupLevel) : cfg.dailyLimit);
 
@@ -508,7 +510,23 @@ function diagnose(userId) {
     limite_hoje: s.limit,
     horarios: cfg.windows.map((w) => `${w.start}-${w.end}`).join(', '),
     fila: { campanhas_ativas: f.ativas.map((c) => ({ id: c.id, nome: c.name, na_fila: c.pending })), prontos_para_receber: f.prontos, em_descanso: f.descanso },
-    proximo_envio: !bloqueios.length && st.nextAt ? clock(st.nextAt) : null,
+    proximo_envio: !bloqueios.length && st.nextAt ? when(st.nextAt) : null,
+  };
+}
+
+// Andamento da campanha para a tela e o MCP, com a hora prevista do próximo envio (ou o que impede).
+function progress(userId, id) {
+  const cfg = store.getConfig(userId);
+  const p = store.campaignProgress(userId, id, cfg.cooldownDays);
+  const c = store.getCampaign(userId, Number(id));
+  const d = diagnose(userId);
+  const st = state(userId);
+  return {
+    ...p,
+    status: c.status,
+    proximo_envio: c.status !== 'active' ? 'campanha pausada' : !d.pode_enviar ? 'parado: ' + d.bloqueios[0] : st.nextAt ? `por volta de ${when(st.nextAt)}` : 'nos próximos minutos',
+    enviados_hoje: d.enviados_hoje,
+    limite_hoje: d.limite_hoje,
   };
 }
 
@@ -593,4 +611,4 @@ function start() {
   }, TICK_MS);
 }
 
-module.exports = { start, tick, diagnose, startSending, dashboard, sendItemNow, runScheduleNow, runPostNow, skipScheduleToday, slot, windowPlan, nextOpening, gapAfterSend, isOptOut, state, dayKey };
+module.exports = { start, tick, diagnose, startSending, progress, dashboard, sendItemNow, runScheduleNow, runPostNow, skipScheduleToday, slot, windowPlan, nextOpening, gapAfterSend, isOptOut, state, dayKey };

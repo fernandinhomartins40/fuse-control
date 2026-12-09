@@ -373,6 +373,26 @@ function start() {
   setInterval(tick, 60000).unref();
 }
 
+// Andamento de uma campanha de e-mail/Direct/Messenger: últimos envios e os próximos da fila.
+function progress(userId, id) {
+  const c = getCampaign(userId, id);
+  if (!c) throw new Error('Campanha não encontrada');
+  const n = (st) => sql.prepare('SELECT COUNT(*) n FROM outreach_items WHERE campaign_id = ? AND status = ?').get(c.id, st).n;
+  const recentes = sql.prepare(`SELECT i.sent_at AS quando, i.status, i.error AS erro, p.name AS nome, p.address AS endereco, p.channel FROM outreach_items i JOIN outreach_people p ON p.id = i.person_id
+    WHERE i.campaign_id = ? AND i.status != 'pending' ORDER BY i.sent_at IS NULL, i.sent_at DESC, i.id DESC LIMIT 8`).all(c.id)
+    .map((x) => ({ quando: x.quando, status: x.status, erro: x.erro, nome: x.nome || (x.channel === 'email' ? x.endereco : null) }));
+  const fila = sql.prepare("SELECT p.* FROM outreach_items i JOIN outreach_people p ON p.id = i.person_id WHERE i.campaign_id = ? AND i.status = 'pending' ORDER BY i.id LIMIT 6").all(c.id)
+    .map((p) => ({ nome: p.name || (p.channel === 'email' ? p.address : null), fora_da_janela_24h: p.channel !== 'email' && !inWindow(p) ? true : undefined }));
+  const sent = n('sent');
+  const d = diagnose(userId, id);
+  const total = sql.prepare('SELECT COUNT(*) n FROM outreach_items WHERE campaign_id = ?').get(c.id).n;
+  return {
+    total, enviados: sent, na_fila: n('pending'), falhas: n('failed'), pulados: n('skipped'), status: c.status, recentes, a_seguir: fila,
+    proximo_envio: c.status !== 'active' ? 'campanha pausada' : d.bloqueios.length ? 'parado: ' + d.bloqueios[0] : 'em até 1 minuto',
+    enviados_hoje: d.enviados_hoje, limite_hoje: c.per_day,
+  };
+}
+
 // Por que esta campanha não envia? (e "Iniciar envios": ativa, se nada impedir, e roda o motor na hora)
 function diagnose(userId, id) {
   const c = getCampaign(userId, id);
@@ -420,4 +440,4 @@ function velomailEvent(userId, raw, signature) {
   return true;
 }
 
-module.exports = { diagnose, startCampaign, CHANNELS, emailSettings, emailOut, saveEmailSettings, sendTestEmail, addEmails, syncConversations, people, removePeople, unsubscribe, createCampaign, updateCampaign, addAudience, setStatus, removeCampaign, campaigns, campaignOut, getCampaign, campaignItems, tick, start, velomailEvent };
+module.exports = { progress, diagnose, startCampaign, CHANNELS, emailSettings, emailOut, saveEmailSettings, sendTestEmail, addEmails, syncConversations, people, removePeople, unsubscribe, createCampaign, updateCampaign, addAudience, setStatus, removeCampaign, campaigns, campaignOut, getCampaign, campaignItems, tick, start, velomailEvent };

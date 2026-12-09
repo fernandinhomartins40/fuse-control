@@ -389,6 +389,23 @@ function candidates(userId, cooldownDays, limit = 25) {
     .all(userId, Date.now(), `-${Number(cooldownDays) || 0} days`, limit).map((r) => getItem(userId, r.id));
 }
 
+// Andamento de uma campanha: últimos envios (com falhas) e os próximos da fila, na ordem do motor.
+function campaignProgress(userId, id, cooldownDays) {
+  const c = getCampaign(userId, Number(id));
+  if (!c) throw new Error('Campanha não encontrada');
+  const recentes = q(`SELECT l.created_at AS quando, l.status, l.error AS erro, l.phone AS telefone, ct.name AS nome FROM send_log l
+    LEFT JOIN contacts ct ON ct.id = l.contact_id WHERE l.user_id = ? AND l.kind = 'campaign' AND l.campaign_id = ? ORDER BY l.id DESC LIMIT 8`).all(userId, c.id);
+  const cut = `-${Number(cooldownDays) || 0} days`;
+  const aSeguir = q(`SELECT c.name AS nome, c.phone AS telefone, i.attempts AS tentativas,
+      CASE WHEN i.retry_at > @now THEN i.retry_at END AS nova_tentativa_ms,
+      CASE WHEN c.last_sent_at > datetime('now', 'localtime', @cut) THEN datetime(c.last_sent_at, @fim) END AS livre_em
+    FROM campaign_items i JOIN contacts c ON c.id = i.contact_id
+    WHERE i.campaign_id = @id AND i.status = 'pending' AND c.opted_out = 0 AND c.no_whatsapp = 0
+    ORDER BY (i.retry_at > @now OR c.last_sent_at > datetime('now', 'localtime', @cut)), c.warm DESC, c.replied_at IS NULL, i.id LIMIT 6`)
+    .all({ id: c.id, now: Date.now(), cut, fim: `+${Number(cooldownDays) || 0} days` });
+  return { total: c.total, enviados: c.sent, na_fila: c.pending, falhas: c.failed, responderam: c.replied, recentes, a_seguir: aSeguir };
+}
+
 // Fila das campanhas para o diagnóstico: quem pode receber agora e por que o resto não pode.
 function queueStats(userId, cooldownDays) {
   const camp = q(`SELECT k.id, k.name, k.status, COUNT(i.id) AS pending FROM campaigns k JOIN campaign_items i ON i.campaign_id = k.id AND i.status = 'pending'
@@ -574,7 +591,7 @@ const migrateUser = sql.transaction((userId) => {
 for (const { id } of sql.prepare('SELECT id FROM users').all()) migrateUser(id);
 
 module.exports = {
-  queueStats,
+  queueStats, campaignProgress,
   DEFAULTS, getConfig, sanitizeConfig, saveConfig,
   event, events,
   parseTags, listContacts, filterContacts, renameTag, allTags, updateContactTags, updateContact, deleteContacts, contactByPhone, phoneVariants,

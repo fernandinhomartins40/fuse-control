@@ -158,6 +158,7 @@ const TOOLS = [
     aquecimento: bool(), limite_aquecimento: int(), aumento_por_dia: int(), dias_descanso: int(), palavras_saida: str('Separadas por vírgula'),
   }) },
   { name: 'iniciar_envios', description: 'Começa os envios das campanhas e diz o que ainda impede. WhatsApp (campanhas): ativa as campanhas pedidas, liga o envio automático, abre/reconecta o WhatsApp e roda o motor na hora. E-mail/Direct/Messenger (campanhas_canal): ativa se nada impedir e envia já. Sempre use depois de criar campanhas e leia bloqueios.', inputSchema: obj({ campanhas: arr(int(), 'Ids das campanhas do WhatsApp (opcional: sem ids só liga o automático e reconecta)'), campanhas_canal: arr(int(), 'Ids das campanhas de e-mail/Direct/Messenger') }) },
+  { name: 'andamento_campanha', description: 'Andamento de uma campanha: enviados x total, últimos envios (com hora e falhas), próximos da fila e quando sai o próximo. canal: whatsapp (padrão) ou email/instagram/facebook.', inputSchema: obj({ id: int(), canal: { type: 'string', enum: ['whatsapp', 'email', 'instagram', 'facebook'] } }, ['id']) },
   { name: 'diagnostico_envios', description: 'Por que não está enviando? WhatsApp: conexão, envio automático, pausa, horário, limite do dia, fila e descanso de 7 dias. Com campanha_canal, também a campanha de e-mail/Direct/Messenger.', inputSchema: obj({ campanha_canal: int() }) },
   { name: 'envio_automatico', description: 'Liga ou desliga o envio automático das campanhas ativas.', inputSchema: obj({ ligado: bool() }, ['ligado']) },
   { name: 'retomar_envios', description: 'Tira a pausa de proteção antes da hora (use com cuidado: a pausa existe porque o WhatsApp reclamou).', inputSchema: obj({}) },
@@ -634,6 +635,7 @@ async function callTool(user, name, a = {}) {
       for (const id of a.campanhas_canal || []) out.canais.push(await outreach.startCampaign(uid, id));
       return out;
     }
+    case 'andamento_campanha': return !a.canal || a.canal === 'whatsapp' ? engine.progress(uid, a.id) : outreach.progress(uid, a.id);
     case 'diagnostico_envios': return { whatsapp: engine.diagnose(uid), ...(a.campanha_canal ? { canal: outreach.diagnose(uid, a.campanha_canal) } : {}) };
     case 'envio_automatico': {
       const cfg = store.getConfig(uid);

@@ -10,6 +10,7 @@ const store = require('./store');
 const checker = require('./checker');
 const social = require('./social');
 const insights = require('./insights');
+const outreach = require('./outreach');
 const { parseList } = require('./phone');
 const { FORMAT_GUIDE } = require('./guide');
 
@@ -21,6 +22,8 @@ Fluxo típico para conteúdo do dia (ex.: questões às 8h e respostas às 20h):
 (texto, midias, publico) -> ativar com status_campanha -> envio_automatico ligado=true. Horários de Brasília, "AAAA-MM-DD HH:MM".
 Para redes sociais: listar_redes -> subir mídias -> agendar_lote com "rede": "instagram" e/ou "facebook" (ou "redes": [...]),
 "formato": "story" para story do Instagram; vídeo vira Reels. Instagram só aceita foto JPG e vídeo MP4/MOV e precisa de mídia.
+Campanhas por canal (além do WhatsApp): e-mail pelo Velomail (adicionar_emails -> criar_campanha_canal canal=email), Instagram Direct e Messenger
+(sincronizar_conversas -> criar_campanha_canal; a Meta só entrega a quem falou com a conta nas últimas 24h). E-mail de publicidade só para quem aceitou receber.
 Métricas: melhores_conteudos (o que engaja por formato, dia e hora) e metricas_posts/metricas_conta antes de sugerir conteúdo;
 anúncios (gestão de tráfego): contas_anuncio -> metricas_anuncios (nivel campaign/ad) -> alterar_anuncio só com confirmação do usuário.
 Mídias são citadas pelo nome do arquivo na biblioteca ou por "#id". Mantenha a biblioteca organizada em pastas: ao subir, passe "pasta"
@@ -50,6 +53,18 @@ const TOOLS = [
   { name: 'capa_pagina', description: 'Troca a capa de uma Página do Facebook por uma foto da biblioteca. Tamanho recomendado 1640x624 (mínimo 400x150).', inputSchema: obj({ pagina: str('Nome da Página (listar_redes)'), midia: str('Nome na biblioteca ou "#id"') }, ['pagina', 'midia']) },
   { name: 'ver_pagina', description: 'Informações de uma Página do Facebook: nome, sobre, descrição, site, telefone, curtidas, seguidores, foto e capa.', inputSchema: obj({ pagina: str('Nome da Página (listar_redes)') }, ['pagina']) },
   { name: 'editar_info_pagina', description: 'Altera textos da Página do Facebook. Só os campos enviados mudam.', inputSchema: obj({ pagina: str(), sobre: str('Texto curto do "Sobre" (até 255)'), descricao: str('Descrição longa'), site: str(), telefone: str() }, ['pagina']) },
+  { name: 'email_status', description: 'Configuração do envio de e-mail pelo Velomail (remetente, chave colada, limite por minuto).', inputSchema: obj({}) },
+  { name: 'enviar_email_teste', description: 'Manda um e-mail de teste (opcionalmente com o conteúdo de uma campanha de e-mail).', inputSchema: obj({ para: str('e-mail'), campanha: int('id da campanha de e-mail (opcional)') }, ['para']) },
+  { name: 'adicionar_emails', description: 'Adiciona pessoas ao público de e-mail (só quem aceitou receber). Texto com um por linha ("Nome email") ou lista; etiquetas opcionais. Não duplica.', inputSchema: obj({ texto: str(), contatos: arr(obj({ nome: str(), email: str() }, ['email'])), etiquetas: arr(str()) }) },
+  { name: 'sincronizar_conversas', description: 'Traz para o público de Direct (instagram) ou Messenger (facebook) quem conversou com a conta, com a hora da última mensagem. A Meta só deixa enviar a quem falou nas últimas 24h.', inputSchema: obj({ canal: { type: 'string', enum: ['instagram', 'facebook'] }, conta: str() }, ['canal']) },
+  { name: 'publico_canal', description: 'Pessoas do público de um canal (e-mail, Direct ou Messenger), com etiquetas, se saiu e se pode receber agora.', inputSchema: obj({ canal: { type: 'string', enum: ['email', 'instagram', 'facebook'], description: 'email (Velomail), instagram (Direct) ou facebook (Messenger)' }, busca: str(), etiqueta: str(), limite: int() }, ['canal']) },
+  { name: 'listar_campanhas_canal', description: 'Campanhas de e-mail, Direct e Messenger com fila, enviados, falhas e (e-mail) aberturas e cliques.', inputSchema: obj({ canal: { type: 'string', enum: ['email', 'instagram', 'facebook'], description: 'email (Velomail), instagram (Direct) ou facebook (Messenger)' } }) },
+  { name: 'criar_campanha_canal', description: 'Cria campanha de e-mail, Instagram Direct ou Messenger e já põe o público (etiquetas ou todos). Fica pausada, a não ser que ativar=true. E-mail: assunto + texto ou HTML; o rodapé com descadastro é posto sozinho. Aceita {nome} e {periodo}.', inputSchema: obj({ canal: { type: 'string', enum: ['email', 'instagram', 'facebook'], description: 'email (Velomail), instagram (Direct) ou facebook (Messenger)' }, nome: str(), assunto: str('só e-mail'), texto: str('texto ou HTML (e-mail)'), conta: str('Instagram/Página (Direct/Messenger)'), midia: str('Direct/Messenger: nome ou "#id" na biblioteca'), etiquetas: arr(str()), todos: bool(), por_dia: int('máximo por dia, padrão 300'), ativar: bool() }, ['canal', 'nome']) },
+  { name: 'editar_campanha_canal', description: 'Altera nome, assunto, texto, mídia ou limite diário de uma campanha de e-mail/Direct/Messenger.', inputSchema: obj({ id: int(), nome: str(), assunto: str(), texto: str(), midia: str(), por_dia: int() }, ['id']) },
+  { name: 'publico_campanha_canal', description: 'Coloca mais gente numa campanha de e-mail/Direct/Messenger (etiquetas ou todos).', inputSchema: obj({ id: int(), etiquetas: arr(str()), todos: bool() }, ['id']) },
+  { name: 'status_campanha_canal', description: 'Ativa ou pausa uma campanha de e-mail/Direct/Messenger.', inputSchema: obj({ id: int(), status: { type: 'string', enum: ['active', 'paused'] } }, ['id', 'status']) },
+  { name: 'ver_campanha_canal', description: 'Detalhes de uma campanha de e-mail/Direct/Messenger e quem recebeu, abriu, clicou ou falhou.', inputSchema: obj({ id: int(), status: { type: 'string', enum: ['pending', 'sent', 'failed', 'skipped'] } }, ['id']) },
+  { name: 'apagar_campanha_canal', description: 'Apaga uma campanha de e-mail/Direct/Messenger.', inputSchema: obj({ id: int() }, ['id']) },
   { name: 'metricas_conta', description: 'Números da conta do Instagram ou da Página do Facebook no período: seguidores, alcance, visualizações, interações, salvamentos, visitas ao perfil, cliques no link, novos seguidores por dia e o público (idade, gênero, cidades).', inputSchema: obj({ rede: { type: 'string', enum: ['instagram', 'facebook'] }, conta: str('Conta/Página (listar_redes); opcional se só houver uma'), dias: int('Padrão 28; Instagram até 30, Facebook até 90') }, ['rede']) },
   { name: 'metricas_posts', description: 'Posts recentes com o desempenho de cada um: alcance, visualizações, curtidas, comentários, salvamentos, compartilhamentos, engajamento (% do alcance), tempo médio assistido (Reels), dia e hora, legenda e link.', inputSchema: obj({ rede: { type: 'string', enum: ['instagram', 'facebook'] }, conta: str(), limite: int('Quantos posts, padrão 25, máx. 100'), ordenar: { type: 'string', enum: ['recentes', 'engajamento', 'alcance', 'visualizacoes', 'salvamentos', 'compartilhamentos', 'comentarios', 'curtidas', 'interacoes', 'seguidores'] } }, ['rede']) },
   { name: 'melhores_conteudos', description: 'Análise para criar conteúdo que engaja: melhores e piores posts, médias, e o que funciona por formato (Reels, carrossel, foto), dia da semana e horário. Use antes de sugerir pautas, legendas ou horários.', inputSchema: obj({ rede: { type: 'string', enum: ['instagram', 'facebook'] }, conta: str(), limite: int('Posts analisados, padrão 50, máx. 100'), ordenar: { type: 'string', enum: ['engajamento', 'alcance', 'visualizacoes', 'salvamentos', 'compartilhamentos', 'comentarios', 'interacoes', 'seguidores'] }, top: int('Quantos melhores/piores, padrão 5') }, ['rede']) },
@@ -157,6 +172,7 @@ async function mediaIds(userId, refs) {
   }
   return ids;
 }
+const CANAL_ID = { email: 'email', instagram: 'ig', facebook: 'fb' };
 const findMedia = (userId, ref) => {
   const m = media.findByRef(userId, ref);
   if (!m) throw new Error(`Mídia "${ref}" não encontrada`);
@@ -212,6 +228,26 @@ async function callTool(user, name, a = {}) {
       if (!g) throw new Error('O WhatsApp de envio não está conectado');
       return g;
     }
+    case 'email_status': { const e = outreach.emailOut(uid); return { chave_colada: e.hasKey, remetente: e.fromEmail, nome_remetente: e.fromName, responder_para: e.replyTo, por_minuto: e.perMinute }; }
+    case 'enviar_email_teste': return outreach.sendTestEmail(uid, a.para, outreach.emailSettings(uid).base_url || social.getApp(uid).base_url, a.campanha);
+    case 'adicionar_emails': return outreach.addEmails(uid, { text: a.texto, contatos: a.contatos, tags: a.etiquetas });
+    case 'sincronizar_conversas': return outreach.syncConversations(uid, CANAL_ID[a.canal], a.conta);
+    case 'publico_canal': return outreach.people(uid, { channel: CANAL_ID[a.canal], q: a.busca, tag: a.etiqueta, limit: a.limite || 200 });
+    case 'listar_campanhas_canal': return outreach.campaigns(uid, CANAL_ID[a.canal]);
+    case 'criar_campanha_canal': {
+      const channel = CANAL_ID[a.canal];
+      const c = outreach.createCampaign(uid, { channel, name: a.nome, subject: a.assunto, body: a.texto, account: a.conta, perDay: a.por_dia, mediaId: a.midia ? findMedia(uid, a.midia).id : null });
+      let r = c;
+      if (a.etiquetas?.length || a.todos) r = outreach.addAudience(uid, c.id, { tags: a.etiquetas, all: a.todos }).campanha;
+      if (a.ativar) r = outreach.setStatus(uid, c.id, 'active');
+      store.event(uid, 'info', `Campanha de ${outreach.CHANNELS[channel]} "${c.nome}" criada pela IA.`);
+      return r;
+    }
+    case 'editar_campanha_canal': return outreach.updateCampaign(uid, a.id, { name: a.nome, subject: a.assunto, body: a.texto, perDay: a.por_dia, mediaId: a.midia !== undefined ? (a.midia ? findMedia(uid, a.midia).id : null) : undefined });
+    case 'publico_campanha_canal': return outreach.addAudience(uid, a.id, { tags: a.etiquetas, all: a.todos });
+    case 'status_campanha_canal': return outreach.setStatus(uid, a.id, a.status);
+    case 'ver_campanha_canal': { const c = outreach.getCampaign(uid, a.id); if (!c) throw new Error('Campanha não encontrada'); return { ...outreach.campaignOut(uid, c), pessoas: outreach.campaignItems(uid, c.id, { status: a.status, limit: 200 }) }; }
+    case 'apagar_campanha_canal': return { apagada: outreach.removeCampaign(uid, a.id) };
     case 'metricas_conta': return a.rede === 'facebook' ? insights.fbPage(uid, a.conta, a.dias) : insights.igAccount(uid, a.conta, a.dias);
     case 'metricas_posts': return insights.posts(uid, { ...a, ordenar: a.ordenar === 'recentes' ? undefined : a.ordenar });
     case 'melhores_conteudos': return insights.best(uid, a);

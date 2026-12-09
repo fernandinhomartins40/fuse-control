@@ -25,7 +25,6 @@
         <p class="nav-title"><i class="fa-brands fa-whatsapp brand wa" aria-hidden="true"></i>WhatsApp</p>
         <button id="badge" class="status-chip" type="button" aria-haspopup="dialog" title="Conexão com o WhatsApp">...</button>
         <a href="#hoje" data-view="hoje">Painel</a>
-        <a href="#campanhas" data-view="campanhas">Campanhas</a>
         <a href="#contatos" data-view="contatos">Contatos</a>
         <a href="#verificar" data-view="verificar">Verificar números</a>
       </div>
@@ -37,6 +36,7 @@
       </div>
       <div class="nav-group">
         <p class="nav-title">Geral</p>
+        <a href="#campanhas" data-view="campanhas"><i class="fa-solid fa-bullhorn nav-ico" aria-hidden="true"></i>Campanhas</a>
         <a href="#agendamentos" data-view="agendamentos"><i class="fa-solid fa-calendar-days nav-ico" aria-hidden="true"></i>Agendamentos</a>
         <a href="#midias" data-view="midias"><i class="fa-solid fa-photo-film nav-ico" aria-hidden="true"></i>Mídias</a>
         <a href="#ajustes" data-view="ajustes"><i class="fa-solid fa-gear nav-ico" aria-hidden="true"></i>Ajustes</a>
@@ -108,12 +108,22 @@
     <section id="view-campanhas" class="view" aria-labelledby="h-camps" hidden>
       <div id="campaign-list-view">
         <div class="view-head">
-          <h1 id="h-camps"><i class="fa-brands fa-whatsapp brand wa big" aria-hidden="true"></i>Campanhas</h1>
+          <h1 id="h-camps">Campanhas</h1>
           <button id="btn-new-campaign" class="primary" type="button">Nova campanha</button>
         </div>
-        <p class="lead">Cada campanha tem a sua mensagem e a sua lista. Só as <b>ativas</b> são enviadas, todas juntas respeitando o limite do dia.</p>
-        <div id="campaigns" class="cards"></div>
+        <div class="tabs net-tabs" id="camp-channels" role="tablist" aria-label="Canal">
+          <button data-ch="wa" class="active" role="tab"><i class="fa-brands fa-whatsapp brand wa" aria-hidden="true"></i> WhatsApp</button>
+          <button data-ch="ig" role="tab"><i class="fa-brands fa-instagram brand ig" aria-hidden="true"></i> Instagram Direct</button>
+          <button data-ch="fb" role="tab"><i class="fa-brands fa-facebook-messenger brand fb" aria-hidden="true"></i> Messenger</button>
+          <button data-ch="email" role="tab"><i class="fa-solid fa-envelope" aria-hidden="true"></i> E-mail</button>
+        </div>
+        <div id="wa-camps">
+          <p class="lead">Cada campanha tem a sua mensagem e a sua lista. Só as <b>ativas</b> são enviadas, todas juntas respeitando o limite do dia.</p>
+          <div id="campaigns" class="cards"></div>
+        </div>
+        <div id="ch-camps" hidden></div>
       </div>
+      <div id="ch-editor" hidden></div>
 
       <div id="campaign-editor" hidden>
         <div class="view-head">
@@ -525,6 +535,7 @@
         <nav class="settings-nav" aria-label="Seções dos ajustes">
           <a href="#ajustes/whatsapp" data-pane="whatsapp"><i class="fa-brands fa-whatsapp brand wa" aria-hidden="true"></i><span><b>WhatsApp</b><small>Conexão, limites e proteção do número</small></span></a>
           <a href="#ajustes/redes" data-pane="redes"><i class="fa-solid fa-share-nodes nav-ico" aria-hidden="true"></i><span><b>Instagram, Facebook e anúncios</b><small>Contas conectadas e acesso da Meta</small></span></a>
+          <a href="#ajustes/email" data-pane="email"><i class="fa-solid fa-envelope nav-ico" aria-hidden="true"></i><span><b>E-mail (Velomail)</b><small>Chave, remetente e descadastro</small></span></a>
           <a href="#ajustes/ia" data-pane="ia"><i class="fa-solid fa-robot nav-ico" aria-hidden="true"></i><span><b>IA e automação</b><small>Chaves de API e MCP</small></span></a>
         </nav>
         <div class="settings-panes">
@@ -593,6 +604,34 @@
                   </form>
                 </details>
               </details>
+            </section>
+          </div>
+          <div class="pane" data-pane="email" hidden>
+            <section class="card">
+              <h2>E-mail pelo Velomail</h2>
+              <p class="note">As campanhas de e-mail saem pelos domínios da sua conta Velomail. Use uma <b>API key padrão</b> (começa com <code>re_</code>), criada no Velomail em API Keys. A chave do MCP (<code>uai_</code>) não envia e-mail.</p>
+              <form id="form-email" class="row">
+                <div><label for="em-key">Chave do Velomail (re_...)</label><input id="em-key" type="password" autocomplete="off" placeholder="re_..."></div>
+                <div><label for="em-per-minute">E-mails por minuto <span class="opt">limite do seu plano</span></label><input id="em-per-minute" type="number" min="1" max="200"></div>
+                <div><label for="em-from">E-mail do remetente <span class="opt">domínio verificado no Velomail</span></label><input id="em-from" type="email" autocomplete="off" placeholder="contato@seudominio.com.br"></div>
+                <div><label for="em-from-name">Nome do remetente</label><input id="em-from-name" type="text" maxlength="80" placeholder="Fuse à Prova"></div>
+                <div><label for="em-reply">Respostas vão para <span class="opt">opcional</span></label><input id="em-reply" type="email" autocomplete="off"></div>
+                <div class="full"><label for="em-footer">Rodapé <span class="opt">empresa e endereço; o link de descadastro entra sozinho</span></label><textarea id="em-footer" rows="2" maxlength="1000"></textarea></div>
+                <div class="dlg-actions full"><button class="primary" type="submit">Salvar</button><span id="em-saved" class="note" aria-live="polite"></span></div>
+              </form>
+            </section>
+            <section class="card">
+              <h2>Testar o envio</h2>
+              <form id="form-email-test" class="row">
+                <div><label for="em-test-to">Mandar um teste para</label><input id="em-test-to" type="email" required></div>
+                <div class="dlg-actions"><button class="soft" type="submit">Enviar teste</button></div>
+              </form>
+            </section>
+            <section class="card">
+              <h2>Aberturas e cliques</h2>
+              <p class="note">Para ver quem abriu e clicou, cadastre este webhook no Velomail (Webhooks &gt; Novo), com os eventos <code>email.opened</code>, <code>email.clicked</code> e <code>email.failed</code>, e o segredo abaixo.</p>
+              <div class="copy-row"><code id="em-hook-url"></code><button class="soft" type="button" data-copy-el="em-hook-url">Copiar</button></div>
+              <div class="copy-row"><code id="em-hook-secret"></code><button class="soft" type="button" data-copy-el="em-hook-secret">Copiar</button></div>
             </section>
           </div>
           <div class="pane" data-pane="ia" hidden>

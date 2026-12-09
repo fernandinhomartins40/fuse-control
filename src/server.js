@@ -17,6 +17,9 @@ const apikeys = require('./apikeys');
 const mcp = require('./mcp');
 const social = require('./social');
 const insights = require('./insights');
+const outreach = require('./outreach');
+const baseUrl = (req) => `${req.protocol}://${req.get('host')}`;
+outreach.start();
 
 const PORT = Number(process.env.PORT) || 3000;
 const UPLOAD_DIR = path.join(db.DATA_DIR, 'uploads');
@@ -42,6 +45,19 @@ const app = express();
 app.set('trust proxy', 1);
 
 app.get('/health', (req, res) => res.json({ ok: true, browsers: wa.stats() }));
+
+// Eventos do Velomail (abertura, clique, falha): corpo bruto para conferir a assinatura HMAC.
+app.post('/hooks/velomail/:uid', express.raw({ type: '*/*', limit: '1mb' }), (req, res) => {
+  const ok = outreach.velomailEvent(Number(req.params.uid), req.body || Buffer.alloc(0), req.get('X-Webhook-Signature'));
+  res.status(ok ? 200 : 401).end();
+});
+// Descadastro do e-mail (link no rodapé de cada envio).
+app.get('/u/:token', (req, res) => {
+  const p = outreach.unsubscribe(req.params.token);
+  res.type('html').send(`<!DOCTYPE html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Descadastro</title>
+<body style="font:17px/1.6 system-ui,sans-serif;max-width:520px;margin:15vh auto;padding:0 20px;color:#1c1f3d"><h1 style="font-size:1.5rem">${p ? 'Pronto, você foi descadastrado.' : 'Link inválido ou já usado.'}</h1>
+<p>${p ? 'Você não vai mais receber estes e-mails.' : 'Se continuar recebendo, responda ao e-mail pedindo para sair.'}</p></body></html>`);
+});
 
 // MCP aceita arquivos pequenos em base64; o resto da API fica com 2 MB.
 app.use('/mcp', express.json({ limit: '12mb' }));
@@ -614,7 +630,36 @@ app.post('/api/keys', noKey, (req, res) => res.json(apikeys.create(req.user.id, 
 app.delete('/api/keys/:id', noKey, (req, res) => res.json({ revoked: apikeys.revoke(req.user.id, Number(req.params.id)) }));
 
 // ---- Instagram e Facebook (app da Meta do próprio usuário) ----
-const baseUrl = (req) => `${req.protocol}://${req.get('host')}`;
+// ---- Campanhas de e-mail, Instagram Direct e Messenger ----
+app.get('/api/email/settings', (req, res) => res.json(outreach.emailOut(req.user.id, baseUrl(req))));
+app.put('/api/email/settings', (req, res) => {
+  try { outreach.saveEmailSettings(req.user.id, req.body || {}, baseUrl(req)); res.json(outreach.emailOut(req.user.id, baseUrl(req))); } catch (err) { res.status(400).json({ error: err.message }); }
+});
+app.post('/api/email/test', wrap(async (req, res) => res.json(await outreach.sendTestEmail(req.user.id, req.body?.to, baseUrl(req), req.body?.campaignId))));
+app.get('/api/outreach/people', (req, res) => res.json(outreach.people(req.user.id, { channel: req.query.canal, q: req.query.q, tag: req.query.etiqueta, limit: req.query.limite })));
+app.post('/api/outreach/people', (req, res) => res.json(outreach.addEmails(req.user.id, req.body || {})));
+app.post('/api/outreach/people/delete', (req, res) => res.json({ apagados: outreach.removePeople(req.user.id, req.body?.ids || []) }));
+app.post('/api/outreach/sync', wrap(async (req, res) => res.json(await outreach.syncConversations(req.user.id, req.body?.canal, req.body?.conta))));
+app.get('/api/outreach/campaigns', (req, res) => res.json(outreach.campaigns(req.user.id, req.query.canal)));
+app.post('/api/outreach/campaigns', (req, res) => {
+  try { res.json(outreach.createCampaign(req.user.id, req.body || {})); } catch (err) { res.status(400).json({ error: err.message }); }
+});
+app.get('/api/outreach/campaigns/:id', (req, res) => {
+  const c = outreach.getCampaign(req.user.id, req.params.id);
+  if (!c) return res.status(404).json({ error: 'Campanha não encontrada' });
+  res.json({ ...outreach.campaignOut(req.user.id, c), itens: outreach.campaignItems(req.user.id, c.id, { limit: 200 }) });
+});
+app.put('/api/outreach/campaigns/:id', (req, res) => {
+  try { res.json(outreach.updateCampaign(req.user.id, req.params.id, req.body || {})); } catch (err) { res.status(400).json({ error: err.message }); }
+});
+app.post('/api/outreach/campaigns/:id/audience', (req, res) => {
+  try { res.json(outreach.addAudience(req.user.id, req.params.id, req.body || {})); } catch (err) { res.status(400).json({ error: err.message }); }
+});
+app.post('/api/outreach/campaigns/:id/status', (req, res) => {
+  try { res.json(outreach.setStatus(req.user.id, req.params.id, req.body?.status)); } catch (err) { res.status(400).json({ error: err.message }); }
+});
+app.delete('/api/outreach/campaigns/:id', (req, res) => res.json({ ok: outreach.removeCampaign(req.user.id, req.params.id) }));
+
 // ---- Métricas (Instagram, Facebook) e anúncios ----
 app.get('/api/insights/account', wrap(async (req, res) => res.json(req.query.rede === 'facebook' ? await insights.fbPage(req.user.id, req.query.conta, req.query.dias) : await insights.igAccount(req.user.id, req.query.conta, req.query.dias))));
 app.get('/api/insights/best', wrap(async (req, res) => res.json(await insights.best(req.user.id, { rede: req.query.rede, conta: req.query.conta, limite: req.query.limite, ordenar: req.query.ordenar || 'engajamento', top: 5 }))));

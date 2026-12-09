@@ -100,12 +100,12 @@ function route() {
   if (view === 'inicio') loadOverview();
   if (view === 'instagram' || view === 'facebook') loadNet(view === 'instagram' ? 'ig' : 'fb');
   if (view === 'hoje') loadDashboard();
-  if (view === 'campanhas') { closeCampaign(); loadCampaigns(); }
+  if (view === 'campanhas') { closeCampaign(); showChannel(['wa', 'ig', 'fb', 'email'].includes(arg) ? arg : 'wa'); }
   if (view === 'agendamentos') { postNet = ['wa', 'ig', 'fb'].includes(arg) ? arg : ''; closeSchedule(); loadSchedules(); loadPosts(); }
   if (view === 'midias') loadMediaPage(arg ? Number(arg) : null);
   if (view === 'contatos') loadContacts();
   if (view === 'verificar') loadVerify();
-  if (view === 'ajustes') { showPane(arg); loadSettings(); loadKeys(); loadSocial(); }
+  if (view === 'ajustes') { showPane(arg); loadSettings(); loadKeys(); loadSocial(); loadEmailSettings(); }
   if (view === 'metricas') loadMetrics();
   window.scrollTo(0, 0);
 }
@@ -2312,7 +2312,7 @@ document.querySelectorAll('[data-close]').forEach((b) => (b.onclick = () => b.cl
 
 
 // ---- Ajustes: uma seção por vez ----
-const PANES = ['whatsapp', 'redes', 'ia'];
+const PANES = ['whatsapp', 'redes', 'email', 'ia'];
 function showPane(name) {
   const pane = PANES.includes(name) ? name : 'whatsapp';
   document.querySelectorAll('.settings-panes .pane').forEach((p) => (p.hidden = p.dataset.pane !== pane));
@@ -2438,3 +2438,219 @@ function renderAds(r) {
 $('mt-source').onclick = (e) => { const b = e.target.closest('button[data-src]'); if (!b) return; mt.src = b.dataset.src; $('mt-account').innerHTML = ''; loadMetrics(); };
 ['mt-account', 'mt-period', 'mt-level'].forEach((id) => ($(id).onchange = loadMetrics));
 $('mt-reload').onclick = () => { mt.adAccounts = null; loadMetrics(); };
+
+
+// ---- Ajustes: e-mail (Velomail) ----
+async function loadEmailSettings() {
+  const e = await api('/api/email/settings');
+  $('em-key').value = '';
+  $('em-key').placeholder = e.hasKey ? `Guardada (termina em ${e.keyEnd}); deixe vazio para manter` : 're_...';
+  $('em-from').value = e.fromEmail;
+  $('em-from-name').value = e.fromName;
+  $('em-reply').value = e.replyTo;
+  $('em-footer').value = e.footer;
+  $('em-per-minute').value = e.perMinute;
+  $('em-hook-url').textContent = e.webhookUrl;
+  $('em-hook-secret').textContent = e.webhookSecret;
+}
+$('form-email').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    await send('/api/email/settings', 'PUT', { apiKey: $('em-key').value || undefined, fromEmail: $('em-from').value, fromName: $('em-from-name').value, replyTo: $('em-reply').value, footer: $('em-footer').value, perMinute: $('em-per-minute').value });
+    toast('Ajustes de e-mail salvos');
+    loadEmailSettings();
+  } catch (err) { toast(err.message, true); }
+};
+$('form-email-test').onsubmit = async (e) => {
+  e.preventDefault();
+  const b = e.submitter;
+  b.disabled = true;
+  try { await send('/api/email/test', 'POST', { to: $('em-test-to').value }); toast('Teste enviado. Confira a caixa de entrada (e o spam).'); } catch (err) { toast(err.message, true); }
+  b.disabled = false;
+};
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-copy-el]');
+  if (b) navigator.clipboard.writeText($(b.dataset.copyEl).textContent).then(() => toast('Copiado'));
+});
+
+// ---- Campanhas de Instagram Direct, Messenger e e-mail ----
+const OUTCH = {
+  ig: { name: 'Instagram Direct', net: 'instagram', icon: 'fa-brands fa-instagram brand ig', rule: 'A Meta só entrega Direct para quem <b>mandou mensagem para a conta nas últimas 24 horas</b>. Busque as conversas antes de ativar; quem estiver fora da janela é pulado.' },
+  fb: { name: 'Messenger', net: 'facebook', icon: 'fa-brands fa-facebook-messenger brand fb', rule: 'A Meta só entrega Messenger para quem <b>mandou mensagem para a Página nas últimas 24 horas</b>. Busque as conversas antes de ativar; quem estiver fora da janela é pulado.' },
+  email: { name: 'E-mail', icon: 'fa-solid fa-envelope', rule: 'Sai pelo Velomail, com o seu domínio. Mande só para quem <b>aceitou receber</b>; o link de descadastro vai no rodapé de todo e-mail.' },
+};
+const chState = { ch: 'wa', camp: null, media: null };
+const OUT_LABEL = { active: 'Ativa', paused: 'Pausada', done: 'Concluída' };
+function showChannel(ch) {
+  chState.ch = ch;
+  document.querySelectorAll('#camp-channels button').forEach((b) => b.classList.toggle('active', b.dataset.ch === ch));
+  $('wa-camps').hidden = ch !== 'wa';
+  $('btn-new-campaign').hidden = ch !== 'wa';
+  $('ch-camps').hidden = ch === 'wa';
+  $('ch-editor').hidden = true;
+  $('campaign-list-view').hidden = false;
+  if (ch === 'wa') loadCampaigns(); else loadChannel();
+}
+$('camp-channels').onclick = (e) => {
+  const b = e.target.closest('button[data-ch]');
+  if (!b) return;
+  history.replaceState(null, '', '#campanhas' + (b.dataset.ch === 'wa' ? '' : '/' + b.dataset.ch));
+  showChannel(b.dataset.ch);
+};
+async function loadChannel() {
+  const ch = chState.ch;
+  const C = OUTCH[ch];
+  const box = $('ch-camps');
+  if (!socialAccounts.length && ch !== 'email') socialAccounts = (await api('/api/social')).accounts;
+  const accs = ch === 'email' ? [] : socialAccounts.filter((a) => a.network === C.net);
+  const [camps, ppl, em] = await Promise.all([
+    api('/api/outreach/campaigns?canal=' + ch),
+    api('/api/outreach/people?limite=60&canal=' + ch),
+    ch === 'email' ? api('/api/email/settings') : null,
+  ]);
+  if (chState.ch !== ch) return;
+  const ready = ch === 'email' ? em.hasKey && em.fromEmail : accs.length;
+  const canNow = ppl.pessoas.filter((p) => p.pode_receber).length;
+  box.innerHTML = `
+    <p class="channel-rule"><i class="${C.icon}" aria-hidden="true"></i><span>${C.rule}</span></p>
+    ${!ready ? `<p class="checker-rule">${ch === 'email' ? 'Antes, cole a chave do Velomail e o remetente em <a class="link" href="#ajustes/email">Ajustes &gt; E-mail</a>.' : `Nenhuma conta do ${ch === 'ig' ? 'Instagram' : 'Facebook'} conectada. <a class="link" href="#ajustes/redes">Conectar em Ajustes</a>.`}</p>` : ''}
+    <div class="ch-grid">
+      <section class="card">
+        <div class="section-head"><h2>Campanhas</h2><button class="primary" type="button" data-ch-new ${ready ? '' : 'disabled'}>Nova campanha</button></div>
+        ${camps.length ? `<div class="cards">${camps.map((c) => `<button class="camp-card" type="button" data-ch-open="${c.id}">
+          <span class="camp-top"><b>${esc(c.nome)}</b><span class="pill ${c.status}">${OUT_LABEL[c.status]}</span></span>
+          <span class="camp-text">${esc(c.assunto || (c.texto || 'Sem mensagem ainda').replace(/<[^>]+>/g, ' ').slice(0, 140))}</span>
+          <span class="camp-nums">${c.conta ? `${esc(c.conta)} · ` : ''}${c.enviados} enviados · ${c.na_fila} na fila${c.falhas ? ` · ${c.falhas} falhas` : ''}${c.pulados ? ` · ${c.pulados} pulados` : ''}${c.taxa_abertura_pct != null ? ` · ${c.taxa_abertura_pct}% abriram` : ''}</span>
+        </button>`).join('')}</div>` : '<p class="empty">Nenhuma campanha ainda.</p>'}
+      </section>
+      <section class="card">
+        <div class="section-head"><h2>Público</h2><span class="note">${ppl.total} pessoa(s)${ch !== 'email' ? ` · ${canNow} pode(m) receber agora` : ''}</span></div>
+        ${ch === 'email' ? `<form data-add-emails>
+            <label for="ch-emails">Cole um por linha: nome e e-mail</label>
+            <textarea id="ch-emails" rows="4" placeholder="Maria Silva maria@email.com&#10;joao@email.com"></textarea>
+            <label for="ch-tags">Etiquetas <span class="opt">opcional, separadas por vírgula</span></label>
+            <input id="ch-tags" type="text" placeholder="alunos, clientes">
+            <label class="check"><input type="checkbox" id="ch-consent" required> Estas pessoas aceitaram receber meus e-mails</label>
+            <div class="dlg-actions"><button class="soft" type="submit">Adicionar</button></div>
+          </form>`
+        : `<div class="image-actions left"><button class="soft" type="button" data-sync ${accs.length ? '' : 'disabled'}><i class="fa-solid fa-rotate" aria-hidden="true"></i> Buscar conversas</button><span class="note" data-sync-msg></span></div>`}
+        <ul class="plain-list people-list">${ppl.pessoas.map((p) => `<li><span><b>${esc(p.nome || p.endereco || 'Sem nome')}</b><small>${p.endereco && p.nome ? esc(p.endereco) + ' · ' : ''}${p.etiquetas.map(esc).join(', ')}${p.ultima_mensagem ? `última mensagem ${esc(p.ultima_mensagem.slice(8, 10) + '/' + p.ultima_mensagem.slice(5, 7) + ' ' + p.ultima_mensagem.slice(11, 16))}` : ''}</small></span>${p.saiu ? '<span class="pill paused">Saiu</span>' : ch !== 'email' ? `<span class="pill ${p.pode_receber ? 'ok' : 'paused'}">${p.pode_receber ? 'Na janela' : 'Fora da janela'}</span>` : ''}</li>`).join('') || '<li class="empty-line">Ninguém ainda.</li>'}</ul>
+        ${ppl.total > ppl.pessoas.length ? `<p class="note">Mostrando ${ppl.pessoas.length} de ${ppl.total}.</p>` : ''}
+      </section>
+    </div>`;
+}
+$('ch-camps').addEventListener('click', async (e) => {
+  if (e.target.closest('[data-ch-new]')) return openChannelCampaign(null);
+  const open = e.target.closest('[data-ch-open]');
+  if (open) return openChannelCampaign(Number(open.dataset.chOpen));
+  const sync = e.target.closest('[data-sync]');
+  if (sync) {
+    sync.disabled = true;
+    const msg = $('ch-camps').querySelector('[data-sync-msg]');
+    msg.textContent = 'Buscando na Meta...';
+    try {
+      const r = await send('/api/outreach/sync', 'POST', { canal: chState.ch });
+      toast(`${r.pessoas} conversa(s) encontrada(s)`);
+      await loadChannel();
+      if (r.erros.length) $('ch-camps').querySelector('[data-sync-msg]').textContent = r.erros.join(' · ');
+    } catch (err) { toast(err.message, true); msg.textContent = ''; sync.disabled = false; }
+  }
+});
+$('ch-camps').addEventListener('submit', async (e) => {
+  if (!e.target.matches('[data-add-emails]')) return;
+  e.preventDefault();
+  try {
+    const r = await send('/api/outreach/people', 'POST', { text: $('ch-emails').value, tags: $('ch-tags').value });
+    toast(`${r.adicionados} adicionado(s)${r.atualizados ? `, ${r.atualizados} atualizado(s)` : ''}${r.invalidos ? `, ${r.invalidos} inválido(s)` : ''}`);
+    loadChannel();
+  } catch (err) { toast(err.message, true); }
+});
+async function openChannelCampaign(id) {
+  const ch = chState.ch;
+  const C = OUTCH[ch];
+  const c = id ? await api('/api/outreach/campaigns/' + id) : null;
+  chState.camp = c;
+  chState.media = c?.midia || null;
+  const accs = ch === 'email' ? [] : socialAccounts.filter((a) => a.network === C.net);
+  $('campaign-list-view').hidden = true;
+  const ed = $('ch-editor');
+  ed.hidden = false;
+  ed.innerHTML = `
+    <div class="view-head">
+      <button class="quiet" type="button" data-ch-back>‹ Campanhas de ${esc(C.name)}</button>
+      <div class="head-actions">${c ? `<span class="pill ${c.status}">${OUT_LABEL[c.status]}</span>
+        <button class="primary" type="button" data-ch-toggle>${c.status === 'active' ? 'Pausar' : 'Ativar'}</button>
+        <button class="quiet danger" type="button" data-ch-del>Apagar</button>` : ''}</div>
+    </div>
+    <div class="editor-grid">
+      <form class="card" data-ch-form>
+        <h2><i class="${C.icon}" aria-hidden="true"></i> ${c ? 'Mensagem' : 'Nova campanha de ' + esc(C.name)}</h2>
+        <label for="ce-name">Nome da campanha</label><input id="ce-name" type="text" maxlength="120" required value="${esc(c?.nome || '')}">
+        ${ch !== 'email' ? `<label for="ce-acc">Conta</label><select id="ce-acc">${accs.map((a) => `<option value="${esc(a.ext_id)}" ${c?.conta_id === a.ext_id ? 'selected' : ''}>${esc(a.username ? '@' + a.username : a.name)}</option>`).join('')}</select>` : ''}
+        ${ch === 'email' ? `<label for="ce-subject">Assunto</label><input id="ce-subject" type="text" maxlength="255" required value="${esc(c?.assunto || '')}" placeholder="{nome}, a aula de hoje já está no ar">` : ''}
+        <label for="ce-body">${ch === 'email' ? 'Texto do e-mail <span class="opt">texto simples ou HTML; aceita {nome} e {periodo}</span>' : 'Mensagem <span class="opt">aceita {nome} e {periodo}</span>'}</label>
+        <textarea id="ce-body" rows="${ch === 'email' ? 12 : 6}" ${ch !== 'email' ? 'maxlength="1000"' : ''}>${esc(c?.texto || '')}</textarea>
+        ${ch !== 'email' ? `<h3 class="sub">Foto ou vídeo <span class="opt">opcional</span></h3><div class="ce-media" data-ce-media></div>` : ''}
+        <label for="ce-perday">Máximo por dia</label><input id="ce-perday" type="number" min="1" max="10000" value="${c?.por_dia || 300}">
+        <div class="dlg-actions"><button class="primary" type="submit">${c ? 'Salvar' : 'Criar campanha'}</button>${c && ch === 'email' ? '<button class="soft" type="button" data-ch-test>Enviar teste para mim</button>' : ''}</div>
+      </form>
+      ${c ? `<section class="card">
+        <h2>Quem recebe</h2>
+        <div class="kpis small">${tile('Na fila', num(c.na_fila))}${tile('Enviados', num(c.enviados))}${c.abertos != null ? tile('Abriram', num(c.abertos), c.taxa_abertura_pct != null ? c.taxa_abertura_pct + '%' : '') + tile('Clicaram', num(c.cliques)) : ''}${tile('Falhas', num(c.falhas))}${tile('Pulados', num(c.pulados))}</div>
+        <form class="row" data-ch-aud>
+          <div><label for="ce-aud-tags">Pôr na fila por etiquetas</label><input id="ce-aud-tags" type="text" placeholder="alunos, clientes"></div>
+          <label class="check"><input type="checkbox" id="ce-aud-all"> Todo o público${ch !== 'email' ? ' desta conta' : ''}</label>
+          <div class="dlg-actions"><button class="soft" type="submit">Adicionar à fila</button></div>
+        </form>
+        <ul class="plain-list people-list">${c.itens.map((x) => `<li><span><b>${esc(x.nome || x.endereco || 'Sem nome')}</b><small>${x.endereco && x.nome ? esc(x.endereco) + ' · ' : ''}${x.enviado ? 'enviado ' + esc(x.enviado.slice(8, 10) + '/' + x.enviado.slice(5, 7) + ' ' + x.enviado.slice(11, 16)) : ''}${x.abriu ? ' · abriu' : ''}${x.clicou ? ' · clicou' : ''}${x.erro ? ' · ' + esc(x.erro) : ''}</small></span><span class="pill ${x.status === 'sent' ? 'ok' : x.status === 'pending' ? 'active' : 'paused'}">${{ pending: 'Na fila', sent: 'Enviado', failed: 'Falhou', skipped: 'Pulado' }[x.status]}</span></li>`).join('') || '<li class="empty-line">Ninguém na fila ainda.</li>'}</ul>
+      </section>` : ''}
+    </div>`;
+  renderChMedia();
+}
+function renderChMedia() {
+  const box = $('ch-editor').querySelector('[data-ce-media]');
+  if (!box) return;
+  const m = chState.media;
+  box.innerHTML = m ? `<div class="ce-media-item"><span class="cm-thumb ${m.kind}">${mediaThumb(m)}</span><span>${esc(m.name)}</span><button class="quiet danger" type="button" data-ce-media-x>Tirar</button></div>`
+    : '<button class="soft" type="button" data-ce-media-pick>Escolher da biblioteca</button>';
+}
+$('ch-editor').addEventListener('click', async (e) => {
+  const c = chState.camp;
+  if (e.target.closest('[data-ch-back]')) { $('ch-editor').hidden = true; $('campaign-list-view').hidden = false; return loadChannel(); }
+  if (e.target.closest('[data-ce-media-pick]')) { const [m] = await pickLibrary((x) => x.kind !== 'document'); if (m) { chState.media = m; renderChMedia(); } return; }
+  if (e.target.closest('[data-ce-media-x]')) { chState.media = null; return renderChMedia(); }
+  if (e.target.closest('[data-ch-toggle]')) {
+    try { await send(`/api/outreach/campaigns/${c.id}/status`, 'POST', { status: c.status === 'active' ? 'paused' : 'active' }); openChannelCampaign(c.id); } catch (err) { toast(err.message, true); }
+    return;
+  }
+  if (e.target.closest('[data-ch-del]')) {
+    if (!(await confirmBox('Apagar campanha', `Apagar "${c.nome}"? O público continua.`, 'Apagar'))) return;
+    await send('/api/outreach/campaigns/' + c.id, 'DELETE');
+    $('ch-editor').hidden = true; $('campaign-list-view').hidden = false; return loadChannel();
+  }
+  if (e.target.closest('[data-ch-test]')) {
+    const r = await ask('Enviar teste', '<label for="ask-test-to">Para qual e-mail?</label><input id="ask-test-to" name="to" type="email" required>', 'Enviar');
+    if (!r) return;
+    try { await send('/api/email/test', 'POST', { to: r.to, campaignId: c.id }); toast('Teste enviado'); } catch (err) { toast(err.message, true); }
+  }
+});
+$('ch-editor').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const ch = chState.ch;
+  const c = chState.camp;
+  const ed = $('ch-editor');
+  if (e.target.matches('[data-ch-aud]')) {
+    try {
+      const r = await send(`/api/outreach/campaigns/${c.id}/audience`, 'POST', { tags: ed.querySelector('#ce-aud-tags').value, all: ed.querySelector('#ce-aud-all').checked });
+      toast(`${r.adicionados} pessoa(s) na fila`);
+      openChannelCampaign(c.id);
+    } catch (err) { toast(err.message, true); }
+    return;
+  }
+  const body = { name: ed.querySelector('#ce-name').value, body: ed.querySelector('#ce-body').value, perDay: ed.querySelector('#ce-perday').value, subject: ed.querySelector('#ce-subject')?.value, account: ed.querySelector('#ce-acc')?.value, mediaId: chState.media?.id || null };
+  try {
+    const r = c ? await send('/api/outreach/campaigns/' + c.id, 'PUT', body) : await send('/api/outreach/campaigns', 'POST', { ...body, channel: ch });
+    toast(c ? 'Campanha salva' : 'Campanha criada. Agora ponha o público na fila e ative.');
+    openChannelCampaign(r.id);
+  } catch (err) { toast(err.message, true); }
+});

@@ -374,40 +374,78 @@
           </div>
           <div class="sx-sec">
             <label for="ed-size">Formato</label>
-            <select id="ed-size">
+            <select id="ed-size" title="Trocar o formato adapta a arte">
               <option value="1080x1350">Feed 4:5 (1080×1350)</option>
               <option value="1080x1080">Quadrado (1080×1080)</option>
               <option value="1080x1920">Story / Reels (1080×1920)</option>
               <option value="1200x628">Anúncio / link (1200×628)</option>
+              <option value="1920x1080">Vídeo / capa 16:9 (1920×1080)</option>
+              <option value="1240x1754">Folha A4 (1240×1754)</option>
             </select>
           </div>
           <div class="sx-sec">
             <h2 class="sx-h">Adicionar</h2>
             <div class="sx-add">
-              <button id="ed-add-bg" type="button"><i class="fa-solid fa-image" aria-hidden="true"></i>Fundo</button>
-              <button id="ed-add-logo" type="button"><i class="fa-solid fa-copyright" aria-hidden="true"></i>Logo</button>
-              <button id="ed-add-img" type="button"><i class="fa-solid fa-photo-film" aria-hidden="true"></i>Imagem</button>
               <button id="ed-add-text" type="button"><i class="fa-solid fa-font" aria-hidden="true"></i>Texto</button>
+              <button id="ed-add-img" type="button"><i class="fa-solid fa-photo-film" aria-hidden="true"></i>Imagem</button>
+              <button id="ed-add-up" type="button"><i class="fa-solid fa-upload" aria-hidden="true"></i>Do computador</button>
+              <button id="ed-add-logo" type="button"><i class="fa-solid fa-copyright" aria-hidden="true"></i>Logo</button>
             </div>
-            <div class="sx-bg"><label for="ed-bg">Cor de fundo</label><input id="ed-bg" type="color" value="#ffffff"></div>
+            <input id="ed-file" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+            <div class="sx-shapes" role="group" aria-label="Formas">
+              <button type="button" data-shape="retangulo" title="Retângulo" aria-label="Retângulo"><i class="fa-regular fa-square" aria-hidden="true"></i></button>
+              <button type="button" data-shape="elipse" title="Círculo" aria-label="Círculo"><i class="fa-regular fa-circle" aria-hidden="true"></i></button>
+              <button type="button" data-shape="linha" title="Linha" aria-label="Linha"><i class="fa-solid fa-minus" aria-hidden="true"></i></button>
+              <button type="button" data-shape="seta" title="Seta" aria-label="Seta"><i class="fa-solid fa-arrow-right-long" aria-hidden="true"></i></button>
+              <button type="button" data-shape="estrela" title="Estrela" aria-label="Estrela"><i class="fa-regular fa-star" aria-hidden="true"></i></button>
+              <button type="button" data-shape="poligono" title="Polígono" aria-label="Polígono"><i class="fa-solid fa-draw-polygon" aria-hidden="true"></i></button>
+              <button type="button" data-shape="selo" title="Selo" aria-label="Selo"><i class="fa-solid fa-certificate" aria-hidden="true"></i></button>
+            </div>
           </div>
           <div class="sx-sec">
-            <h2 class="sx-h">Acervo da marca</h2>
+            <h2 class="sx-h">Kit da marca</h2>
+            <div id="st-brandkit" class="sx-brandkit"></div>
             <div id="st-kit" class="sx-kit"></div>
           </div>
           <div class="sx-sec">
             <h2 class="sx-h">Camadas</h2>
-            <ul id="ed-layers" class="ed-layers" aria-label="Camadas"></ul>
+            <ul id="ed-layers" class="ed-layers" aria-label="Camadas (arraste para mudar a ordem)"></ul>
+          </div>
+          <div class="sx-sec">
+            <div class="ed-props-head"><h2 id="ed-props-h" class="sx-h">Fundo</h2><button id="ed-rename" class="quiet" type="button" hidden>Renomear</button></div>
             <div id="ed-props" class="ed-props"></div>
           </div>
           <div class="sx-foot">
-            <button id="ed-save" class="primary" type="button"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Salvar em Mídias</button>
-            <div class="sx-foot-row"><button id="ed-download" class="soft" type="button">Baixar PNG</button><button id="ed-clear" class="quiet danger" type="button">Limpar</button></div>
+            <button id="ed-save" class="primary" type="button"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Salvar arte</button>
+            <div class="sx-foot-row" role="group" aria-label="Baixar a arte"><span>Baixar</span><button class="soft" type="button" data-dl="png">PNG</button><button class="soft" type="button" data-dl="jpg">JPG</button><button class="soft" type="button" data-dl="pdf">PDF</button><button id="ed-clear" class="quiet danger" type="button" title="Começar uma arte nova">Nova</button></div>
           </div>
         </aside>
 
         <!-- Palco (centro) -->
         <div class="sx-stage">
+          <div class="sx-toolbar" role="toolbar" aria-label="Edição da arte">
+            <button type="button" class="sx-icon" data-ed-act="undo" title="Desfazer (Ctrl+Z)" aria-label="Desfazer"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i></button>
+            <button type="button" class="sx-icon" data-ed-act="redo" title="Refazer (Ctrl+Y)" aria-label="Refazer"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i></button>
+            <span class="sx-sep" aria-hidden="true"></span>
+            <button type="button" class="sx-icon" data-ed-act="dup" data-sel title="Duplicar (Ctrl+D)" aria-label="Duplicar"><i class="fa-regular fa-clone" aria-hidden="true"></i></button>
+            <button type="button" class="sx-icon" data-ed-act="del" data-sel title="Apagar (Delete)" aria-label="Apagar"><i class="fa-regular fa-trash-can" aria-hidden="true"></i></button>
+            <button type="button" class="sx-icon" data-ed-act="front" data-sel title="Trazer para frente" aria-label="Trazer para frente"><i class="fa-solid fa-arrow-up" aria-hidden="true"></i></button>
+            <button type="button" class="sx-icon" data-ed-act="back" data-sel title="Mandar para trás" aria-label="Mandar para trás"><i class="fa-solid fa-arrow-down" aria-hidden="true"></i></button>
+            <button type="button" class="sx-icon" data-ed-act="group" data-sel title="Agrupar (Ctrl+G)" aria-label="Agrupar"><i class="fa-regular fa-object-group" aria-hidden="true"></i></button>
+            <button type="button" class="sx-icon" data-ed-act="ungroup" data-sel title="Desagrupar (Ctrl+Shift+G)" aria-label="Desagrupar"><i class="fa-regular fa-object-ungroup" aria-hidden="true"></i></button>
+            <span class="sx-sep" aria-hidden="true"></span>
+            <button type="button" class="sx-icon" id="ed-align-btn" data-sel aria-haspopup="true" aria-expanded="false" aria-controls="ed-align" title="Alinhar e distribuir"><i class="fa-solid fa-align-center" aria-hidden="true"></i><span class="sr-only">Alinhar e distribuir</span></button>
+          </div>
+          <div id="ed-align" class="sx-align-pop" role="group" aria-label="Alinhar e distribuir" hidden>
+              <button type="button" data-ed-act="al-l"><i class="fa-solid fa-align-left" aria-hidden="true"></i> Alinhar à esquerda</button>
+              <button type="button" data-ed-act="al-c"><i class="fa-solid fa-align-center" aria-hidden="true"></i> Centralizar na horizontal</button>
+              <button type="button" data-ed-act="al-r"><i class="fa-solid fa-align-right" aria-hidden="true"></i> Alinhar à direita</button>
+              <button type="button" data-ed-act="al-t"><i class="fa-solid fa-arrows-up-to-line" aria-hidden="true"></i> Alinhar em cima</button>
+              <button type="button" data-ed-act="al-m"><i class="fa-solid fa-grip-lines" aria-hidden="true"></i> Centralizar na vertical</button>
+              <button type="button" data-ed-act="al-b"><i class="fa-solid fa-arrows-down-to-line" aria-hidden="true"></i> Alinhar embaixo</button>
+              <button type="button" data-ed-act="di-h"><i class="fa-solid fa-arrows-left-right" aria-hidden="true"></i> Distribuir na horizontal</button>
+              <button type="button" data-ed-act="di-v"><i class="fa-solid fa-arrows-up-down" aria-hidden="true"></i> Distribuir na vertical</button>
+          </div>
           <div id="st-live" class="sx-live" hidden aria-live="polite"></div>
           <div class="sx-canvas">
             <canvas id="ed-canvas" width="1080" height="1350" aria-label="Arte em edição"></canvas>
@@ -422,8 +460,8 @@
             </div>
           </div>
           <div class="sx-strip">
-            <span class="sx-strip-label">Peças desta conversa</span>
-            <ul id="st-pieces" class="sx-pieces" aria-label="Peças desta conversa"></ul>
+            <span class="sx-strip-label">Peças e artes salvas</span>
+            <ul id="st-pieces" class="sx-pieces" aria-label="Peças desta conversa e artes salvas da marca"></ul>
           </div>
         </div>
 
@@ -492,6 +530,20 @@
           </div>
         </aside>
       </div>
+
+      <dialog id="dlg-font" class="wide" aria-labelledby="h-font">
+        <h2 id="h-font">Escolher fonte</h2>
+        <div class="font-tools">
+          <label for="font-q" class="sr-only">Buscar fonte</label>
+          <input id="font-q" type="search" placeholder="Buscar entre as fontes do Google" autocomplete="off">
+          <label for="font-cat" class="sr-only">Estilo</label>
+          <select id="font-cat"><option value="">Todos os estilos</option><option value="s">Sem serifa</option><option value="r">Com serifa</option><option value="d">Destaque</option><option value="h">Manuscrita</option><option value="m">Máquina de escrever</option></select>
+          <button id="font-up" class="soft" type="button"><i class="fa-solid fa-upload" aria-hidden="true"></i> Enviar fonte</button>
+          <input id="font-file" type="file" accept=".ttf,.otf,.woff,.woff2" hidden>
+        </div>
+        <div id="font-list" class="font-list"></div>
+        <div class="dlg-actions"><button id="font-close" class="soft" type="button">Fechar</button></div>
+      </dialog>
 
       <dialog id="dlg-brand" class="wide" aria-labelledby="h-brand">
         <h2 id="h-brand">Marca</h2>
@@ -1035,6 +1087,9 @@
 
   <datalist id="tag-list"></datalist>
   <div id="toast" role="status" aria-live="polite" hidden></div>
+  <script src="/vendor/fabric.min.js"></script>
+  <script src="/vendor/fabric-extensions.min.js"></script>
+  <script src="arte.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

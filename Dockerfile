@@ -12,16 +12,19 @@ ENV NODE_ENV=production \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     DATA_DIR=/app/data \
     PORT=3000 \
-    HEADLESS=true
+    HEADLESS=true \
+    U2NET_HOME=/opt/u2net
 
 WORKDIR /app
 
 # Estúdio: agentes Claude Code e Codex (rodam na pasta de cada marca), Python/Pillow para o logo original nas artes,
 # e o kit de vídeo: Remotion (com o navegador de render), narração edge-tts (grátis) e numpy para a trilha.
+# "Remover fundo" do editor: rembg com o modelo u2net (livre), já baixado na imagem. Não usar bria-rmbg (licença comercial).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 python3-pil python3-numpy python3-pip git ripgrep \
  && rm -rf /var/lib/apt/lists/* \
- && pip3 install --no-cache-dir --break-system-packages edge-tts \
+ && pip3 install --no-cache-dir --break-system-packages edge-tts "rembg[cpu]" \
+ && python3 -c "from rembg import new_session; new_session('u2net')" \
  && npm install -g @anthropic-ai/claude-code @openai/codex \
  && npm cache clean --force
 
@@ -33,6 +36,8 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY package.json package-lock.json ./
 COPY src ./src
 COPY public ./public
+COPY docs ./docs
+COPY scripts/sem-fundo.py ./scripts/
 
 RUN mkdir -p /app/data
 VOLUME ["/app/data"]

@@ -6,5 +6,6 @@ WORKDIR /app
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev \
+# --omit=optional: o fabric traz canvas/jsdom opcionais (só para rodar no Node); aqui ele roda no navegador.
+RUN npm ci --omit=dev --omit=optional \
  && rm -rf /root/.npm

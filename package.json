@@ -17,6 +17,7 @@
     "better-sqlite3": "^13.0.3",
     "cookie-parser": "^1.4.7",
     "express": "^4.22.3",
+    "fabric": "^7.4.0",
     "google-auth-library": "^11.1.0",
     "multer": "^2.4.0",
     "playwright": "^1.63.0",

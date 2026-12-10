@@ -20,6 +20,7 @@ const social = require('./social');
 const insights = require('./insights');
 const outreach = require('./outreach');
 const studio = require('./studio');
+const arte = require('./arte');
 const baseUrl = (req) => `${req.protocol}://${req.get('host')}`;
 outreach.start();
 
@@ -74,6 +75,9 @@ app.post('/mcp', (req, res, next) => (req.viaKey ? next() : res.status(401).json
 app.all('/mcp', (req, res) => res.status(405).set('Allow', 'POST').json({ error: 'Use POST' }));
 // no-cache: o navegador sempre confere se há versão nova (evita tela antiga após deploy).
 app.use(express.static(path.join(__dirname, '..', 'public'), { setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache') }));
+// Editor de artes: Fabric.js (MIT) servido do node_modules, sem CDN.
+app.get('/vendor/fabric.min.js', (req, res) => res.set('Cache-Control', 'no-cache').sendFile(arte.FABRIC_JS));
+app.get('/vendor/fabric-extensions.min.js', (req, res) => res.set('Cache-Control', 'no-cache').sendFile(arte.FABRIC_EXT_JS));
 
 const wrap = (fn) => (req, res) =>
   Promise.resolve(fn(req, res)).catch((err) => res.status(400).json({ error: err.message }));
@@ -745,6 +749,33 @@ app.delete('/api/studio/chats/:id', studioRoute((req) => studio.removeChat(req.u
 app.get('/api/studio/chats/:id', studioRoute((req) => studio.messages(req.user.id, req.params.id, req.query.after)));
 app.post('/api/studio/chats/:id/send', wrap(async (req, res) => res.json(await studio.sendMessage(req.user.id, req.params.id, { text: req.body?.text, mediaIds: ids(req.body?.media) }))));
 app.post('/api/studio/chats/:id/stop', studioRoute((req) => studio.stop(req.user.id, req.params.id)));
+// Artes em camadas (formato em docs/arte-em-camadas.md): o servidor desenha com o mesmo código do editor.
+const ARTE_TYPES = { png: 'image/png', jpg: 'image/jpeg', pdf: 'application/pdf' };
+async function sendArte(req, res, doc, name) {
+  const asked = String(req.query.formato || req.body?.formato || 'png').toLowerCase();
+  const f = ARTE_TYPES[asked] ? asked : 'png';
+  const buf = await arte.render(req.user.id, doc, f);
+  const file = `${String(name || 'arte').replace(/[^\p{L}\p{N} _-]+/gu, '').trim() || 'arte'}.${f}`;
+  res.type(ARTE_TYPES[f]).set('Content-Disposition', `attachment; filename="arte.${f}"; filename*=UTF-8''${encodeURIComponent(file)}`).send(buf);
+}
+app.get('/api/studio/artes', studioRoute((req) => ({ artes: arte.list(req.user.id, req.query.marca || req.query.brand) })));
+app.get('/api/studio/artes/:id', studioRoute((req) => arte.get(req.user.id, req.params.id)));
+app.post('/api/studio/artes', wrap(async (req, res) => res.json(await arte.save(req.user.id, { brand: req.body?.marca ?? req.body?.brand, nome: req.body?.nome, arte: req.body?.arte }))));
+app.put('/api/studio/artes/:id', wrap(async (req, res) => res.json(await arte.save(req.user.id, { id: req.params.id, nome: req.body?.nome, arte: req.body?.arte ?? arte.get(req.user.id, req.params.id).arte }))));
+app.delete('/api/studio/artes/:id', studioRoute((req) => arte.remove(req.user.id, req.params.id)));
+app.get('/api/studio/artes/:id/export', wrap(async (req, res) => { const a = arte.get(req.user.id, req.params.id); await sendArte(req, res, a.arte, a.nome); }));
+app.post('/api/studio/render', wrap(async (req, res) => sendArte(req, res, req.body?.arte, req.body?.nome)));
+// Fontes próprias do usuário (TTF, OTF, WOFF, WOFF2) e remover fundo de imagem.
+const fontUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 1 } });
+app.get('/api/studio/fonts', studioRoute((req) => ({ fontes: arte.fonts(req.user.id) })));
+app.post('/api/studio/fonts', (req, res, next) => fontUpload.single('file')(req, res, (err) => (err ? res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Fonte maior que 8 MB' : err.message }) : next())), studioRoute((req) => arte.addFont(req.user.id, req.file)));
+app.get('/api/studio/fonts/:file', (req, res) => {
+  const f = arte.fontFile(req.user.id, req.params.file);
+  if (!f) return res.status(404).end();
+  res.type(arte.FONT_EXT[path.extname(f).toLowerCase()]).sendFile(f);
+});
+app.delete('/api/studio/fonts/:file', studioRoute((req) => arte.removeFont(req.user.id, req.params.file)));
+app.post('/api/studio/remove-bg', wrap(async (req, res) => res.json(await arte.removeBg(req.user.id, req.body?.midia))));
 
 app.get('/api/history', (req, res) => res.json({ history: db.history(req.user.id) }));
 

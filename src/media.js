@@ -188,4 +188,4 @@ function renameFolder(userId, from, to) {
 
 const out = (m) => m && { id: m.id, name: m.name, folder: m.folder || '', kind: m.kind, mime: m.mime, size: m.size, created_at: m.created_at, url: `/api/media/${m.id}/file` };
 
-module.exports = { cleanFolder, move, folders, renameFolder, usage, rename, MAX_BYTES, ACCEPT, typeOf, addUploaded, addBuffer, addFromUrl, get, list, fullPath, findByRef, remove, out, userDir };
+module.exports = { cleanName, cleanFolder, move, folders, renameFolder, usage, rename, MAX_BYTES, ACCEPT, typeOf, addUploaded, addBuffer, addFromUrl, get, list, fullPath, findByRef, remove, out, userDir };

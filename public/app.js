@@ -2864,7 +2864,7 @@ $('ch-editor').addEventListener('submit', async (e) => {
 // ---- Estúdio: uma tela só. Ferramentas (esquerda), palco com a arte (centro) e o agente (direita) ----
 const st = {
   data: null, brandId: Number(localStorage.getItem('st-brand')) || null, engine: localStorage.getItem('st-engine') === 'codex' ? 'codex' : 'claude',
-  chats: [], chatId: null, chat: null, msgs: [], lastId: 0, poll: null, att: [], models: null, settings: false, piece: null,
+  chats: [], chatId: null, chat: null, msgs: [], lastId: 0, poll: null, att: [], models: null, settings: false, piece: null, artes: [],
 };
 const ENGINE_LABEL = { claude: 'Claude Code', codex: 'Codex' };
 const curBrand = () => st.data?.brands.find((b) => b.id === st.brandId) || null;
@@ -2881,7 +2881,7 @@ async function reloadStudio() {
   if (st.brandId) $('st-brand').value = st.brandId;
   $('st-asset-role').innerHTML = Object.entries(st.data.roles).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
   $('st-empty').hidden = !none;
-  edCv.hidden = none || !$('st-player').hidden;
+  edShow(!none && $('st-player').hidden);
   $('st-input').disabled = none;
   renderCreds();
   renderKit();
@@ -2893,13 +2893,18 @@ async function loadStudio(arg) {
   showSettings(arg === 'contas' || !st.data.creds.owner);
   if (st.brandId) await loadChats();
   else { st.chats = []; renderSessions(); openChat(null); }
-  edDraw();
+  await loadFontLists();
+  renderBrandKit();
+  loadArtes();
+  edFit();
+  edRefresh();
 }
 $('st-brand').onchange = () => {
   st.brandId = Number($('st-brand').value);
   localStorage.setItem('st-brand', st.brandId);
   st.chatId = null;
   renderKit();
+  loadArtes();
   loadChats();
 };
 async function newBrand() {
@@ -2919,6 +2924,7 @@ $('st-empty-new').onclick = newBrand;
 
 // Acervo à mão na esquerda: clicar põe no palco (o logo entra do arquivo original).
 function renderKit() {
+  renderBrandKit();
   const b = curBrand();
   $('st-kit').innerHTML = !b ? '' : b.assets.length
     ? b.assets.map((m) => `<button type="button" data-kit="${m.id}" title="Pôr na arte: ${esc(m.name)}"><img src="${esc(m.url)}" alt="${esc(m.name)}" loading="lazy"></button>`).join('')
@@ -3023,7 +3029,7 @@ async function pollChat(first = false) {
   renderPieces();
   // Peça nova aparece no palco na hora. Ao abrir a conversa, só se o editor estiver vazio.
   const fresh = r.messages.filter((m) => m.role === 'assistant').flatMap((m) => m.media);
-  if (fresh.length && (!first || !ed.layers.length)) showPiece(fresh[fresh.length - 1]);
+  if (fresh.length && (!first || (!cv.getObjects().length && !cv.zfFundo.imagem))) showPiece(fresh[fresh.length - 1]);
   if (r.chat.running && !$('view-estudio').hidden) st.poll = setTimeout(pollChat, 2000);
   if (finished || first) refreshChats();
 }
@@ -3077,11 +3083,14 @@ const pieces = () => {
 };
 function renderPieces() {
   const list = pieces();
-  $('st-pieces').innerHTML = list.length
+  $('st-pieces').innerHTML = (list.length || st.artes.length)
     ? list.map((m) => `<li><button type="button" data-piece="${m.id}" aria-current="${st.piece === m.id}" title="${esc(m.name)}">${m.kind === 'video' ? `<video src="${esc(m.url)}#t=0.5" muted preload="metadata"></video><i class="fa-solid fa-play" aria-hidden="true"></i>` : `<img src="${esc(m.url)}" alt="${esc(m.name)}" loading="lazy">`}</button></li>`).join('')
+      + st.artes.filter((a) => a.midia).map((a) => `<li><button type="button" data-arte="${a.id}" aria-current="${ed.arteId === a.id}" title="Editar: ${esc(a.nome)}" aria-label="Editar a arte ${esc(a.nome)}"><img src="${esc(a.midia.url)}" alt="" loading="lazy"><i class="fa-solid fa-pen sx-badge" aria-hidden="true"></i></button></li>`).join('')
     : '<li class="sx-strip-empty">As artes e os vídeos que o agente criar aparecem aqui e no palco.</li>';
 }
 $('st-pieces').onclick = (e) => {
+  const a = e.target.closest('[data-arte]');
+  if (a) return openArte(Number(a.dataset.arte));
   const b = e.target.closest('[data-piece]');
   const m = b && pieces().find((x) => x.id === Number(b.dataset.piece));
   if (m) showPiece(m);
@@ -3092,20 +3101,23 @@ async function showPiece(m) {
   if (m.kind === 'video') {
     $('st-video').src = m.url;
     $('st-player').hidden = false;
-    edCv.hidden = true;
+    edShow(false);
     return;
   }
+  const saved = st.artes.find((a) => a.midia?.id === m.id);
+  if (saved) return openArte(saved.id);
   closePlayer();
+  Object.assign(ed, { arteId: null, nome: '' }); // a peça vira o fundo de uma arte nova
   try {
     const img = await loadImg(m.url);
-    edFitTo(img.width, img.height);
+    await edFitTo(img.width, img.height);
   } catch { /* edAddImage avisa */ }
-  edAddImage(m, 'bg');
+  await edAddImage(m, 'bg');
 }
 function closePlayer() {
   $('st-video').pause();
   $('st-player').hidden = true;
-  edCv.hidden = !st.data?.brands.length;
+  edShow(!!st.data?.brands.length);
 }
 $('st-player-close').onclick = closePlayer;
 
@@ -3346,218 +3358,736 @@ $('st-codex-login').onclick = async () => {
   try { renderDevice(await send('/api/studio/codex-login', 'POST')); } catch (err) { toast(err.message, true); } finally { $('st-codex-login').disabled = false; }
 };
 
-// Editor de artes (camadas: fundo, imagens/logo e textos). O logo entra do arquivo original, nunca redesenhado.
-const ed = { w: 1080, h: 1350, bg: '#ffffff', layers: [], sel: -1, drag: null };
+// Editor de artes (Fabric.js). O formato das artes está em docs/arte-em-camadas.md e a conversão em public/arte.js,
+// o mesmo código que o servidor usa para desenhar. O logo entra do arquivo original, nunca redesenhado.
+const F = window.fabric;
 const edCv = $('ed-canvas');
-const edCtx = edCv.getContext('2d');
-edCv.tabIndex = 0;
-const ED_FONTS = ['Bricolage Grotesque', 'Atkinson Hyperlegible', 'Arial', 'Georgia', 'Impact'];
+const cv = new F.Canvas(edCv, { preserveObjectStacking: true, uniformScaling: true, backgroundColor: '#ffffff' });
+Object.assign(cv, { zfW: 1080, zfH: 1350, zfFundo: { cor: '#ffffff' } });
+const ed = { arteId: null, nome: '', undo: [], redo: [], last: JSON.stringify(Arte.save(cv)), clip: null, fonts: [], google: null };
+const edShow = (on) => { cv.wrapperEl.style.display = on ? '' : 'none'; };
 const loadImg = (url) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('Não consegui abrir a imagem')); i.src = url; });
-const edFont = (l) => `${l.weight} ${l.size}px "${l.font}"`;
-function edLines(l) {
-  edCtx.font = edFont(l);
-  const max = l.width * ed.w;
-  const lines = [];
-  for (const para of String(l.text).split('\n')) {
-    let cur = '';
-    for (const w of para.split(/\s+/)) {
-      const t = cur ? cur + ' ' + w : w;
-      if (cur && edCtx.measureText(t).width > max) { lines.push(cur); cur = w; } else cur = t;
-    }
-    lines.push(cur);
-  }
-  return lines;
+const edOpts = () => ({ src: Arte.mediaUrl, fonts: Object.fromEntries(ed.fonts.map((f) => [f.family, f.url])) });
+const isText = (o) => o?.type === 'textbox';
+const isImg = (o) => o?.zf?.tipo === 'imagem';
+const isSel = (o) => o instanceof F.ActiveSelection;
+
+// Guias inteligentes: encostam no centro e nas bordas da arte (retângulo invisível) e dos outros objetos.
+const edBoard = new F.Rect({ left: 540, top: 675, width: 1080, height: 1350 });
+const edGuides = new fabricExtensions.AligningGuidelines(cv, {
+  color: '#ff3d8b', margin: 8,
+  getObjectsByTarget: (t) => { const mine = isSel(t) ? t.getObjects() : [t]; return new Set([...cv.getObjects().filter((o) => o.visible && !mine.includes(o)), edBoard]); },
+});
+
+// A arte sempre inteira no palco: o canvas tem o tamanho da tela e o zoom faz caber.
+function edFit() {
+  const box = document.querySelector('.sx-canvas');
+  const cs = getComputedStyle(box);
+  const aw = box.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const ah = box.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+  if (aw <= 0 || ah <= 0) return;
+  const z = Math.min(aw / cv.zfW, ah / cv.zfH);
+  cv.setDimensions({ width: Math.floor(cv.zfW * z), height: Math.floor(cv.zfH * z) });
+  cv.setZoom(z);
+  edBoard.set({ left: cv.zfW / 2, top: cv.zfH / 2, width: cv.zfW, height: cv.zfH }).setCoords();
+  edGuides.margin = 6 / z;
+  cv.requestRenderAll();
 }
-function edBox(l) {
-  if (l.kind === 'img') { const h = l.w * l.img.height / l.img.width; return { x: l.x - l.w / 2, y: l.y - h / 2, w: l.w, h }; }
-  const lines = edLines(l);
-  const w = Math.max(...lines.map((t) => edCtx.measureText(t).width), 10);
-  const h = lines.length * l.size * 1.15;
-  const x = l.align === 'left' ? l.x : l.align === 'right' ? l.x - w : l.x - w / 2;
-  return { x, y: l.y - h / 2, w, h, lines };
+new ResizeObserver(() => edFit()).observe(document.querySelector('.sx-canvas'));
+
+// Desfazer/refazer: fotos do JSON da arte a cada mudança.
+function edCommit() {
+  if (cv.zfLoading) return;
+  const s = JSON.stringify(Arte.save(cv));
+  if (s === ed.last) return;
+  if (ed.last) ed.undo.push(ed.last);
+  if (ed.undo.length > 80) ed.undo.shift();
+  ed.redo = [];
+  ed.last = s;
+  edBar();
 }
-function edDraw(exporting = false) {
-  if (edCv.width !== ed.w || edCv.height !== ed.h) { edCv.width = ed.w; edCv.height = ed.h; }
-  const c = edCtx;
-  c.save();
-  c.fillStyle = ed.bg;
-  c.fillRect(0, 0, ed.w, ed.h);
-  for (const l of ed.layers) {
-    if (l.kind === 'bg') {
-      const s = Math.max(ed.w / l.img.width, ed.h / l.img.height);
-      c.drawImage(l.img, (ed.w - l.img.width * s) / 2, (ed.h - l.img.height * s) / 2, l.img.width * s, l.img.height * s);
-    } else if (l.kind === 'img') {
-      const b = edBox(l);
-      c.drawImage(l.img, b.x, b.y, b.w, b.h);
-    } else {
-      if (!document.fonts.check(edFont(l))) document.fonts.load(edFont(l)).then(() => edDraw());
-      const b = edBox(l);
-      if (l.box) { c.fillStyle = l.boxColor; const p = l.size * .35; c.fillRect(b.x - p, b.y - p, b.w + p * 2, b.h + p * 2); }
-      c.font = edFont(l);
-      c.fillStyle = l.color;
-      c.textAlign = l.align;
-      c.textBaseline = 'middle';
-      c.shadowColor = l.shadow ? 'rgba(0,0,0,.45)' : 'transparent';
-      c.shadowBlur = l.shadow ? l.size * .25 : 0;
-      c.shadowOffsetY = l.shadow ? l.size * .06 : 0;
-      b.lines.forEach((t, i) => c.fillText(t, l.x, b.y + l.size * 1.15 * (i + .5)));
-      c.shadowColor = 'transparent';
-    }
-  }
-  const s = ed.layers[ed.sel];
-  if (!exporting && s && s.kind !== 'bg') {
-    const b = edBox(s);
-    c.strokeStyle = '#4b44b8';
-    c.lineWidth = 4;
-    c.setLineDash([14, 10]);
-    c.strokeRect(b.x - 6, b.y - 6, b.w + 12, b.h + 12);
-  }
-  c.restore();
-  if (!exporting) edPanel();
+let edTimer;
+// Cada ação vira um passo (o que muda no mesmo instante, como agrupar, fica num passo só).
+const edSoon = (ms = 0) => { clearTimeout(edTimer); edTimer = setTimeout(edCommit, ms); };
+async function edHistory(from, to) {
+  clearTimeout(edTimer);
+  edCommit();
+  if (!from.length) return;
+  to.push(ed.last);
+  ed.last = from.pop();
+  await edLoad(JSON.parse(ed.last), true);
 }
-const layerName = (l) => (l.kind === 'bg' ? `Fundo: ${l.name}` : l.kind === 'img' ? l.name : `Texto: ${String(l.text).split('\n')[0].slice(0, 30)}`);
-let edPanelSel = null;
-function edPanel() {
-  $('ed-layers').innerHTML = ed.layers.map((l, i) => [i, l]).reverse().map(([i, l]) => `<li><button type="button" class="layer" data-layer="${i}" aria-current="${i === ed.sel}">${esc(layerName(l))}</button></li>`).join('') || '<li class="empty-line">Comece por uma imagem de fundo ou uma cor.</li>';
-  const l = ed.layers[ed.sel];
-  if (l === edPanelSel) return; // não redesenha os campos enquanto a pessoa digita
-  edPanelSel = l;
-  if (!l) { $('ed-props').innerHTML = ''; return; }
-  const order = `<div class="dlg-actions"><button type="button" class="soft" data-ed-act="up">Para frente</button><button type="button" class="soft" data-ed-act="down">Para trás</button>${l.kind === 'bg' ? '' : '<button type="button" class="soft" data-ed-act="center">Centralizar</button>'}<button type="button" class="quiet danger" data-ed-act="del">Remover</button></div>`;
-  if (l.kind === 'bg') { $('ed-props').innerHTML = `<p class="note">O fundo cobre a arte inteira.</p>${order}`; return; }
-  if (l.kind === 'img') {
-    $('ed-props').innerHTML = `<label for="ep-w">Tamanho</label><input id="ep-w" type="range" min="40" max="${ed.w * 2}" value="${Math.round(l.w)}" data-prop="w">${order}`;
-    return;
-  }
-  const opts = (list, cur) => list.map(([v, t]) => `<option value="${esc(v)}"${String(v) === String(cur) ? ' selected' : ''}>${esc(t)}</option>`).join('');
-  $('ed-props').innerHTML = `<label for="ep-t">Texto</label><textarea id="ep-t" rows="3" data-prop="text">${esc(l.text)}</textarea>
-    <div class="row"><div><label for="ep-f">Fonte</label><select id="ep-f" data-prop="font">${opts(ED_FONTS.map((f) => [f, f]), l.font)}</select></div>
-    <div><label for="ep-wt">Peso</label><select id="ep-wt" data-prop="weight">${opts([['400', 'Normal'], ['700', 'Negrito'], ['800', 'Extra']], l.weight)}</select></div></div>
-    <label for="ep-s">Tamanho da letra</label><input id="ep-s" type="range" min="16" max="260" value="${l.size}" data-prop="size">
-    <label for="ep-wd">Largura da caixa</label><input id="ep-wd" type="range" min="20" max="100" value="${Math.round(l.width * 100)}" data-prop="width">
-    <div class="row"><div><label for="ep-c">Cor</label><input id="ep-c" type="color" value="${l.color}" data-prop="color"></div>
-    <div><label for="ep-al">Alinhar</label><select id="ep-al" data-prop="align">${opts([['left', 'Esquerda'], ['center', 'Centro'], ['right', 'Direita']], l.align)}</select></div></div>
-    <label class="check"><input type="checkbox" data-prop="shadow"${l.shadow ? ' checked' : ''}> Sombra</label>
-    <div class="row"><label class="check"><input type="checkbox" data-prop="box"${l.box ? ' checked' : ''}> Faixa atrás do texto</label><div><label for="ep-bc" class="sr-only">Cor da faixa</label><input id="ep-bc" type="color" value="${l.boxColor}" data-prop="boxColor"></div></div>${order}`;
+async function edLoad(doc, keepHistory = false) {
+  try { await Arte.load(cv, doc, edOpts()); } catch (err) { toast(err.message, true); return false; }
+  edSizeSelect(cv.zfW, cv.zfH);
+  edFit();
+  if (!keepHistory) Object.assign(ed, { undo: [], redo: [], last: JSON.stringify(Arte.save(cv)) });
+  edRefresh();
+  return true;
 }
-$('ed-props').oninput = (e) => {
-  const el = e.target.closest('[data-prop]');
-  const l = ed.layers[ed.sel];
-  if (!el || !l) return;
-  const k = el.dataset.prop;
-  l[k] = el.type === 'checkbox' ? el.checked : ['w', 'size'].includes(k) ? Number(el.value) : k === 'width' ? Number(el.value) / 100 : el.value;
-  edDraw();
+function edRefresh() { edLayers(); edPanel(); edBar(); }
+function edBar() {
+  const has = cv.getActiveObjects().length > 0;
+  document.querySelectorAll('.sx-toolbar [data-sel]').forEach((b) => (b.disabled = !has));
+  document.querySelector('[data-ed-act=undo]').disabled = !ed.undo.length;
+  document.querySelector('[data-ed-act=redo]').disabled = !ed.redo.length;
+}
+
+cv.on('object:modified', (e) => { edBake(e.target); edLayers(); edSoon(); });
+cv.on('object:added', () => { if (!cv.zfLoading) { edLayers(); edSoon(); } });
+cv.on('object:removed', () => { if (!cv.zfLoading) { edLayers(); edSoon(); } });
+['selection:created', 'selection:updated', 'selection:cleared'].forEach((ev) => cv.on(ev, () => { if (!cv.zfLoading) edRefresh(); }));
+cv.on('text:changed', (e) => { if ($('ep-text') && document.activeElement !== $('ep-text')) $('ep-text').value = e.target.text; edLayers(); });
+cv.on('text:editing:exited', edSoon);
+// Ao soltar, o tamanho vira medida de verdade (cantos redondos não deformam; texto muda o tamanho da letra).
+function edBake(o) {
+  if (!o || isSel(o) || (o.scaleX === 1 && o.scaleY === 1)) return;
+  const t = o.zf?.tipo;
+  if (isText(o)) o.set({ fontSize: Math.round(o.fontSize * o.scaleY), width: o.width * o.scaleX, scaleX: 1, scaleY: 1 });
+  else if (t === 'retangulo' || t === 'linha') o.set({ width: o.width * o.scaleX, height: o.height * o.scaleY, scaleX: 1, scaleY: 1 });
+  else if (t === 'elipse') o.set({ rx: o.rx * o.scaleX, ry: o.ry * o.scaleY, scaleX: 1, scaleY: 1 });
+  else if (isImg(o) && o.zf.mascara === 'cantos') Arte.applyMask(o);
+  o.setCoords();
+}
+
+// ---- Camadas: ordem (arrastar), esconder, travar, renomear ----
+const TIPO_NOME = { texto: 'Texto', imagem: 'Imagem', retangulo: 'Retângulo', elipse: 'Círculo', linha: 'Linha', seta: 'Seta', estrela: 'Estrela', poligono: 'Polígono', selo: 'Selo', grupo: 'Grupo' };
+const TIPO_ICON = { texto: 'fa-font', imagem: 'fa-image', grupo: 'fa-object-group' };
+const layerName = (o) => o.zf?.nome || (isText(o) ? `Texto: ${String(o.text).split('\n')[0].slice(0, 30)}` : TIPO_NOME[o.zf?.tipo] || 'Camada');
+function edLayers() {
+  const act = cv.getActiveObjects();
+  const objs = cv.getObjects();
+  const f = cv.zfFundo || {};
+  $('ed-layers').innerHTML = objs.map((o, i) => [o, i]).reverse().map(([o, i]) => {
+    const n = esc(layerName(o));
+    const on = act.includes(o);
+    return `<li draggable="true" data-i="${i}"${on ? ' class="on"' : ''}><button type="button" class="sx-icon" data-lay="eye" aria-pressed="${!o.visible}" aria-label="${o.visible ? 'Esconder' : 'Mostrar'} ${n}" title="${o.visible ? 'Esconder' : 'Mostrar'}"><i class="fa-regular ${o.visible ? 'fa-eye' : 'fa-eye-slash'}" aria-hidden="true"></i></button><button type="button" class="layer" data-lay="sel" aria-current="${on}" title="Clique para selecionar; F2 renomeia"><i class="fa-solid ${TIPO_ICON[o.zf?.tipo] || 'fa-shapes'}" aria-hidden="true"></i> ${n}</button><button type="button" class="sx-icon" data-lay="lock" aria-pressed="${!!o.zf?.travada}" aria-label="${o.zf?.travada ? 'Destravar' : 'Travar'} ${n}" title="${o.zf?.travada ? 'Destravar' : 'Travar'}"><i class="fa-solid ${o.zf?.travada ? 'fa-lock' : 'fa-lock-open'}" aria-hidden="true"></i></button></li>`;
+  }).join('') + `<li class="ed-fundo"><button type="button" class="layer" data-lay="fundo" aria-current="${!act.length}"><i class="fa-solid fa-fill-drip" aria-hidden="true"></i> Fundo${f.imagem ? ': imagem' : f.degrade ? ': degradê' : ''}</button></li>`;
+}
+const layerAt = (el) => cv.getObjects()[Number(el.closest('[data-i]')?.dataset.i)];
+$('ed-layers').onclick = (e) => {
+  const b = e.target.closest('[data-lay]');
+  if (!b) return;
+  const o = layerAt(b);
+  const k = b.dataset.lay;
+  if (k === 'fundo') { cv.discardActiveObject(); cv.requestRenderAll(); return edRefresh(); }
+  if (!o) return;
+  if (k === 'sel') return edSelect([o]);
+  if (k === 'eye') { o.visible = !o.visible; if (!o.visible) cv.discardActiveObject(); }
+  if (k === 'lock') Arte.lock(o, !o.zf?.travada);
+  cv.requestRenderAll();
+  edRefresh();
+  edSoon();
 };
-$('ed-props').onclick = (e) => {
-  const b = e.target.closest('[data-ed-act]');
-  const i = ed.sel;
-  if (!b || i < 0) return;
-  const L = ed.layers;
-  const a = b.dataset.edAct;
-  if (a === 'del') { L.splice(i, 1); ed.sel = -1; }
-  if (a === 'up' && i < L.length - 1) { [L[i], L[i + 1]] = [L[i + 1], L[i]]; ed.sel = i + 1; }
-  if (a === 'down' && i > 0) { [L[i], L[i - 1]] = [L[i - 1], L[i]]; ed.sel = i - 1; }
-  if (a === 'center') L[i].x = ed.w / 2;
-  edPanelSel = null;
-  edDraw();
+$('ed-layers').ondblclick = (e) => { const o = e.target.closest('[data-lay=sel]') && layerAt(e.target); if (o) edRename(o); };
+$('ed-layers').onkeydown = (e) => { const o = e.key === 'F2' && e.target.closest('[data-lay=sel]') && layerAt(e.target); if (o) { e.preventDefault(); edRename(o); } };
+$('ed-layers').ondragstart = (e) => { const li = e.target.closest('[data-i]'); if (li) e.dataTransfer.setData('text/plain', li.dataset.i); };
+$('ed-layers').ondragover = (e) => { if (e.target.closest('[data-i]')) e.preventDefault(); };
+$('ed-layers').ondrop = (e) => {
+  const li = e.target.closest('[data-i]');
+  const from = cv.getObjects()[Number(e.dataTransfer.getData('text/plain'))];
+  if (!li || !from) return;
+  e.preventDefault();
+  cv.moveObjectTo(from, Number(li.dataset.i));
+  cv.requestRenderAll();
+  edLayers();
+  edSoon();
 };
-$('ed-layers').onclick = (e) => { const b = e.target.closest('[data-layer]'); if (b) { ed.sel = Number(b.dataset.layer); edDraw(); } };
-async function edAddImage(m, kind) {
+async function edRename(o = cv.getActiveObject()) {
+  if (!o || isSel(o)) return;
+  const r = await ask('Renomear camada', `<label for="ask-layer">Nome</label><input id="ask-layer" name="name" type="text" maxlength="80" value="${esc(layerName(o))}">`, 'Renomear');
+  if (!r) return;
+  o.zf.nome = r.name.trim().slice(0, 80);
+  edLayers();
+  edSoon();
+}
+$('ed-rename').onclick = () => edRename();
+
+// ---- Seleção e ações da barra ----
+function edSelect(objs) {
+  cv.discardActiveObject();
+  if (objs.length) cv.setActiveObject(objs.length === 1 ? objs[0] : new F.ActiveSelection(objs, { canvas: cv }));
+  cv.requestRenderAll();
+  edRefresh();
+}
+async function edAdd(l) {
   closePlayer();
   try {
-    const img = await loadImg(m.url);
-    if (kind === 'bg') {
-      ed.layers = ed.layers.filter((l) => l.kind !== 'bg');
-      ed.layers.unshift({ kind: 'bg', name: m.name, img });
-      ed.sel = 0;
-    } else {
-      ed.layers.push({ kind: 'img', name: m.name, img, x: ed.w / 2, y: kind === 'logo' ? ed.h * .1 : ed.h / 2, w: Math.min(img.width, ed.w * (kind === 'logo' ? .3 : .6)) });
-      ed.sel = ed.layers.length - 1;
-    }
-    edDraw();
+    const o = await Arte.make(l, edOpts());
+    cv.add(o);
+    edSelect([o]);
+    return o;
   } catch (err) { toast(err.message, true); }
 }
-$('ed-add-bg').onclick = async () => { const [m] = await pickLibrary((x) => x.kind === 'image'); if (m) edAddImage(m, 'bg'); };
-$('ed-add-img').onclick = async () => (await pickLibrary((x) => x.kind === 'image')).forEach((m) => edAddImage(m, 'img'));
+const shiftLayer = (l, d) => { if (l.tipo === 'grupo') l.camadas.forEach((c) => shiftLayer(c, d)); else { l.x += d; l.y += d; } };
+async function edPaste(layers, d = 24) {
+  const made = [];
+  try {
+    for (const l of layers) { const c = JSON.parse(JSON.stringify(l)); shiftLayer(c, d); made.push(await Arte.make(c, edOpts())); }
+  } catch (err) { return toast(err.message, true); }
+  cv.add(...made);
+  edSelect(made);
+}
+const edCopy = () => cv.getActiveObjects().map(Arte.toLayer);
+async function edReplace(o, l) {
+  const n = await Arte.make(l, edOpts());
+  const i = cv.getObjects().indexOf(o);
+  cv.discardActiveObject();
+  cv.remove(o);
+  cv.insertAt(i, n);
+  edSelect([n]);
+}
+function edGroup() {
+  const objs = cv.getActiveObjects();
+  if (objs.length < 2) return toast('Selecione 2 ou mais camadas (Shift + clique) para agrupar', true);
+  const all = cv.getObjects();
+  objs.sort((a, b) => all.indexOf(a) - all.indexOf(b));
+  const at = all.indexOf(objs[0]);
+  cv.discardActiveObject();
+  cv.remove(...objs);
+  const g = new F.Group(objs);
+  g.zf = { tipo: 'grupo', nome: '' };
+  cv.insertAt(at, g);
+  edSelect([g]);
+}
+async function edUngroup() {
+  const g = cv.getActiveObject();
+  if (g?.type !== 'group' || isSel(g)) return toast('Selecione um grupo para desagrupar', true);
+  const kids = [];
+  for (const l of Arte.toLayer(g).camadas) kids.push(await Arte.make(l, edOpts()));
+  const at = cv.getObjects().indexOf(g);
+  cv.discardActiveObject();
+  cv.remove(g);
+  cv.insertAt(at, ...kids);
+  edSelect(kids);
+}
+function edDelete() {
+  const objs = cv.getActiveObjects();
+  if (!objs.length) return;
+  cv.discardActiveObject();
+  cv.remove(...objs);
+  edRefresh();
+}
+// Alinhar: uma camada alinha na arte; várias, entre si.
+function edAlign(how) {
+  const objs = cv.getActiveObjects();
+  if (!objs.length) return;
+  cv.discardActiveObject();
+  const rs = objs.map((o) => o.getBoundingRect());
+  const a = objs.length > 1
+    ? (() => { const l = Math.min(...rs.map((r) => r.left)); const t = Math.min(...rs.map((r) => r.top)); return { left: l, top: t, width: Math.max(...rs.map((r) => r.left + r.width)) - l, height: Math.max(...rs.map((r) => r.top + r.height)) - t }; })()
+    : { left: 0, top: 0, width: cv.zfW, height: cv.zfH };
+  objs.forEach((o, i) => {
+    const r = rs[i];
+    const dx = { l: a.left - r.left, c: a.left + a.width / 2 - (r.left + r.width / 2), r: a.left + a.width - (r.left + r.width) }[how] || 0;
+    const dy = { t: a.top - r.top, m: a.top + a.height / 2 - (r.top + r.height / 2), b: a.top + a.height - (r.top + r.height) }[how] || 0;
+    o.set({ left: o.left + dx, top: o.top + dy }).setCoords();
+  });
+  edSelect(objs);
+  edSoon();
+}
+function edDistribute(axis) {
+  const objs = cv.getActiveObjects();
+  if (objs.length < 3) return toast('Selecione 3 ou mais camadas para distribuir', true);
+  cv.discardActiveObject();
+  const [p, s] = axis === 'h' ? ['left', 'width'] : ['top', 'height'];
+  const items = objs.map((o) => ({ o, r: o.getBoundingRect() })).sort((a, b) => a.r[p] - b.r[p]);
+  const first = items[0].r;
+  const last = items[items.length - 1].r;
+  const gap = (last[p] + last[s] - first[p] - items.reduce((t, x) => t + x.r[s], 0)) / (items.length - 1);
+  let at = first[p] + first[s] + gap;
+  for (const x of items.slice(1, -1)) { x.o.set(p, x.o[p] + at - x.r[p]).setCoords(); at += x.r[s] + gap; }
+  edSelect(objs);
+  edSoon();
+}
+function toggleAlign(open = $('ed-align').hidden) {
+  $('ed-align').hidden = !open;
+  $('ed-align-btn').setAttribute('aria-expanded', String(open));
+  if (open) $('ed-align').querySelector('button').focus();
+}
+$('ed-align-btn').onclick = (e) => { e.stopPropagation(); toggleAlign(); };
+$('ed-align').onkeydown = (e) => { if (e.key === 'Escape') { toggleAlign(false); $('ed-align-btn').focus(); } };
+document.addEventListener('click', (e) => { if (!$('ed-align').hidden && !e.target.closest('#ed-align')) toggleAlign(false); });
+$('ed-align').onclick = document.querySelector('.sx-toolbar').onclick = (e) => {
+  const a = e.target.closest('[data-ed-act]')?.dataset.edAct;
+  if (!a) return;
+  if (!$('ed-align').hidden) toggleAlign(false);
+  const o = cv.getActiveObject();
+  if (a === 'undo') return edHistory(ed.undo, ed.redo);
+  if (a === 'redo') return edHistory(ed.redo, ed.undo);
+  if (a === 'dup') return edPaste(edCopy());
+  if (a === 'del') return edDelete();
+  if (a === 'group') return edGroup();
+  if (a === 'ungroup') return edUngroup();
+  if (a.startsWith('al-')) return edAlign(a.slice(3));
+  if (a.startsWith('di-')) return edDistribute(a.slice(3));
+  if (!o) return;
+  if (a === 'front') cv.bringObjectForward(o);
+  if (a === 'back') cv.sendObjectBackwards(o);
+  cv.requestRenderAll();
+  edLayers();
+  edSoon();
+};
+// Atalhos: só fora de campos de texto e fora da conversa com o agente.
+document.addEventListener('keydown', (e) => {
+  if ($('view-estudio').hidden || document.querySelector('dialog[open]') || e.target.closest('input, textarea, select, [contenteditable], .sx-agent')) return;
+  const o = cv.getActiveObject();
+  if (o?.isEditing) return;
+  const k = e.key.toLowerCase();
+  const mod = e.ctrlKey || e.metaKey;
+  const run = (fn) => { e.preventDefault(); fn(); };
+  if (mod && k === 'z') return run(() => (e.shiftKey ? edHistory(ed.redo, ed.undo) : edHistory(ed.undo, ed.redo)));
+  if (mod && k === 'y') return run(() => edHistory(ed.redo, ed.undo));
+  if (mod && k === 'v' && ed.clip) return run(() => edPaste(ed.clip));
+  if (!o) return;
+  if (mod && k === 'c') return run(() => { ed.clip = edCopy(); toast('Copiado. Ctrl+V cola.'); });
+  if (mod && k === 'd') return run(() => edPaste(edCopy()));
+  if (mod && k === 'g') return run(() => (e.shiftKey ? edUngroup() : edGroup()));
+  if (k === 'delete' || k === 'backspace') return run(edDelete);
+  const d = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[k];
+  if (d && !o.zf?.travada) {
+    run(() => {
+      const step = e.shiftKey ? 10 : 1;
+      o.set({ left: o.left + d[0] * step, top: o.top + d[1] * step }).setCoords();
+      cv.requestRenderAll();
+      edSoon(500);
+    });
+  }
+});
+
+// ---- Painel de propriedades (muda conforme o que está selecionado) ----
+const hex = (c) => { try { return '#' + new F.Color(c || '#000000').toHex().slice(0, 6).toLowerCase(); } catch { return '#000000'; } };
+const opts = (list, cur) => list.map(([v, t]) => `<option value="${esc(v)}"${String(v) === String(cur) ? ' selected' : ''}>${esc(t)}</option>`).join('');
+const rng = (k, label, v, min, max, step = 1) => `<div class="ep-rng"><label for="ep-${k}">${label}</label><input id="ep-${k}" type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${v}"></div>`;
+const clr = (k, label, v) => `<input id="ep-${k}" type="color" data-k="${k}" value="${hex(v)}" aria-label="${label}" title="${label}">`;
+const chk = (k, label, on) => `<label class="check"><input type="checkbox" id="ep-${k}" data-k="${k}"${on ? ' checked' : ''}> ${label}</label>`;
+const isGrad = (v) => v && typeof v === 'object';
+// Cor sólida ou degradê (com 2 ou mais cores e ângulo). p = "f" (preenchimento) ou "b" (fundo).
+function fillUi(p, v, label) {
+  const g = isGrad(v) ? v : null;
+  const kind = g ? (g.tipo === 'radial' ? 'radial' : 'linear') : 'solida';
+  let h = `<label for="ep-${p}kind">${label}</label><div class="ep-line ep-tight"><select id="ep-${p}kind" data-k="${p}kind">${opts([['solida', 'Cor sólida'], ['linear', 'Degradê'], ['radial', 'Degradê redondo']], kind)}</select>${g ? '' : clr(p + 'c', label + ': cor', v)}</div>`;
+  if (g) {
+    if (kind === 'linear') h += rng(p + 'ang', 'Ângulo do degradê', g.angulo ?? 180, 0, 360);
+    h += g.cores.map((c, i) => `<div class="ep-stop">${clr(`${p}stop${i}`, `Cor ${i + 1} do degradê`, c.cor)}<input type="range" id="ep-${p}pos${i}" data-k="${p}pos${i}" min="0" max="100" value="${Math.round(c.pos * 100)}" aria-label="Posição da cor ${i + 1}">${g.cores.length > 2 ? `<button type="button" class="sx-icon" data-act="${p}rm" data-i="${i}" aria-label="Tirar a cor ${i + 1}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>` : ''}</div>`).join('');
+    h += `<button type="button" class="quiet ep-add" data-act="${p}add"><i class="fa-solid fa-plus" aria-hidden="true"></i> Cor no degradê</button>`;
+  }
+  return h;
+}
+function readFill(p, prev) {
+  const q = (k) => $('ep-' + p + k);
+  const kind = q('kind').value;
+  if (kind === 'solida') return q('c')?.value || (isGrad(prev) ? prev.cores[0].cor : prev) || '#000000';
+  const cores = isGrad(prev) && prev.cores.length ? prev.cores.map((c, i) => ({ pos: Number(q('pos' + i)?.value ?? c.pos * 100) / 100, cor: q('stop' + i)?.value || c.cor })) : [{ pos: 0, cor: hex(prev) }, { pos: 1, cor: hex(prev) === '#4b44b8' ? '#ffc93c' : '#4b44b8' }];
+  return { tipo: kind, ...(kind === 'linear' ? { angulo: Number(q('ang')?.value ?? 180) } : {}), cores };
+}
+const fundoFill = () => cv.zfFundo.degrade || cv.zfFundo.cor || '#ffffff';
+async function edSetFundo(f) {
+  try { await Arte.setFundo(cv, f, edOpts()); } catch (err) { toast(err.message, true); }
+  cv.requestRenderAll();
+  edLayers();
+  edSoon();
+}
+const shadowUi = (o) => {
+  const s = o.shadow;
+  return chk('sh', 'Sombra', !!s) + (s ? `<div class="ep-line">${clr('shc', 'Cor da sombra', s.color)}${rng('shb', 'Desfoque', s.blur, 0, 120)}</div><div class="ep-line">${rng('shx', 'Para o lado', s.offsetX, -80, 80)}${rng('shy', 'Para baixo', s.offsetY, -80, 80)}</div>` : '');
+};
+function edPanel() {
+  const o = cv.getActiveObject();
+  const box = $('ed-props');
+  $('ed-rename').hidden = !o || isSel(o);
+  if (!o) {
+    const f = cv.zfFundo || {};
+    $('ed-props-h').textContent = 'Fundo';
+    box.innerHTML = fillUi('b', fundoFill(), 'Cor do fundo')
+      + `<div class="ep-btns"><button type="button" class="soft" data-act="bgimg"><i class="fa-solid fa-image" aria-hidden="true"></i> ${f.imagem ? 'Trocar imagem' : 'Imagem de fundo'}</button>${f.imagem ? '<button type="button" class="quiet danger" data-act="bgoff">Tirar imagem</button>' : ''}</div>
+      <p class="note">Clique numa camada da arte para editar. Arraste para mover; Shift + clique seleciona várias.</p>`;
+    return;
+  }
+  if (isSel(o)) {
+    $('ed-props-h').textContent = `${o.getObjects().length} camadas`;
+    box.innerHTML = rng('op', 'Transparência', Math.round(o.opacity * 100), 0, 100) + '<p class="note">Use a barra em cima da arte para alinhar, distribuir ou agrupar.</p>';
+    return;
+  }
+  const t = o.zf?.tipo;
+  $('ed-props-h').textContent = TIPO_NOME[t] || 'Camada';
+  let h = '';
+  if (isText(o)) {
+    const w = (ed.google?.find((f) => f[0] === o.fontFamily)?.[2] || '400,700').split(',').filter((x) => !x.endsWith('i'));
+    h += `<label for="ep-text">Texto</label><textarea id="ep-text" data-k="text" rows="3">${esc(o.text)}</textarea>
+      <button type="button" id="ep-font" class="ep-font" data-act="font" aria-label="Fonte: ${esc(o.fontFamily)}. Trocar"><span style="font-family:'${esc(o.fontFamily).replace(/'/g, '')}'">${esc(o.fontFamily)}</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button>
+      <div class="ep-line"><div><label for="ep-size">Tamanho</label><input id="ep-size" type="number" data-k="size" min="4" max="1000" value="${Math.round(o.fontSize)}"></div>
+      <div><label for="ep-weight">Peso</label><select id="ep-weight" data-k="weight">${opts(w.map((x) => [x, { 100: 'Fininha', 200: 'Extra leve', 300: 'Leve', 400: 'Normal', 500: 'Média', 600: 'Seminegrito', 700: 'Negrito', 800: 'Extra negrito', 900: 'Preta' }[x] || x]), String(o.fontWeight))}</select></div></div>
+      <div class="ep-line">${chk('italic', 'Itálico', o.fontStyle === 'italic')}${chk('under', 'Sublinhado', o.underline)}<button type="button" class="soft" data-act="upper" title="Alternar maiúsculas e minúsculas">Aa → AA</button></div>
+      <label for="ep-align">Alinhar</label><div class="ep-line ep-tight"><select id="ep-align" data-k="align">${opts([['left', 'Esquerda'], ['center', 'Centro'], ['right', 'Direita'], ['justify', 'Justificado']], o.textAlign)}</select></div>
+      ${fillUi('f', o.zf.cor ?? o.fill, 'Cor do texto')}
+      ${chk('st', 'Contorno', !!(o.stroke && o.strokeWidth))}${o.stroke && o.strokeWidth ? `<div class="ep-line">${clr('stc', 'Cor do contorno', o.stroke)}${rng('stw', 'Espessura', o.strokeWidth, 1, 40)}</div>` : ''}
+      ${chk('hl', 'Fundo atrás do texto', !!o.textBackgroundColor)}${o.textBackgroundColor ? `<div class="ep-line">${clr('hlc', 'Cor do fundo do texto', o.textBackgroundColor)}</div>` : ''}
+      ${rng('cs', 'Espaço entre letras', o.charSpacing, -200, 800, 10)}${rng('lh', 'Espaço entre linhas', o.lineHeight, 0.6, 3, 0.02)}`;
+  } else if (isImg(o)) {
+    const z = o.zf;
+    const f = z.filtros || {};
+    const el = o.getOriginalSize();
+    const pc = (v, of) => Math.round((v / of) * 100);
+    h += `<div class="ep-sub">Recortar</div>
+      <div class="ep-line">${rng('cl', 'Esquerda', pc(o.cropX, el.width), 0, 90)}${rng('cr', 'Direita', pc(el.width - o.cropX - o.width, el.width), 0, 90)}</div>
+      <div class="ep-line">${rng('ct', 'Em cima', pc(o.cropY, el.height), 0, 90)}${rng('cb', 'Embaixo', pc(el.height - o.cropY - o.height, el.height), 0, 90)}</div>
+      <label for="ep-mask">Formato da imagem</label><div class="ep-line ep-tight"><select id="ep-mask" data-k="mask">${opts([['', 'Normal'], ['circulo', 'Círculo'], ['cantos', 'Cantos redondos'], ['estrela', 'Estrela'], ['poligono', 'Hexágono'], ['selo', 'Selo']], z.mascara || '')}</select></div>
+      ${z.mascara === 'cantos' ? rng('radius', 'Arredondar cantos', z.raio ?? 40, 0, 400) : ''}
+      <div class="ep-sub">Ajustes</div>
+      ${rng('fb', 'Brilho', Math.round((f.brilho || 0) * 100), -100, 100)}${rng('fc', 'Contraste', Math.round((f.contraste || 0) * 100), -100, 100)}
+      ${rng('fs', 'Saturação', Math.round((f.saturacao || 0) * 100), -100, 100)}${rng('fd', 'Desfoque', Math.round((f.desfoque || 0) * 100), 0, 100)}
+      <div class="ep-line">${chk('pb', 'Preto e branco', !!f.pb)}${chk('tint', 'Tingir', !!f.tinta)}${f.tinta ? clr('tintc', 'Cor da tinta', f.tinta.cor) : ''}</div>
+      ${f.tinta ? rng('tinta', 'Força da tinta', Math.round((f.tinta.forca ?? 0.5) * 100), 5, 100) : ''}
+      <div class="ep-btns"><button type="button" class="soft" data-act="flipx"><i class="fa-solid fa-left-right" aria-hidden="true"></i> Espelhar</button><button type="button" class="soft" data-act="flipy"><i class="fa-solid fa-up-down" aria-hidden="true"></i> Virar</button>
+      <button type="button" class="soft" data-act="rmbg"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Remover fundo</button></div>`;
+  } else if (t !== 'grupo') {
+    h += fillUi('f', o.zf.cor ?? o.fill, 'Cor');
+    h += chk('bd', 'Borda', !!(o.stroke && o.strokeWidth)) + (o.stroke && o.strokeWidth ? `<div class="ep-line">${clr('bdc', 'Cor da borda', o.stroke)}${rng('bdw', 'Espessura', o.strokeWidth, 1, 60)}</div>` : '');
+    if (t === 'retangulo') h += rng('rx', 'Arredondar cantos', Math.round(o.rx || 0), 0, Math.round(Math.min(o.width, o.height) / 2));
+    if (t === 'estrela' || t === 'selo') h += rng('pts', 'Pontas', o.zf.pontas ?? (t === 'selo' ? 20 : 5), 3, t === 'selo' ? 48 : 16) + rng('inner', 'Profundidade das pontas', Math.round((o.zf.interno ?? (t === 'selo' ? 0.84 : 0.45)) * 100), 10, 95);
+    if (t === 'poligono') h += rng('sides', 'Lados', o.zf.lados ?? 6, 3, 16);
+  }
+  h += rng('op', 'Transparência', Math.round(o.opacity * 100), 0, 100) + shadowUi(o);
+  box.innerHTML = h;
+}
+
+// Cada campo do painel muda o objeto na hora; "change" grava no desfazer.
+async function edSet(k, el) {
+  const o = cv.getActiveObject();
+  const v = el.type === 'checkbox' ? el.checked : el.value;
+  const num = Number(v);
+  if (/^b(kind|c|ang|stop\d+|pos\d+)$/.test(k)) {
+    const fill = readFill('b', fundoFill());
+    return edSetFundo({ ...(isGrad(fill) ? { degrade: fill } : { cor: fill }), ...(cv.zfFundo.imagem ? { imagem: cv.zfFundo.imagem } : {}) });
+  }
+  if (!o) return;
+  const z = o.zf || (o.zf = {});
+  const f = (z.filtros ||= {});
+  const sh = () => (o.shadow ? { color: $('ep-shc')?.value ?? o.shadow.color, blur: Number($('ep-shb')?.value ?? o.shadow.blur), offsetX: Number($('ep-shx')?.value ?? o.shadow.offsetX), offsetY: Number($('ep-shy')?.value ?? o.shadow.offsetY) } : null);
+  if (/^f(kind|c|ang|stop\d+|pos\d+)$/.test(k)) Arte.setFill(o, readFill('f', z.cor ?? o.fill));
+  else if (k === 'text') o.set('text', v);
+  else if (k === 'size') o.set('fontSize', Math.max(4, num || 4));
+  else if (k === 'weight' || k === 'italic') {
+    const weight = k === 'weight' ? v : o.fontWeight;
+    const italic = k === 'italic' ? v : o.fontStyle === 'italic';
+    await Arte.loadFont(o.fontFamily, weight, italic, edOpts().fonts);
+    o.set({ fontWeight: String(weight), fontStyle: italic ? 'italic' : 'normal' });
+  } else if (k === 'under') o.set('underline', v);
+  else if (k === 'align') o.set('textAlign', v);
+  else if (k === 'cs') o.set('charSpacing', num);
+  else if (k === 'lh') o.set('lineHeight', num);
+  else if (k === 'st') o.set({ stroke: v ? '#ffffff' : null, strokeWidth: v ? 4 : 0, paintFirst: 'stroke' });
+  else if (k === 'stc' || k === 'bdc') o.set('stroke', v);
+  else if (k === 'stw' || k === 'bdw') o.set('strokeWidth', num);
+  else if (k === 'bd') o.set({ stroke: v ? '#1c1f3d' : null, strokeWidth: v ? 6 : 0, strokeUniform: true });
+  else if (k === 'hl') o.set('textBackgroundColor', v ? '#ffc93c' : '');
+  else if (k === 'hlc') o.set('textBackgroundColor', v);
+  else if (k === 'op') o.set('opacity', num / 100);
+  else if (k === 'sh') o.set('shadow', v ? new F.Shadow({ color: 'rgba(0,0,0,0.45)', blur: 20, offsetX: 0, offsetY: 8 }) : null);
+  else if (/^sh[cbxy]$/.test(k)) o.set('shadow', new F.Shadow(sh()));
+  else if (k === 'rx') o.set({ rx: num, ry: num });
+  else if (k === 'pts' || k === 'sides' || k === 'inner') {
+    const L = Arte.toLayer(o);
+    L[{ pts: 'pontas', sides: 'lados', inner: 'interno' }[k]] = k === 'inner' ? num / 100 : num;
+    return edReplace(o, L);
+  } else if (/^c[lrtb]$/.test(k)) {
+    const el0 = o.getOriginalSize();
+    const p = (id) => Number($('ep-' + id).value) / 100;
+    const [l, r, t, b] = ['cl', 'cr', 'ct', 'cb'].map(p);
+    if (l + r >= 0.95 || t + b >= 0.95) return;
+    o.set({ cropX: el0.width * l, cropY: el0.height * t, width: el0.width * (1 - l - r), height: el0.height * (1 - t - b) });
+    Arte.applyMask(o);
+  } else if (k === 'mask') { z.mascara = v; Arte.applyMask(o); } else if (k === 'radius') { z.raio = num; Arte.applyMask(o); } else if (['fb', 'fc', 'fs', 'fd'].includes(k)) {
+    f[{ fb: 'brilho', fc: 'contraste', fs: 'saturacao', fd: 'desfoque' }[k]] = num / 100;
+    Arte.applyFilters(o);
+  } else if (k === 'pb') { f.pb = v; Arte.applyFilters(o); } else if (k === 'tint' || k === 'tintc' || k === 'tinta') {
+    f.tinta = k === 'tint' && !v ? undefined : { cor: $('ep-tintc')?.value || '#1e3a8a', forca: Number($('ep-tinta')?.value ?? 50) / 100 };
+    Arte.applyFilters(o);
+  }
+  o.dirty = true;
+  o.setCoords();
+  cv.requestRenderAll();
+  if (k === 'text') edLayers();
+}
+const STRUCT = /^(fkind|bkind|st|bd|hl|sh|mask|tint)$/;
+$('ed-props').oninput = (e) => { const el = e.target.closest('[data-k]'); if (el && el.type !== 'checkbox' && el.tagName !== 'SELECT') edSet(el.dataset.k, el); };
+$('ed-props').onchange = async (e) => {
+  const el = e.target.closest('[data-k]');
+  if (!el) return;
+  await edSet(el.dataset.k, el);
+  edSoon();
+  if (STRUCT.test(el.dataset.k)) { const id = el.id; edPanel(); $(id)?.focus(); }
+};
+$('ed-props').onclick = async (e) => {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const o = cv.getActiveObject();
+  const a = b.dataset.act;
+  if (a === 'bgimg') { const [m] = await pickLibrary((x) => x.kind === 'image'); if (m) await edSetFundo({ ...cv.zfFundo, imagem: `midia:${m.id}` }); return edPanel(); }
+  if (a === 'bgoff') { const { imagem, ...rest } = cv.zfFundo; await edSetFundo(rest); return edPanel(); }
+  if (a === 'brm' || a === 'badd') {
+    const g = readFill('b', fundoFill());
+    if (a === 'brm') g.cores.splice(Number(b.dataset.i), 1); else g.cores.push({ pos: 1, cor: g.cores[g.cores.length - 1].cor });
+    await edSetFundo({ ...cv.zfFundo, cor: undefined, degrade: g });
+    return edPanel();
+  }
+  if (!o) return;
+  if (a === 'frm' || a === 'fadd') {
+    const g = readFill('f', o.zf.cor ?? o.fill);
+    if (a === 'frm') g.cores.splice(Number(b.dataset.i), 1); else g.cores.push({ pos: 1, cor: g.cores[g.cores.length - 1].cor });
+    Arte.setFill(o, g);
+  }
+  if (a === 'font') return openFonts();
+  if (a === 'upper') o.set('text', o.text === o.text.toUpperCase() ? o.text.toLowerCase() : o.text.toUpperCase());
+  if (a === 'flipx') o.set('flipX', !o.flipX);
+  if (a === 'flipy') o.set('flipY', !o.flipY);
+  if (a === 'rmbg') return edRemoveBg(o, b);
+  cv.requestRenderAll();
+  edSoon();
+  edPanel();
+};
+async function edRemoveBg(o, b) {
+  const id = String(o.zf.src).match(/^midia:(\d+)$/)?.[1];
+  if (!id) return toast('Esta imagem não está em Mídias', true);
+  b.disabled = true;
+  b.innerHTML = '<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Removendo o fundo…';
+  try {
+    const m = await send('/api/studio/remove-bg', 'POST', { midia: Number(id) });
+    await edReplace(o, { ...Arte.toLayer(o), src: `midia:${m.id}`, nome: m.name });
+    toast('Fundo removido. A imagem sem fundo também ficou em Mídias.');
+  } catch (err) { toast(err.message, true); edPanel(); }
+}
+
+// ---- Fontes: catálogo do Google (public/fonts-google.json), as da marca no topo e as enviadas pelo usuário ----
+const GOOGLE_CSS = 'https://fonts.googleapis.com/css2?family=';
+async function loadFontLists() {
+  if (!ed.google) ed.google = await api('/fonts-google.json').catch(() => []);
+  ed.fonts = (await api('/api/studio/fonts').catch(() => ({ fontes: [] }))).fontes;
+}
+function brandFonts() {
+  const b = curBrand();
+  const txt = b ? `${b.colors} ${b.about}` : '';
+  return txt.trim() ? (ed.google || []).map((f) => f[0]).filter((f) => new RegExp(`(^|[^\\p{L}])${f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\p{L}]|$)`, 'iu').test(txt)).slice(0, 8) : [];
+}
+const pvDone = new Set();
+const pvObs = new IntersectionObserver((list) => list.forEach((en) => { if (en.isIntersecting) { pvObs.unobserve(en.target); pvLoad(en.target); } }), { root: $('font-list') });
+// Prévia leve: só as letras do nome da fonte, com outro nome de família para não atrapalhar a fonte inteira.
+async function pvLoad(el) {
+  const f = el.dataset.pv;
+  if (el.dataset.src === 'own') { await Arte.loadFont(f, 400, false, edOpts().fonts); el.style.fontFamily = `"${f}"`; return; }
+  if (!pvDone.has(f)) {
+    pvDone.add(f);
+    const css = await fetch(`${GOOGLE_CSS}${encodeURIComponent(f).replace(/%20/g, '+')}&text=${encodeURIComponent(f)}`).then((r) => (r.ok ? r.text() : '')).catch(() => '');
+    if (css) { const s = document.createElement('style'); s.textContent = css.replace(/font-family:\s*'[^']*'/g, `font-family: 'zfpv ${f}'`); document.head.append(s); }
+  }
+  el.style.fontFamily = `'zfpv ${f}', sans-serif`;
+}
+function renderFonts() {
+  const q = $('font-q').value.trim().toLowerCase();
+  const cat = $('font-cat').value;
+  const cur = cv.getActiveObject()?.fontFamily;
+  const item = (f, src) => `<li><button type="button" data-font="${esc(f)}" aria-current="${f === cur}"><span data-pv="${esc(f)}" data-src="${src}">${esc(f)}</span></button></li>`;
+  const match = (f) => !q || f.toLowerCase().includes(q);
+  const google = (ed.google || []).filter(([f, c]) => (!cat || c === cat) && match(f));
+  const shown = google.slice(0, Number($('font-list').dataset.max || 150));
+  const sec = (title, items) => (items ? `<h3>${title}</h3><ul>${items}</ul>` : '');
+  $('font-list').innerHTML = sec('Da marca', brandFonts().filter(match).map((f) => item(f, 'g')).join(''))
+    + `<h3>Suas fontes</h3><ul>${ed.fonts.filter((f) => match(f.family)).map((f) => item(f.family, 'own') + '').join('') || '<li class="empty-line">Nenhuma ainda. Use "Enviar fonte" (TTF, OTF, WOFF ou WOFF2).</li>'}</ul>`
+    + sec(`Google Fonts (${google.length})`, shown.map(([f]) => item(f, 'g')).join(''))
+    + (google.length > shown.length ? '<button type="button" class="soft" id="font-more">Mostrar mais fontes</button>' : '');
+  $('font-list').querySelectorAll('[data-pv]').forEach((el) => pvObs.observe(el));
+}
+async function openFonts() {
+  await loadFontLists();
+  $('font-q').value = '';
+  $('font-list').dataset.max = 150;
+  renderFonts();
+  $('dlg-font').showModal();
+  $('font-q').focus();
+}
+$('font-q').oninput = () => { $('font-list').dataset.max = 150; renderFonts(); };
+$('font-cat').onchange = $('font-q').oninput;
+$('font-close').onclick = () => $('dlg-font').close();
+$('font-list').onclick = (e) => {
+  if (e.target.closest('#font-more')) { $('font-list').dataset.max = Number($('font-list').dataset.max) + 300; return renderFonts(); }
+  const b = e.target.closest('[data-font]');
+  if (b) { $('dlg-font').close(); edSetFont(b.dataset.font); }
+};
+$('font-up').onclick = () => $('font-file').click();
+$('font-file').onchange = async (e) => {
+  const fd = new FormData();
+  fd.append('file', e.target.files[0]);
+  e.target.value = '';
+  try { const f = await send('/api/studio/fonts', 'POST', fd); await loadFontLists(); renderFonts(); toast(`Fonte "${f.family}" enviada`); } catch (err) { toast(err.message, true); }
+};
+async function edSetFont(f) {
+  const objs = cv.getActiveObjects().filter(isText);
+  if (!objs.length) return toast('Selecione um texto primeiro', true);
+  for (const o of objs) {
+    await Arte.loadFont(f, o.fontWeight, o.fontStyle === 'italic', edOpts().fonts);
+    o.set('fontFamily', f);
+    o.initDimensions();
+    o.setCoords();
+  }
+  cv.requestRenderAll();
+  edPanel();
+  edSoon();
+}
+
+// ---- Kit da marca: cores e fontes do guia como atalhos ----
+function renderBrandKit() {
+  const b = curBrand();
+  const colors = b ? [...new Set(`${b.colors} ${b.about}`.match(/#[0-9a-f]{6}\b|#[0-9a-f]{3}\b/gi) || [])].slice(0, 12) : [];
+  const fonts = brandFonts();
+  $('st-brandkit').innerHTML = !b ? '' : (colors.length || fonts.length)
+    ? `${colors.length ? `<div class="sx-swatches">${colors.map((c) => `<button type="button" data-kcolor="${esc(c)}" style="background:${esc(c)}" title="Usar ${esc(c)}" aria-label="Usar a cor ${esc(c)}"></button>`).join('')}</div>` : ''}${fonts.map((f) => `<button type="button" class="sx-kfont" data-kfont="${esc(f)}" title="Usar a fonte ${esc(f)} no texto selecionado">${esc(f)}</button>`).join('')}`
+    : '<p class="sx-kit-empty">Escreva as cores (#hex) e as fontes em <button type="button" class="quiet" data-kit-edit>Cores e fontes</button> do guia da marca.</p>';
+}
+$('st-brandkit').onclick = (e) => {
+  if (e.target.closest('[data-kit-edit]')) return openBrand();
+  const c = e.target.closest('[data-kcolor]')?.dataset.kcolor;
+  const f = e.target.closest('[data-kfont]')?.dataset.kfont;
+  if (f) return Arte.loadFont(f).then(() => edSetFont(f));
+  if (!c) return;
+  const objs = cv.getActiveObjects().filter((o) => !isImg(o) && o.type !== 'group');
+  if (!objs.length) return edSetFundo({ ...cv.zfFundo, degrade: undefined, cor: c }).then(edPanel);
+  objs.forEach((o) => Arte.setFill(o, c));
+  cv.requestRenderAll();
+  edPanel();
+  edSoon();
+};
+
+// ---- Adicionar ----
+async function edAddImage(m, kind) {
+  closePlayer();
+  if (kind === 'bg') return edSetFundo({ ...cv.zfFundo, imagem: `midia:${m.id}` }).then(edPanel);
+  let w = cv.zfW * 0.5;
+  let h = w;
+  try { const img = await loadImg(m.url); w = Math.min(img.width, cv.zfW * (kind === 'logo' ? 0.3 : 0.6)); h = (w * img.height) / img.width; } catch { /* make avisa */ }
+  return edAdd({ tipo: 'imagem', nome: m.name, src: `midia:${m.id}`, x: (cv.zfW - w) / 2, y: kind === 'logo' ? cv.zfH * 0.1 - h / 2 : (cv.zfH - h) / 2, largura: w });
+}
+$('ed-add-img').onclick = async () => { for (const m of await pickLibrary((x) => x.kind === 'image')) await edAddImage(m, 'img'); };
+$('ed-add-up').onclick = () => $('ed-file').click();
+$('ed-file').onchange = async (e) => {
+  const fd = new FormData();
+  [...e.target.files].forEach((f) => fd.append('files', f));
+  fd.append('folder', curBrand()?.folder || 'Estúdio');
+  e.target.value = '';
+  try {
+    const r = await send('/api/media', 'POST', fd);
+    if (r.errors?.length) toast(r.errors[0], true);
+    for (const m of r.media) await edAddImage(m, 'img');
+  } catch (err) { toast(err.message, true); }
+};
 $('ed-add-logo').onclick = async () => {
   const ids = (curBrand()?.assets || []).map((m) => m.id);
   if (!ids.length) return toast('O acervo desta marca está vazio. Ponha o logo em Acervo da marca.', true);
-  (await pickLibrary((x) => ids.includes(x.id))).forEach((m) => edAddImage(m, 'logo'));
+  for (const m of await pickLibrary((x) => ids.includes(x.id))) await edAddImage(m, 'logo');
 };
-$('ed-add-text').onclick = () => {
-  closePlayer();
-  ed.layers.push({ kind: 'text', text: 'Seu texto aqui', x: ed.w / 2, y: ed.h / 2, size: 96, color: '#1c1f3d', font: ED_FONTS[0], weight: '800', align: 'center', width: .8, shadow: false, box: false, boxColor: '#ffc93c' });
-  ed.sel = ed.layers.length - 1;
-  edDraw();
-  $('ep-t')?.select();
+$('ed-add-text').onclick = async () => {
+  await edAdd({ tipo: 'texto', texto: 'Seu texto aqui', x: cv.zfW * 0.1, y: cv.zfH * 0.42, largura: cv.zfW * 0.8, fonte: 'Bricolage Grotesque', tamanho: Math.round(cv.zfW / 11), peso: 800, alinhamento: 'centro', cor: '#1c1f3d' });
+  $('ep-text')?.select();
 };
-$('ed-bg').oninput = (e) => { ed.bg = e.target.value; edDraw(); };
-function edResize(w, h) {
-  for (const l of ed.layers) if (l.kind !== 'bg') { l.x *= w / ed.w; l.y *= h / ed.h; }
-  Object.assign(ed, { w, h });
-  edDraw();
+document.querySelector('.sx-shapes').onclick = (e) => {
+  const t = e.target.closest('[data-shape]')?.dataset.shape;
+  if (!t) return;
+  const s = Math.round(Math.min(cv.zfW, cv.zfH) * 0.35);
+  const h = t === 'linha' ? 12 : t === 'seta' ? Math.round(s * 0.5) : s;
+  edAdd({ tipo: t, x: (cv.zfW - s) / 2, y: (cv.zfH - h) / 2, largura: s, altura: h, cor: t === 'linha' ? '#1c1f3d' : '#4b44b8', ...(t === 'retangulo' ? { cantos: 24 } : {}) });
+};
+
+// ---- Formato: trocar adapta a arte (posições proporcionais, tamanhos pela menor escala) ----
+function edSizeSelect(w, h) {
+  const v = `${w}x${h}`;
+  if (![...$('ed-size').options].some((o) => o.value === v)) $('ed-size').add(new Option(`Da peça (${w}×${h})`, v));
+  $('ed-size').value = v;
+}
+async function edResize(w, h) {
+  const doc = Arte.save(cv);
+  const sx = w / doc.largura;
+  const sy = h / doc.altura;
+  const s = Math.min(sx, sy);
+  const fit = (l) => {
+    if (l.tipo === 'grupo') return l.camadas.forEach(fit);
+    const cx = l.x + l.largura / 2;
+    const cy = l.y + (l.altura || 0) / 2;
+    l.largura *= s;
+    if (l.altura) l.altura *= s;
+    if (l.tamanho) l.tamanho *= s;
+    if (l.cantos) l.cantos *= s;
+    l.x = cx * sx - l.largura / 2;
+    l.y = l.altura ? cy * sy - l.altura / 2 : l.y * sy;
+  };
+  doc.camadas.forEach(fit);
+  Object.assign(doc, { largura: w, altura: h });
+  await edLoad(doc, true);
+  edSoon();
 }
 $('ed-size').onchange = (e) => edResize(...e.target.value.split('x').map(Number));
 // Peça gerada abre no tamanho dela (sem cortar); o formato aparece no seletor.
 function edFitTo(w, h) {
-  const v = `${w}x${h}`;
-  if (![...$('ed-size').options].some((o) => o.value === v)) $('ed-size').add(new Option(`Da peça (${w}×${h})`, v));
-  $('ed-size').value = v;
-  edResize(w, h);
+  if (!(w >= 16 && h >= 16 && w <= 5000 && h <= 5000)) return;
+  edSizeSelect(w, h);
+  return edResize(w, h);
 }
-const edPoint = (e) => { const r = edCv.getBoundingClientRect(); return { x: (e.clientX - r.left) * ed.w / r.width, y: (e.clientY - r.top) * ed.h / r.height }; };
-edCv.onpointerdown = (e) => {
-  const p = edPoint(e);
-  ed.sel = -1;
-  for (let i = ed.layers.length - 1; i >= 0; i--) {
-    const l = ed.layers[i];
-    if (l.kind === 'bg') continue;
-    const b = edBox(l);
-    if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) {
-      ed.sel = i;
-      ed.drag = { dx: p.x - l.x, dy: p.y - l.y };
-      edCv.setPointerCapture(e.pointerId);
-      break;
-    }
-  }
-  edDraw();
-};
-edCv.onpointermove = (e) => {
-  const l = ed.layers[ed.sel];
-  if (!ed.drag || !l) return;
-  const p = edPoint(e);
-  l.x = p.x - ed.drag.dx;
-  l.y = p.y - ed.drag.dy;
-  edDraw();
-};
-edCv.onpointerup = () => { ed.drag = null; };
-edCv.onkeydown = (e) => {
-  const l = ed.layers[ed.sel];
-  const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-  if (!l || l.kind === 'bg' || !d) return;
-  e.preventDefault();
-  const step = e.shiftKey ? 50 : 10;
-  l.x += d[0] * step;
-  l.y += d[1] * step;
-  edDraw();
-};
-function edBlob() {
-  edDraw(true);
-  return new Promise((ok) => edCv.toBlob((b) => { edDraw(); ok(b); }, 'image/png'));
-}
-const edName = () => `arte-${(curBrand()?.name || 'estudio').toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-')}-${Date.now()}.png`;
+
+// ---- Salvar (projeto editável + PNG em Mídias), baixar e começar de novo ----
+const fileName = () => (ed.nome || `arte-${curBrand()?.name || 'estudio'}`).toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'arte';
 $('ed-save').onclick = async () => {
-  if (!ed.layers.length) return toast('A arte está vazia', true);
-  const fd = new FormData();
-  fd.append('files', await edBlob(), edName());
-  fd.append('folder', curBrand()?.folder || 'Estúdio');
-  try { await send('/api/media', 'POST', fd); toast(`Arte salva em Mídias${curBrand() ? `, pasta "${curBrand().folder}"` : ''}`); } catch (err) { toast(err.message, true); }
+  if (!st.brandId) return toast('Crie uma marca primeiro', true);
+  if (!cv.getObjects().length && !cv.zfFundo.imagem) return toast('A arte está vazia', true);
+  let nome = ed.nome;
+  if (!ed.arteId) {
+    const first = cv.getObjects().find(isText)?.text.split('\n')[0].slice(0, 60) || '';
+    const r = await ask('Salvar arte', `<label for="ask-arte">Nome da arte</label><input id="ask-arte" name="name" type="text" maxlength="80" value="${esc(first)}" placeholder="Ex.: Post de Natal">`, 'Salvar');
+    if (!r) return;
+    nome = r.name;
+  }
+  const b = $('ed-save');
+  b.disabled = true;
+  try {
+    clearTimeout(edTimer);
+    edCommit();
+    const body = { nome, arte: Arte.save(cv) };
+    const a = ed.arteId ? await send('/api/studio/artes/' + ed.arteId, 'PUT', body) : await send('/api/studio/artes', 'POST', { ...body, marca: st.brandId });
+    Object.assign(ed, { arteId: a.id, nome: a.nome });
+    toast(`Arte salva em Mídias, pasta "${curBrand().folder}". Para editar de novo, clique nela na faixa embaixo da arte.`);
+    loadArtes();
+  } catch (err) { toast(err.message, true); } finally { b.disabled = false; }
 };
-$('ed-download').onclick = async () => {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(await edBlob());
-  a.download = edName();
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+async function edDownload(fmt, btn) {
+  btn.disabled = true;
+  try {
+    let blob;
+    if (fmt === 'pdf') {
+      const r = await fetch('/api/studio/render', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ arte: Arte.save(cv), formato: 'pdf' }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Não consegui gerar o PDF');
+      blob = await r.blob();
+    } else blob = await (await fetch(await Arte.render(Arte.save(cv), edOpts(), fmt === 'jpg' ? 'jpeg' : 'png'))).blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${fileName()}.${fmt}`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  } catch (err) { toast(err.message, true); } finally { btn.disabled = false; }
+}
+document.querySelector('.sx-foot').addEventListener('click', (e) => { const b = e.target.closest('[data-dl]'); if (b) edDownload(b.dataset.dl, b); });
+$('ed-clear').onclick = async () => {
+  if (!(await confirmBox('Nova arte', 'Tira todas as camadas do editor. O que já foi salvo continua em Mídias.', 'Começar nova'))) return;
+  Object.assign(ed, { arteId: null, nome: '' });
+  await edLoad({ formato: 'zapfuse-arte', versao: 1, largura: cv.zfW, altura: cv.zfH, fundo: { cor: '#ffffff' }, camadas: [] });
 };
-$('ed-clear').onclick = async () => { if (await confirmBox('Limpar a arte', 'Tira todas as camadas do editor.', 'Limpar')) { ed.layers = []; ed.sel = -1; edDraw(); } };
+
+// ---- Artes salvas da marca (na faixa de peças) ----
+async function loadArtes() {
+  st.artes = st.brandId ? (await api('/api/studio/artes?marca=' + st.brandId).catch(() => ({ artes: [] }))).artes : [];
+  renderPieces();
+}
+async function openArte(id) {
+  closePlayer();
+  try {
+    const a = await api('/api/studio/artes/' + id);
+    if (await edLoad(a.arte)) { Object.assign(ed, { arteId: a.id, nome: a.nome }); st.piece = null; renderPieces(); toast(`Editando "${a.nome}"`); }
+  } catch (err) { toast(err.message, true); }
+}

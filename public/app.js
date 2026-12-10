@@ -4072,7 +4072,7 @@ async function openModels() {
   let list;
   try { list = (await api('/api/studio/modelos?marca=' + st.brandId)).modelos; } catch (err) { $('dlg-models').close(); return toast(err.message, true); }
   st.modelos = list;
-  $('models-list').innerHTML = list.map((m, i) => `<li><button type="button" data-model="${i}"><span class="thumb" data-thumb="${i}" style="aspect-ratio:${m.largura}/${m.altura}"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i></span><b>${esc(m.nome)}</b><small>${esc(m.descricao)}${m.paginas > 1 ? ` (${m.paginas} páginas)` : ''}</small></button></li>`).join('');
+  $('models-list').innerHTML = list.map((m, i) => `<li><button type="button" data-model="${i}"><span class="thumb" data-thumb="${i}"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i></span><b>${esc(m.nome)}</b><small>${esc(m.descricao)}${m.paginas > 1 ? ` (${m.paginas} páginas)` : ''}</small></button></li>`).join('');
   $('models-list').querySelector('button')?.focus();
   for (const [i, m] of list.entries()) {
     const k = `${st.brandId}:${m.id}:${JSON.stringify(m.arte).length}`;

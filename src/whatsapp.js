@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const path = require('path');
 const QRCode = require('qrcode');
 const { chromium } = require('playwright');
-const { DATA_DIR } = require('./db');
+const { DATA_DIR, getSetting } = require('./db');
 const { renderText } = require('./template');
 
 const WAJS_PATH = require.resolve('@wppconnect/wa-js');
@@ -11,7 +11,7 @@ const WAJS_PATH = require.resolve('@wppconnect/wa-js');
 const SESSIONS_DIR = path.join(DATA_DIR, 'wa-sessions');
 const HEADLESS = process.env.HEADLESS !== 'false';
 // Máximo de navegadores abertos ao mesmo tempo (cada WhatsApp Web usa ~300-400 MB de RAM).
-const MAX_BROWSERS = Number(process.env.MAX_BROWSERS) || 4;
+const MAX_BROWSERS = Number(process.env.MAX_BROWSERS) || 5;
 // Fecha o navegador de quem ficou sem abrir a página por este tempo (a sessão fica salva em disco).
 const IDLE_MS = (Number(process.env.IDLE_MINUTES) || 15) * 60 * 1000;
 const USER_AGENT =
@@ -41,7 +41,7 @@ class WhatsAppClient {
     this.pollTimer = null;
     this.lastQrRef = null;
     this.lastSeen = Date.now();
-    // "check-<id>": WhatsApp verificador do usuário — só confere números, nunca envia nem escuta mensagens.
+    // "check-<id>": WhatsApp verificador do usuário — só confere números; envia e escuta respostas apenas se o usuário ligar (checker_send).
     this.role = String(userId).startsWith('check-') ? 'checker' : 'sender';
     this.profile = null;
   }
@@ -283,7 +283,7 @@ class WhatsAppClient {
       this.state = 'ready';
       this.qrDataUrl = null;
       this.lastError = null;
-      if (!this.listening && this.role === 'sender') this.listen().catch(() => {});
+      if (!this.listening && (this.role === 'sender' || getSetting(Number(this.userId.slice(6)), 'checker_send') === '1')) this.listen().catch(() => {});
       if (!this.profile && Date.now() > (this.profileRetryAt || 0)) this.loadProfile();
       return;
     }

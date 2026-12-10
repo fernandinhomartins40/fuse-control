@@ -726,7 +726,7 @@
     <!-- ================= VERIFICAR ================= -->
     <section id="view-verificar" class="view" aria-labelledby="h-verify" hidden>
       <div class="view-head"><h1 id="h-verify"><i class="fa-brands fa-whatsapp brand wa big" aria-hidden="true"></i>Verificar números</h1></div>
-      <p class="lead">O <b>WhatsApp verificador</b> confere, um por um e devagar, se cada número existe no WhatsApp e traz o nome quando o WhatsApp mostra. <b>Ele nunca envia mensagens.</b> Quem tem WhatsApp pode virar contato; quem não tem fica separado.</p>
+      <p class="lead">O <b>WhatsApp verificador</b> confere, um por um e devagar, se cada número existe no WhatsApp e traz o nome quando o WhatsApp mostra. <b>Ele só envia se você ligar isso nas conexões.</b> Quem tem WhatsApp pode virar contato; quem não tem fica separado.</p>
       <div class="verify-top">
         <section class="card verify-run" aria-labelledby="h-vrun">
           <h2 id="h-vrun" class="sr-only">Verificação</h2>
@@ -794,7 +794,7 @@
           <div class="pane" data-pane="whatsapp">
             <section class="card">
               <div class="section-head"><h2>Conexão</h2><button id="btn-open-conn" class="soft" type="button">Gerenciar conexões</button></div>
-              <p class="note">O WhatsApp de envio manda as campanhas e os agendamentos. O verificador só confere números e nunca envia.</p>
+              <p class="note">Conecte até 3 WhatsApps de envio: o limite diário de campanhas é dividido entre eles. O verificador confere números e só envia se você ligar.</p>
             </section>
             <form id="form-settings" class="settings">
             <section class="card">
@@ -941,8 +941,9 @@
     </div>
 
     <section class="conn-box" aria-labelledby="h-conn-send">
-      <h3 id="h-conn-send">WhatsApp de envio</h3>
-      <p class="note">É o número que manda as campanhas e os agendamentos.</p>
+      <h3 id="h-conn-send">WhatsApp 1 <span class="opt">principal</span></h3>
+      <p class="note">Manda os agendamentos e as mensagens para grupos, e divide as campanhas com os outros.</p>
+      <p id="send-info" class="note"></p>
       <div id="send-profile" class="profile" hidden></div>
       <div id="card-conn">
         <p id="conn-msg">Carregando...</p>
@@ -954,9 +955,12 @@
       </div>
     </section>
 
+    <div id="conn-extras"></div>
+
     <section class="conn-box checker-box" aria-labelledby="h-conn-check">
       <h3 id="h-conn-check">WhatsApp verificador <span class="opt">opcional</span></h3>
-      <p class="checker-rule"><b>Este número nunca envia mensagens.</b> Ele só confere se os números da sua lista existem no WhatsApp. Assim o número de envio não corre risco com números inválidos. Use um número que você pode perder.</p>
+      <p class="checker-rule">Ele confere se os números da sua lista existem no WhatsApp. Assim o número de envio não corre risco com números inválidos. Use um número que você pode perder.</p>
+      <label class="check"><input id="check-sends" type="checkbox"> Usar também para enviar campanhas</label>
       <div id="check-profile" class="profile" hidden></div>
       <div id="card-check">
         <p id="check-msg"></p>

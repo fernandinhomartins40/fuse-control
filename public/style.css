@@ -555,7 +555,7 @@ a.btn.soft:hover { background: #dfe2ef; }
 .checker-box { background: #fffaf0; border-color: #f3dfa6; }
 .checker-rule { margin: 6px 0 10px; color: #5c4300; }
 #card-check { text-align: center; }
-#check-qr { width: 240px; max-width: 100%; border-radius: var(--r-md); border: 1.5px solid var(--line); padding: 8px; background: #fff; }
+#check-qr, .conn-qr { width: 240px; max-width: 100%; border-radius: var(--r-md); border: 1.5px solid var(--line); padding: 8px; background: #fff; }
 .profile { display: flex; align-items: center; gap: 12px; padding: 10px 12px; background: var(--paper); border-radius: var(--r-md); margin: 10px 0; }
 .profile img, .profile .avatar { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; flex: none; }
 .profile .avatar { display: grid; place-items: center; background: var(--ink); color: #fff; font-weight: 700; }

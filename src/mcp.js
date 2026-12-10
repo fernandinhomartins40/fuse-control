@@ -9,6 +9,7 @@ const engine = require('./engine');
 const ritmo = require('./ritmo');
 const store = require('./store');
 const checker = require('./checker');
+const numeros = require('./numeros');
 const social = require('./social');
 const insights = require('./insights');
 const outreach = require('./outreach');
@@ -183,9 +184,11 @@ const TOOLS = [
   { name: 'andamento_campanha', description: 'Andamento de uma campanha: enviados x total, últimos envios (com hora e falhas), próximos da fila e quando sai o próximo. canal: whatsapp (padrão) ou email/instagram/facebook.', inputSchema: obj({ id: int(), canal: { type: 'string', enum: ['whatsapp', 'email', 'instagram', 'facebook'] } }, ['id']) },
   { name: 'diagnostico_envios', description: 'Por que não está enviando? WhatsApp: conexão, envio automático, pausa, horário, limite do dia, fila e descanso de 7 dias. Com campanha_canal, também a campanha de e-mail/Direct/Messenger.', inputSchema: obj({ campanha_canal: int() }) },
   { name: 'envio_automatico', description: 'Liga ou desliga o envio automático das campanhas ativas.', inputSchema: obj({ ligado: bool() }, ['ligado']) },
+  { name: 'gerenciar_whatsapps', description: 'WhatsApps da conta: 1 (principal), 2 e 3 (extras de envio) e v (verificador). As campanhas se dividem entre os conectados; grupos, agendamentos e programados saem sempre do 1. Sem acao lista todos; com whatsapp e sem acao devolve o QR Code, se houver. "trocar" e "remover" desconectam o celular: confirme com o usuário antes. "enviar"/"nao_enviar" só para v: usar ou não o verificador também nas campanhas.', inputSchema: obj({
+    acao: { type: 'string', enum: ['listar', 'conectar', 'reconectar', 'trocar', 'remover', 'enviar', 'nao_enviar'] }, whatsapp: { type: 'string', enum: ['1', '2', '3', 'v'] } }) },
   { name: 'retomar_envios', description: 'Tira a pausa de proteção antes da hora (use com cuidado: a pausa existe porque o WhatsApp reclamou).', inputSchema: obj({}) },
   // verificação
-  { name: 'verificar_numeros', description: 'Põe números na fila do WhatsApp verificador (que nunca envia) e começa a conferir. Precisa do verificador conectado.', inputSchema: obj({ texto: str('Um por linha, com ou sem nome'), contatos_nao_verificados: bool('Põe na fila os contatos ainda não verificados'), iniciar: bool('Padrão true') }) },
+  { name: 'verificar_numeros', description: 'Põe números na fila do WhatsApp verificador e começa a conferir. Precisa do verificador conectado.', inputSchema: obj({ texto: str('Um por linha, com ou sem nome'), contatos_nao_verificados: bool('Põe na fila os contatos ainda não verificados'), iniciar: bool('Padrão true') }) },
   { name: 'status_verificacao', description: 'Andamento e resultado da verificação (com WhatsApp, sem WhatsApp, na fila).', inputSchema: obj({}) },
   { name: 'salvar_verificados', description: 'Salva como contatos os números com WhatsApp da verificação.', inputSchema: obj({ etiquetas: arr(str()) }) },
 ];
@@ -329,14 +332,26 @@ async function artOut(uid, a, pagina = 1) {
 }
 const fileOut = (uid, m) => ({ id: m.id, nome: m.name, url: `/api/media/${m.id}/file`, caminho: media.fullPath(uid, media.get(uid, m.id)) });
 
+const numbersOut = (uid) => engine.numberList(uid).map((n) => ({
+  whatsapp: n.slot, nome: n.label, ligado: n.enabled, estado: n.enabled ? n.state : 'desligado', numero: n.me, envia_campanhas: n.sends, enviados_hoje: n.sentToday,
+  descansa_ate: n.restUntil ? new Date(n.restUntil).toLocaleString('pt-BR') : undefined, aviso: n.repeated ? 'Este número já está conectado em outro WhatsApp da lista' : undefined,
+}));
+
 async function callTool(user, name, a = {}) {
   const uid = user.id;
   switch (name) {
     case 'painel': {
       const d = engine.dashboard(uid);
-      const c = wa.get(uid).getStatus();
-      const v = wa.get(checker.checkerKey(uid)).getStatus();
-      return { whatsapp_envio: { estado: c.state, numero: c.me }, whatsapp_verificador: { estado: v.state, numero: v.me }, ...d, events: d.events.slice(0, 15) };
+      return { whatsapps: numbersOut(uid), ...d, events: d.events.slice(0, 15) };
+    }
+    case 'gerenciar_whatsapps': {
+      const slot = String(a.whatsapp || '');
+      if (a.acao && a.acao !== 'listar') await numeros.act(uid, slot, a.acao);
+      // Abrir o navegador leva alguns segundos: espera o QR Code (ou a conexão) para já devolver.
+      const c = ['conectar', 'reconectar', 'trocar'].includes(a.acao) || (slot && !a.acao) ? numeros.client(uid, slot) : null;
+      for (let i = 0; c && i < 40 && !['qr', 'ready', 'error', 'waiting'].includes(c.state); i++) await new Promise((r) => setTimeout(r, 1000));
+      const qr = c?.getStatus().qr;
+      return { whatsapps: numbersOut(uid), ...(qr ? { qr_code: 'Na imagem. No celular: WhatsApp > Aparelhos conectados > Conectar aparelho. Muda a cada poucos segundos; se expirar, peça de novo.', _imagem: { data: qr.split(',')[1], mimeType: 'image/png' } } : {}) };
     }
     case 'historico':
       return db.raw.prepare('SELECT created_at AS quando, kind AS tipo, phone AS destino, status, error AS erro, substr(message, 1, 120) AS texto FROM send_log WHERE user_id = ? ORDER BY id DESC LIMIT ?')

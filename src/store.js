@@ -28,6 +28,7 @@ addColumn('contacts', 'checked_at', 'TEXT'); // conferido pelo WhatsApp verifica
 addColumn('send_log', 'campaign_id', 'INTEGER');
 addColumn('send_log', 'schedule_id', 'INTEGER');
 addColumn('send_log', 'kind', "TEXT NOT NULL DEFAULT 'campaign'");
+addColumn('send_log', 'numero', 'TEXT'); // qual WhatsApp mandou: 1, 2, 3 ou v (vazio = 1)
 // campanhas e conteúdos recorrentes também usam mídias da biblioteca (ids "3,7")
 
 sql.exec(`
@@ -114,6 +115,7 @@ const DEFAULTS = {
   limitPlan: {}, // { 'AAAA-MM-DD': limite }
   limitPlanEnd: null,
   planAfter: null,
+  numRest: {}, // descanso por WhatsApp depois de bloqueio: { '2': { until, strikes } }
 };
 
 const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -149,7 +151,7 @@ function sanitizeConfig(input, current) {
     out.windows = ws;
   }
   if ('distribution' in input) out.distribution = input.distribution === 'em_ordem' ? 'em_ordem' : 'equilibrada';
-  if (input.clearPause) { out.pauseUntil = 0; out.pauseReason = null; }
+  if (input.clearPause) { out.pauseUntil = 0; out.pauseReason = null; out.numRest = {}; }
   return out;
 }
 
@@ -447,16 +449,16 @@ function finishCampaigns(userId) {
   }
 }
 
-function markItemSent(userId, item, text) {
+function markItemSent(userId, item, text, numero = null) {
   q("UPDATE campaign_items SET status = 'sent', error = NULL, sent_at = datetime('now', 'localtime'), retry_at = NULL WHERE id = ?").run(item.id);
   q("UPDATE contacts SET last_sent_at = datetime('now', 'localtime') WHERE id = ? AND user_id = ?").run(item.contact_id, userId);
-  logSend(userId, { kind: 'campaign', campaignId: item.campaign_id, contactId: item.contact_id, target: item.phone, status: 'sent', message: text, image: item.image });
+  logSend(userId, { kind: 'campaign', campaignId: item.campaign_id, contactId: item.contact_id, target: item.phone, status: 'sent', message: text, image: item.image, numero });
 }
 
-function markItemFailed(userId, item, error, { retryAt = null, final = true } = {}) {
+function markItemFailed(userId, item, error, { retryAt = null, final = true, numero = null } = {}) {
   if (final) q("UPDATE campaign_items SET status = 'failed', error = ?, attempts = attempts + 1, retry_at = NULL WHERE id = ?").run(error, item.id);
   else q('UPDATE campaign_items SET error = ?, attempts = attempts + 1, retry_at = ? WHERE id = ?').run(error, retryAt, item.id);
-  logSend(userId, { kind: 'campaign', campaignId: item.campaign_id, contactId: item.contact_id, target: item.phone, status: 'failed', image: item.image, error });
+  logSend(userId, { kind: 'campaign', campaignId: item.campaign_id, contactId: item.contact_id, target: item.phone, status: 'failed', image: item.image, error, numero });
 }
 
 // Resultado do verificador: sem WhatsApp sai das filas; com WhatsApp fica marcado como conferido.
@@ -466,13 +468,17 @@ const uncheckedContacts = (userId) => q('SELECT id, phone FROM contacts WHERE us
 const contactsByIds = (userId, ids) => ids.map((id) => q('SELECT id, phone FROM contacts WHERE id = ? AND user_id = ?').get(id, userId)).filter(Boolean);
 const markNoWhatsapp = (userId, contactId) => q('UPDATE contacts SET no_whatsapp = 1 WHERE id = ? AND user_id = ?').run(contactId, userId);
 
-function logSend(userId, { kind, campaignId = null, scheduleId = null, contactId = null, target, status, message = null, image = null, error = null }) {
-  q('INSERT INTO send_log (user_id, contact_id, phone, status, message, image, error, campaign_id, schedule_id, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(userId, contactId, target, status, message, image, error, campaignId, scheduleId, kind);
+function logSend(userId, { kind, campaignId = null, scheduleId = null, contactId = null, target, status, message = null, image = null, error = null, numero = null }) {
+  q('INSERT INTO send_log (user_id, contact_id, phone, status, message, image, error, campaign_id, schedule_id, kind, numero) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(userId, contactId, target, status, message, image, error, campaignId, scheduleId, kind, numero);
 }
 
 // Mensagens de campanha entregues num dia (é o que conta para o limite diário).
 const sentOn = (userId, day) => q("SELECT COUNT(*) AS n FROM send_log WHERE user_id = ? AND kind = 'campaign' AND status = 'sent' AND date(created_at) = ?").get(userId, day).n;
+
+// Campanha por WhatsApp no dia ({ '1': 10, '2': 9 }) e qual WhatsApp falou por último com o contato.
+const sentByNumber = (userId, day) => Object.fromEntries(q("SELECT COALESCE(numero, '1') AS k, COUNT(*) AS n FROM send_log WHERE user_id = ? AND kind = 'campaign' AND status = 'sent' AND date(created_at) = ? GROUP BY 1").all(userId, day).map((r) => [r.k, r.n]));
+const lastNumberTo = (userId, contactId) => q("SELECT COALESCE(numero, '1') AS k FROM send_log WHERE user_id = ? AND contact_id = ? AND status = 'sent' ORDER BY id DESC LIMIT 1").get(userId, contactId)?.k;
 
 // ---- Respostas ----
 function registerReply(userId, contact) {
@@ -605,7 +611,7 @@ module.exports = {
   listCampaigns, getCampaign, createCampaign, updateCampaign, deleteCampaign, listItems, addToCampaign, contactIdsByTags,
   resetItems, removeItems, getItem, candidates, closeBlockedItems, finishCampaigns, markItemSent, markItemFailed, markNoWhatsapp,
   markChecked, uncheckedContacts, contactsByIds,
-  logSend, sentOn, registerReply, optOut, markWarm,
+  logSend, sentOn, sentByNumber, lastNumberTo, registerReply, optOut, markWarm,
   listSchedules, getSchedule, scheduleItems, saveSchedule, deleteSchedule, getScheduleItem, addScheduleItem, updateScheduleItem,
   deleteScheduleItem, nextScheduleContent, markScheduleContentUsed, markScheduleRun,
   migrateUser,

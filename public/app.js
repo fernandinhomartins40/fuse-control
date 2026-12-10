@@ -123,6 +123,7 @@ async function refreshStatus() {
     badge.textContent = s.state === 'ready' && s.me ? formatPhone(s.me) : STATE_LABEL[s.state] || s.state;
     renderProfile('send-profile', s);
     renderChecker(s.checker || { enabled: false });
+    renderNumbers(s.numbers || []);
     renderVerify(s.verify);
     badge.className = 'status-chip ' + s.state;
     badge.title = s.me ? 'Conectado no número ' + formatPhone(s.me) : 'Conexão com o WhatsApp';
@@ -159,6 +160,51 @@ function renderProfile(id, s) {
     <span><b>${esc(name)}</b><span>${esc(formatPhone(s.me))}</span></span><span class="pill ok">Conectado</span>`;
 }
 
+// ---- WhatsApps de envio (2 e 3) ----
+let numbersHtml = '';
+const numberInfo = (n) => [n.state === 'ready' ? `${n.sentToday} mensagem(ns) de campanha hoje.` : '',
+  n.restUntil ? `Descansando até ${new Date(n.restUntil).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}: o WhatsApp barrou conversas novas.` : '',
+  n.repeated ? 'Este número já está conectado em outro lugar daqui. Use um celular diferente.' : ''].filter(Boolean).join(' ');
+function renderNumbers(list) {
+  const by = Object.fromEntries(list.map((n) => [n.slot, n]));
+  $('send-info').textContent = by[1] ? numberInfo(by[1]) : '';
+  if (by.v) {
+    $('check-sends').checked = by.v.sends;
+    $('check-sends').parentElement.hidden = !by.v.enabled;
+  }
+  const html = ['2', '3'].filter((s) => by[s]).map((s) => {
+    const n = by[s];
+    const msg = n.state === 'ready' ? `Conectado no número ${formatPhone(n.me || '')}. ${numberInfo(n)}`
+      : n.state === 'qr' ? 'No celular, abra o WhatsApp, toque em Aparelhos conectados, depois em Conectar aparelho, e aponte para o código:'
+      : n.state === 'error' ? (n.error || 'Erro ao abrir o WhatsApp') + '. Toque em Reconectar.' : n.state === 'waiting' ? n.error : STATE_LABEL[n.state] || n.state;
+    return `<section class="conn-box"><h3>${esc(n.label)} <span class="opt">opcional</span></h3>
+      <p class="note">${n.enabled ? esc(msg) : 'Conecte outro celular para dividir as campanhas.'}</p>
+      ${n.enabled && n.state === 'qr' && n.qr ? `<img class="conn-qr" src="${esc(n.qr)}" alt="QR Code para conectar o ${esc(n.label)}">` : ''}
+      <div class="dlg-actions">${n.enabled
+        ? `<button class="soft" type="button" data-num="${s}" data-acao="reconectar">Reconectar</button><button class="soft danger" type="button" data-num="${s}" data-acao="trocar">Trocar número</button><button class="soft danger" type="button" data-num="${s}" data-acao="remover">Remover</button>`
+        : `<button class="primary" type="button" data-num="${s}" data-acao="conectar">Conectar ${esc(n.label)}</button>`}</div></section>`;
+  }).join('');
+  // Só redesenha quando muda, para não perder o foco a cada atualização.
+  if (html !== numbersHtml) $('conn-extras').innerHTML = numbersHtml = html;
+}
+async function numberAction(slot, acao) {
+  try { renderNumbers((await send(`/api/numeros/${slot}/${acao}`, 'POST')).numbers); } catch (err) { toast(err.message, true); }
+  refreshStatus();
+}
+$('conn-extras').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-num]');
+  if (!b) return;
+  const { num, acao } = b.dataset;
+  connAutoOpened = false; // foi aberta de propósito: não fecha sozinha
+  if (acao === 'trocar' || acao === 'remover') {
+    const ok = await confirmBox(acao === 'trocar' ? 'Trocar número' : 'Remover WhatsApp', acao === 'trocar' ? `Desconectar o WhatsApp ${num}? Você vai ler um QR Code novo com o outro celular.` : `Desconectar e remover o WhatsApp ${num}? As campanhas seguem pelos outros.`, 'Desconectar');
+    if (!$('dlg-conn').open) $('dlg-conn').showModal();
+    if (!ok) return;
+  }
+  numberAction(num, acao);
+});
+$('check-sends').onchange = (e) => numberAction('v', e.target.checked ? 'enviar' : 'nao_enviar');
+
 // ---- WhatsApp verificador ----
 function renderChecker(c) {
   checkerState = c;
@@ -169,7 +215,7 @@ function renderChecker(c) {
   qr.hidden = !(c.enabled && c.state === 'qr' && c.qr);
   if (!qr.hidden) qr.src = c.qr;
   $('check-msg').textContent = !c.enabled ? 'Não conectado.'
-    : c.state === 'qr' ? 'Leia este QR Code com o celular do número verificador (não use o número de envio):'
+    : c.state === 'qr' ? 'Leia este QR Code com o celular do número verificador (não use um número de envio):'
     : c.state === 'ready' ? '' : c.state === 'error' ? (c.error || 'Erro ao abrir') + '. Toque em Reconectar.' : STATE_LABEL[c.state] || c.state;
 }
 $('btn-check-connect').onclick = async () => {
@@ -200,7 +246,7 @@ function renderVerifyRun() {
   const ready = c.enabled && c.state === 'ready';
   $('v-checker').innerHTML = ready
     ? `<span class="pill ok">Verificador conectado</span> <b>${esc(c.profile?.name || '')}</b> <span class="note">${esc(formatPhone(c.me || ''))}</span>`
-    : `<span class="pill paused">Verificador ${c.enabled ? 'conectando' : 'não conectado'}</span> <span class="note">Use um número que você pode perder. Ele nunca envia mensagens.</span>`;
+    : `<span class="pill paused">Verificador ${c.enabled ? 'conectando' : 'não conectado'}</span> <span class="note">Use um número que você pode perder. </span>`;
   $('btn-v-conn').hidden = ready;
   const j = verifyJob;
   const pending = verifyItems.filter((i) => i.status === 'pending').length;

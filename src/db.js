@@ -41,6 +41,12 @@ db.exec(`
     url TEXT,
     created_at TEXT
   );
+  CREATE TABLE IF NOT EXISTS registrations (
+    name TEXT PRIMARY KEY,
+    at INTEGER NOT NULL,
+    registered INTEGER NOT NULL,
+    expires INTEGER
+  );
   CREATE TABLE IF NOT EXISTS alerts (
     key TEXT NOT NULL,
     level TEXT NOT NULL,

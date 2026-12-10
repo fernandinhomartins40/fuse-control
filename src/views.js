@@ -1,4 +1,4 @@
-const { containersOf, DAY } = require('./monitor');
+const { containersOf, registrable, DAY } = require('./monitor');
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const gb = (b) => (b / 1024 ** 3).toFixed(1);
@@ -111,12 +111,17 @@ function overviewPage(state) {
         : '<span class="muted">sem domínio</span>';
       const ssl = h.sites.filter((s) => s.cert_expires).map((s) => Math.floor((s.cert_expires - now) / DAY));
       const minSsl = ssl.length ? Math.min(...ssl) : null;
+      const regDays = [...new Set(app.domains.map(registrable))].map((n) => state.registrations[n]).filter(Boolean)
+        .map((r) => (r.registered ? (r.expires ? Math.floor((r.expires - now) / DAY) : null) : -Infinity)).filter((d) => d !== null);
+      const minReg = regDays.length ? Math.min(...regDays) : null;
+      const regCell = minReg === null ? '—' : minReg === -Infinity ? 'não registrado' : minReg < 0 ? `vencido há ${-minReg} d` : `${minReg} dias`;
+      const regClass = minReg !== null && minReg < 7 ? 'critical' : minReg !== null && minReg < 30 ? 'warning' : '';
       const dep = deploys[app.repo];
       const depCell = dep
         ? `<a href="${esc(dep.url)}" class="${dep.conclusion === 'failure' ? 'critical' : dep.conclusion === 'success' ? 'ok' : 'muted'}">${esc(dep.conclusion || dep.status)}</a> <span class="muted">${dep.created_at ? ago(now - Date.parse(dep.created_at)) : ''}</span>`
         : '<span class="muted">—</span>';
       return `<tr><td><span class="dot ${h.level}"></span><a href="/apps/${esc(app.id)}"><b>${esc(app.name)}</b></a><br><span class="tag">${esc(app.tipo)}</span></td>
-<td>${app.vps}</td><td>${site}</td><td class="${minSsl !== null && minSsl < 14 ? 'warning' : ''}">${minSsl !== null ? `${minSsl} dias` : '—'}</td>
+<td>${app.vps}</td><td>${site}</td><td class="${minSsl !== null && minSsl < 14 ? 'warning' : ''}">${minSsl !== null ? `${minSsl} dias` : '—'}</td><td class="${regClass}">${regCell}</td>
 <td>${app.containers.length ? `${h.up}/${h.ctrs.length}` : '<span class="muted">—</span>'}</td><td>${depCell}</td></tr>`;
     }).join('');
 
@@ -135,7 +140,7 @@ function overviewPage(state) {
 <h2>Alertas (${openAlerts.length})</h2>${alertList}${closed}
 <h2>Servidores</h2><div class="grid">${vpsCards}</div>
 <h2>Aplicações (${apps.length})</h2>
-<table><tr><th>App</th><th>VPS</th><th>Site</th><th>SSL</th><th>Contêineres</th><th>Último workflow</th></tr>${rows}</table>
+<table><tr><th>App</th><th>VPS</th><th>Site</th><th>SSL</th><th>Domínio vence</th><th>Contêineres</th><th>Último workflow</th></tr>${rows}</table>
 ${uncatalogued ? `<h2>Fora do catálogo</h2>${uncatalogued}` : ''}
 ${state.hasGithub ? '' : '<p class="muted">Status do GitHub Actions desligado: falta o secret GH_TOKEN.</p>'}
 </main>`, { refresh: true });

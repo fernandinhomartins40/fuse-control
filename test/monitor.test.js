@@ -57,3 +57,15 @@ test('syncAlerts abre uma vez e fecha quando some', () => {
   assert.strictEqual(rows[0].closed_at, now + 2 * MIN);
   db.close();
 });
+
+test('nome registrável e alertas de registro', () => {
+  const { registrable } = require('../src/monitor');
+  assert.strictEqual(registrable('zap.fuselink.com.br'), 'fuselink.com.br');
+  assert.strictEqual(registrable('app.pdv2cloud.com'), 'pdv2cloud.com');
+  assert.strictEqual(registrable('aprenderia.site'), 'aprenderia.site');
+  const s = (reg) => ({ ...base, reports: { B: report([]) }, registrations: { 'garfeed.com.br': reg } });
+  assert.deepStrictEqual(computeProblems(s({ registered: 1, expires: now - 2 * DAY })).map((p) => [p.key, p.level]), [['reg:garfeed.com.br', 'critical']]);
+  assert.strictEqual(computeProblems(s({ registered: 1, expires: now + 20 * DAY }))[0].level, 'warning');
+  assert.deepStrictEqual(computeProblems(s({ registered: 1, expires: now + 90 * DAY })), []);
+  assert.match(computeProblems(s({ registered: 0, expires: null }))[0].msg, /não está registrado/);
+});

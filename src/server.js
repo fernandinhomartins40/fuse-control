@@ -138,8 +138,9 @@ function loadState() {
   const reports = Object.fromEntries(db.prepare('SELECT * FROM reports').all().map((r) => [r.vps, { at: r.at, data: JSON.parse(r.json) }]));
   const checks = Object.fromEntries(db.prepare('SELECT * FROM checks').all().map((c) => [c.domain, c]));
   const deploys = Object.fromEntries(db.prepare('SELECT * FROM deploys').all().map((d) => [d.repo, d]));
+  const registrations = Object.fromEntries(db.prepare('SELECT * FROM registrations').all().map((r) => [r.name, r]));
   return {
-    apps, reports, checks, deploys, now: Date.now(), vpsList: VPS_LIST, vpsInfo: VPS_INFO, owner: OWNER, hasGithub: Boolean(GH_TOKEN),
+    apps, reports, checks, deploys, registrations, now: Date.now(), vpsList: VPS_LIST, vpsInfo: VPS_INFO, owner: OWNER, hasGithub: Boolean(GH_TOKEN),
     isCatalogued: (name, vps) => monitor.isCatalogued(name, vps, apps),
     openAlerts: db.prepare("SELECT * FROM alerts WHERE closed_at IS NULL ORDER BY level = 'critical' DESC, opened_at").all(),
     closedAlerts: db.prepare('SELECT * FROM alerts WHERE closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT 20').all(),
@@ -168,5 +169,6 @@ app.listen(PORT, () => {
   console.log(`Fuse Control ouvindo na porta ${PORT}`);
   every(5 * 60_000, () => monitor.checkAllDomains(db, apps));
   every(10 * 60_000, () => monitor.checkDeploys(db, apps, GH_TOKEN, OWNER));
+  every(12 * 60 * 60_000, () => monitor.checkRegistrations(db, apps));
   every(60_000, evaluate);
 });

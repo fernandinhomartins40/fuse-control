@@ -11,9 +11,16 @@ const containersOf = (app, report) =>
 const isCatalogued = (name, vps, apps) =>
   apps.some((a) => a.vps === vps && a.containers.some((p) => name.startsWith(p)));
 
+// Nome registrável: últimos 2 rótulos, ou 3 em sufixos de 2 níveis como .com.br.
+function registrable(host) {
+  const parts = host.toLowerCase().split('.');
+  const n = /^(com|net|org|gov|edu|art|blog|eco|app|dev|tv|adv|eng|med)$/.test(parts.at(-2)) && parts.at(-1).length === 2 ? 3 : 2;
+  return parts.slice(-n).join('.');
+}
+
 // Função pura: estado atual -> lista de problemas. Cada problema tem uma chave estável,
 // usada para abrir e fechar o alerta correspondente.
-function computeProblems({ reports, checks, deploys, apps, vpsList, now }) {
+function computeProblems({ reports, checks, deploys, registrations = {}, apps, vpsList, now }) {
   const out = [];
   const add = (key, level, msg) => out.push({ key, level, msg });
 
@@ -48,6 +55,15 @@ function computeProblems({ reports, checks, deploys, apps, vpsList, now }) {
         const days = Math.floor((ch.cert_expires - now) / DAY);
         add(`ssl:${domain}`, 'warning', `${app.name}: SSL de ${domain} vence em ${days} dia(s)`);
       }
+    }
+    for (const name of new Set(app.domains.map(registrable))) {
+      const reg = registrations[name];
+      if (!reg) continue;
+      const days = reg.expires ? Math.floor((reg.expires - now) / DAY) : null;
+      if (!reg.registered) add(`reg:${name}`, 'critical', `${app.name}: domínio ${name} não está registrado`);
+      else if (days !== null && days < 0) add(`reg:${name}`, 'critical', `${app.name}: domínio ${name} VENCIDO há ${-days} dia(s)`);
+      else if (days !== null && days < 7) add(`reg:${name}`, 'critical', `${app.name}: domínio ${name} vence em ${days} dia(s)`);
+      else if (days !== null && days < 30) add(`reg:${name}`, 'warning', `${app.name}: domínio ${name} vence em ${days} dias`);
     }
     const dep = deploys[app.repo];
     if (dep && dep.conclusion === 'failure') add(`deploy:${app.repo}`, 'warning', `${app.name}: último workflow do GitHub falhou`);
@@ -111,6 +127,22 @@ async function checkAllDomains(db, apps) {
   db.transaction(() => results.forEach((r) => up.run(r)))();
 }
 
+// Validade do registro via RDAP público (rdap.org encaminha ao registro.br, Verisign etc.). 404 = não registrado.
+async function checkRegistrations(db, apps) {
+  const up = db.prepare(`INSERT INTO registrations (name, at, registered, expires) VALUES (@name, @at, @registered, @expires)
+    ON CONFLICT(name) DO UPDATE SET at=@at, registered=@registered, expires=@expires`);
+  for (const name of new Set(apps.flatMap((a) => a.domains.map(registrable)))) {
+    try {
+      const res = await fetch(`https://rdap.org/domain/${name}`, { signal: AbortSignal.timeout(20_000), headers: { Accept: 'application/rdap+json' } });
+      if (res.status === 404) { up.run({ name, at: Date.now(), registered: 0, expires: null }); continue; }
+      if (!res.ok) continue;
+      const exp = (await res.json()).events?.find((e) => e.eventAction === 'expiration')?.eventDate;
+      up.run({ name, at: Date.now(), registered: 1, expires: exp ? Date.parse(exp) : null });
+    } catch { /* RDAP fora: tenta na próxima rodada */ }
+    await new Promise((r) => setTimeout(r, 1500)); // educado com o RDAP
+  }
+}
+
 async function checkDeploys(db, apps, token, owner) {
   if (!token) return;
   const up = db.prepare(`INSERT INTO deploys (repo, at, status, conclusion, url, created_at)
@@ -129,4 +161,4 @@ async function checkDeploys(db, apps, token, owner) {
   }
 }
 
-module.exports = { computeProblems, syncAlerts, checkAllDomains, checkDeploys, containersOf, isCatalogued, MIN, DAY };
+module.exports = { computeProblems, syncAlerts, checkAllDomains, checkRegistrations, checkDeploys, containersOf, isCatalogued, registrable, MIN, DAY };

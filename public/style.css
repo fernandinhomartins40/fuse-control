@@ -1142,9 +1142,3 @@ body.studio-mode .main { max-width: none; padding: 0; }
 #ritmo-form > .grow, #ritmo-form > .check, #ritmo-form > .dlg-actions { grid-column: 1 / -1; }
 #ritmo-form input[type=date] { width: 100%; }
 @media (max-width: 560px) { #ritmo-form { grid-template-columns: 1fr; } }
-.st-codex-help { margin-top: 10px; font-size: .9375rem; }
-.st-codex-help summary { cursor: pointer; color: var(--lilac); font-weight: 700; }
-.st-codex-help code { overflow-wrap: anywhere; }
-.st-codex-alt { align-items: center; gap: 4px; margin-top: 6px; }
-.st-codex-alt .note { margin: 0; font-size: .8125rem; }
-.st-codex-alt button { font-size: .8125rem; padding: 4px 8px; min-height: 30px; }

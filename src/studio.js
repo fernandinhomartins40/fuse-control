@@ -205,73 +205,14 @@ function codexServer(uid) {
     .then(() => { write({ method: 'initialized' }); return s; });
   return s.ready;
 }
-// Dois jeitos de entrar no ChatGPT: por código (precisa da "autorização por código de dispositivo" ligada na conta,
-// em ChatGPT > Configurações > Segurança) ou pelo navegador: no fim o ChatGPT manda para 127.0.0.1:1455 (o servidor do
-// Codex aqui na VPS); no seu computador essa página não abre, então você cola o endereço e o ZapFuse entrega a ele.
-// OAuth do ChatGPT igual ao da extensão do VS Code (mesmo cliente, PKCE). Aqui o ZapFuse troca o código pelos tokens
-// sozinho, sem depender do servidor local do Codex; só o último endereço (127.0.0.1:1455) precisa ser colado.
-const OAUTH = { issuer: process.env.CODEX_OAUTH_ISSUER || 'https://auth.openai.com', client: 'app_EMoamEEZ73f0CkXaXp7hrann', redirect: 'http://127.0.0.1:1455/auth/callback' };
-const oauthPending = new Map();
-const b64url = (b) => b.toString('base64url');
-function codexOAuthStart(uid) {
-  const verifier = b64url(crypto.randomBytes(64));
-  const state = b64url(crypto.randomBytes(32));
-  oauthPending.set(uid, { verifier, state, at: Date.now() });
-  const q = new URLSearchParams({
-    response_type: 'code', client_id: OAUTH.client, redirect_uri: OAUTH.redirect,
-    scope: 'openid profile email offline_access api.connectors.read api.connectors.invoke', code_challenge: b64url(crypto.createHash('sha256').update(verifier).digest()),
-    code_challenge_method: 'S256', id_token_add_organizations: 'true', codex_cli_simplified_flow: 'true', state, originator: 'codex_cli_rs',
-  });
-  return { mode: 'navegador', url: `${OAUTH.issuer}/oauth/authorize?${q}`, done: false, ok: false };
-}
-async function codexLogin(uid, mode = 'codigo') {
+// Login do ChatGPT por código de dispositivo (precisa da "autorização por código de dispositivo" ligada na conta,
+// em ChatGPT > Configurações > Segurança).
+async function codexLogin(uid) {
   assertOwner(uid);
-  if (mode === 'navegador') return codexOAuthStart(uid);
   const s = await codexServer(uid);
   const r = await s.req('account/login/start', { type: 'chatgptDeviceCode' });
   s.login = { mode: 'codigo', url: r.verificationUrl, code: r.userCode, done: false, ok: false };
   return s.login;
-}
-// Login feito no seu computador (como o Fuse Open Photo: o navegador e o Codex na mesma máquina) e enviado para cá:
-// o arquivo auth.json do Codex. É o jeito que a OpenAI indica para servidores sem navegador.
-async function codexImportAuth(uid, text) {
-  assertOwner(uid);
-  let auth;
-  try { auth = JSON.parse(String(text || '')); } catch { throw new Error('Esse arquivo não é o auth.json do Codex (não é JSON).'); }
-  if (!auth?.tokens?.refresh_token || !auth?.tokens?.access_token) throw new Error('Esse arquivo não tem o login do ChatGPT. Envie o auth.json de uma pasta do Codex em que você já entrou.');
-  const old = servers.get(uid);
-  if (old && !old.dead) { old.child.kill('SIGTERM'); await waitFor(() => old.dead, 5000); }
-  const file = path.join(codexHome(uid), 'auth.json');
-  fs.writeFileSync(file, JSON.stringify(auth, null, 2), { mode: 0o600 });
-  usageCache.delete(uid);
-  const a = await (await codexServer(uid)).req('account/read', {});
-  if (!a.account) throw new Error('O Codex não aceitou esse login (pode ter expirado). Entre de novo no Codex do computador e envie o arquivo outra vez.');
-  return { ok: true, email: a.account.email || null, plan: a.account.planType || null };
-}
-async function codexLoginCallback(uid, pasted) {
-  assertOwner(uid);
-  const p = oauthPending.get(uid);
-  if (!p || Date.now() - p.at > 15 * 60000) throw new Error('O pedido de login expirou. Clique em "Entrar com ChatGPT" de novo.');
-  let u;
-  try { u = new URL(String(pasted || '').trim()); } catch { throw new Error('Cole o endereço inteiro da barra do navegador (começa com http://127.0.0.1:1455)'); }
-  const code = u.searchParams.get('code');
-  if (u.searchParams.get('error')) throw new Error(`O ChatGPT não autorizou: ${u.searchParams.get('error_description') || u.searchParams.get('error')}`);
-  if (!code) throw new Error('Esse endereço não tem o código do login. Copie o endereço da página que abriu depois de entrar no ChatGPT.');
-  if (u.searchParams.get('state') !== p.state) throw new Error('Esse endereço é de outro pedido de login. Clique em "Entrar com ChatGPT" de novo e use o endereço novo.');
-  const r = await fetch(`${OAUTH.issuer}/oauth/token`, {
-    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: AbortSignal.timeout(30000),
-    body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: OAUTH.redirect, client_id: OAUTH.client, code_verifier: p.verifier }),
-  });
-  const t = await r.json().catch(() => ({}));
-  if (!r.ok || !t.access_token || !t.refresh_token) throw new Error(`O ChatGPT recusou o código (${t.error_description || t.error || r.status}). Clique em "Entrar com ChatGPT" de novo.`);
-  oauthPending.delete(uid);
-  let claims = {};
-  try { claims = JSON.parse(Buffer.from(String(t.id_token).split('.')[1], 'base64url').toString())['https://api.openai.com/auth'] || {}; } catch {}
-  return codexImportAuth(uid, JSON.stringify({
-    auth_mode: 'chatgpt', OPENAI_API_KEY: null,
-    tokens: { id_token: t.id_token, access_token: t.access_token, refresh_token: t.refresh_token, account_id: claims.chatgpt_account_id || null },
-    last_refresh: new Date().toISOString(),
-  }));
 }
 async function codexLoginStatus(uid) {
   const l = servers.get(uid)?.login;
@@ -745,7 +686,7 @@ function stop(uid, chatId) {
 }
 
 module.exports = {
-  ROLES, ENGINES, isOwner, credsOut, claudeLoginStart, claudeLoginCode, claudeLogout, codexLogin, codexLoginCallback, codexImportAuth, codexLoginStatus, codexLogout,
+  ROLES, ENGINES, isOwner, credsOut, claudeLoginStart, claudeLoginCode, claudeLogout, codexLogin, codexLoginStatus, codexLogout,
   usage, claudeLimits, codexLimits, models, AGENT_KEY_NAME,
   brands, brand, brandOut, saveBrand, removeBrand, addAssets, removeAsset, guideText,
   chats, createChat, setChatModel, removeChat, messages, sendMessage, stop,

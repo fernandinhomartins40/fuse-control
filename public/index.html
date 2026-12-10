@@ -485,20 +485,7 @@
             <section class="sx-acc">
               <h3><i class="fa-solid fa-terminal" aria-hidden="true"></i> Codex <span id="st-codex-state" class="pill"></span></h3>
               <div id="st-codex-usage" class="sx-usage"></div>
-              <div class="row"><button id="st-codex-browser" class="primary" type="button"><i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i> Entrar com ChatGPT</button><button id="st-codex-off" class="quiet danger" type="button">Sair da conta</button></div>
-              <div id="st-codex-flow" class="st-device" hidden>
-                <ol class="steps">
-                  <li>Na aba que abriu, entre na sua conta do ChatGPT e clique em <b>Continuar</b>/<b>Autorizar</b>. (Não abriu? <a id="st-codex-url" href="#" target="_blank" rel="noopener">Abra aqui</a>.)</li>
-                  <li>No fim, a aba mostra <b>"Não é possível acessar esse site"</b> com o endereço <code>127.0.0.1:1455</code>. É assim mesmo: o login está nesse endereço.</li>
-                  <li>Clique na barra de endereço dessa aba, copie tudo (Ctrl+A, Ctrl+C), volte aqui e cole (Ctrl+V):</li>
-                </ol>
-                <form id="st-codex-cb-form" class="row">
-                  <div><label for="st-codex-cb">Endereço da página</label><input id="st-codex-cb" type="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:1455/auth/callback?code=..."></div>
-                  <button class="primary" type="submit">Confirmar</button>
-                </form>
-              </div>
-              <div class="row st-codex-alt"><span class="note">Outras formas:</span><button id="st-codex-file" class="quiet" type="button" title="Envia o arquivo auth.json do Codex do seu computador (pasta %USERPROFILE%\.codex)">Enviar login do computador</button><button id="st-codex-login" class="quiet" type="button">Entrar com código</button></div>
-              <input id="st-codex-file-input" type="file" accept=".json,application/json" hidden>
+              <div class="row"><button id="st-codex-login" class="primary" type="button"><i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i> Entrar com ChatGPT</button><button id="st-codex-off" class="quiet danger" type="button">Sair da conta</button></div>
               <div id="st-codex-device" class="st-device" hidden></div>
             </section>
             <p id="st-install" class="note" hidden></p>

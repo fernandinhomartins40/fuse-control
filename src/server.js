@@ -727,11 +727,8 @@ app.get('/api/studio', wrap(async (req, res) => res.json({ creds: await studio.c
 app.post('/api/studio/claude-login', noKey, wrap(async (req, res) => res.json(await studio.claudeLoginStart(req.user.id))));
 app.post('/api/studio/claude-login/code', noKey, wrap(async (req, res) => res.json(await studio.claudeLoginCode(req.user.id, req.body?.code))));
 app.post('/api/studio/claude-logout', noKey, wrap(async (req, res) => res.json(studio.claudeLogout(req.user.id))));
-app.post('/api/studio/codex-login', noKey, wrap(async (req, res) => res.json(await studio.codexLogin(req.user.id, req.body?.mode))));
+app.post('/api/studio/codex-login', noKey, wrap(async (req, res) => res.json(await studio.codexLogin(req.user.id))));
 // Login do Codex feito no computador (auth.json): lido só da memória, nunca gravado em uploads.
-const authUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 64 * 1024, files: 1 } });
-app.post('/api/studio/codex-auth', authUpload.single('file'), wrap(async (req, res) => res.json(await studio.codexImportAuth(req.user.id, req.file ? req.file.buffer.toString('utf8') : req.body?.auth))));
-app.post('/api/studio/codex-login/callback', noKey, wrap(async (req, res) => res.json(await studio.codexLoginCallback(req.user.id, req.body?.url))));
 app.get('/api/studio/codex-login', wrap(async (req, res) => res.json(await studio.codexLoginStatus(req.user.id))));
 app.post('/api/studio/codex-logout', noKey, wrap(async (req, res) => res.json(await studio.codexLogout(req.user.id))));
 app.get('/api/studio/usage', wrap(async (req, res) => res.json(await studio.usage(req.user.id, req.query.fresh === '1'))));

@@ -1,0 +1,23 @@
+{
+  "modelo": { "id": "checklist", "nome": "Dica em lista", "tipo": "dica", "descricao": "Lista numerada num cartão claro, para salvar e compartilhar." },
+  "formato": "zapfuse-arte", "versao": 1, "largura": 1080, "altura": 1350,
+  "fundo": { "cor": "$primaria" },
+  "camadas": [
+    { "tipo": "imagem", "nome": "Logo", "src": "$logo", "x": 80, "y": 60, "largura": 160 },
+    { "tipo": "retangulo", "nome": "Cartão", "x": 60, "y": 260, "largura": 960, "altura": 1020, "cantos": 48, "cor": "$claro", "sombra": { "cor": "rgba(0,0,0,0.25)", "desfoque": 50, "x": 0, "y": 20 } },
+    { "tipo": "texto", "nome": "Título", "texto": "Checklist antes da prova", "x": 120, "y": 330, "largura": 840, "fonte": "$fonte_titulo", "tamanho": 80, "peso": 800, "entrelinhas": 1.04, "cor": "$escuro" },
+    { "tipo": "elipse", "nome": "Círculo 1", "x": 120, "y": 580, "largura": 76, "altura": 76, "cor": "$primaria" },
+    { "tipo": "texto", "nome": "Número 1", "texto": "1", "x": 120, "y": 592, "largura": 76, "fonte": "$fonte_titulo", "tamanho": 44, "peso": 800, "alinhamento": "centro", "cor": "$sobre_primaria" },
+    { "tipo": "texto", "nome": "Item 1", "texto": "Documento com foto", "x": 230, "y": 591, "largura": 730, "fonte": "$fonte_texto", "tamanho": 44, "peso": 600, "cor": "$escuro" },
+    { "tipo": "elipse", "nome": "Círculo 2", "x": 120, "y": 730, "largura": 76, "altura": 76, "cor": "$primaria" },
+    { "tipo": "texto", "nome": "Número 2", "texto": "2", "x": 120, "y": 742, "largura": 76, "fonte": "$fonte_titulo", "tamanho": 44, "peso": 800, "alinhamento": "centro", "cor": "$sobre_primaria" },
+    { "tipo": "texto", "nome": "Item 2", "texto": "Caneta preta transparente", "x": 230, "y": 741, "largura": 730, "fonte": "$fonte_texto", "tamanho": 44, "peso": 600, "cor": "$escuro" },
+    { "tipo": "elipse", "nome": "Círculo 3", "x": 120, "y": 880, "largura": 76, "altura": 76, "cor": "$primaria" },
+    { "tipo": "texto", "nome": "Número 3", "texto": "3", "x": 120, "y": 892, "largura": 76, "fonte": "$fonte_titulo", "tamanho": 44, "peso": 800, "alinhamento": "centro", "cor": "$sobre_primaria" },
+    { "tipo": "texto", "nome": "Item 3", "texto": "Comprovante de inscrição", "x": 230, "y": 891, "largura": 730, "fonte": "$fonte_texto", "tamanho": 44, "peso": 600, "cor": "$escuro" },
+    { "tipo": "elipse", "nome": "Círculo 4", "x": 120, "y": 1030, "largura": 76, "altura": 76, "cor": "$primaria" },
+    { "tipo": "texto", "nome": "Número 4", "texto": "4", "x": 120, "y": 1042, "largura": 76, "fonte": "$fonte_titulo", "tamanho": 44, "peso": 800, "alinhamento": "centro", "cor": "$sobre_primaria" },
+    { "tipo": "texto", "nome": "Item 4", "texto": "Chegar 1 hora antes", "x": 230, "y": 1041, "largura": 730, "fonte": "$fonte_texto", "tamanho": 44, "peso": 600, "cor": "$escuro" },
+    { "tipo": "texto", "nome": "Rodapé", "texto": "Salve para não esquecer", "x": 120, "y": 1180, "largura": 840, "fonte": "$fonte_texto", "tamanho": 34, "peso": 700, "cor": "$escuro", "opacidade": 0.55 }
+  ]
+}

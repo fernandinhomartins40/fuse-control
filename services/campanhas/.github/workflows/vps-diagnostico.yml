@@ -1,0 +1,155 @@
+name: Diagnóstico do app na VPS (somente leitura)
+
+# Mostra, SEM ALTERAR NADA, o estado do container e os motivos das últimas falhas de envio.
+# O repositório é público: telefones e textos das mensagens NÃO são impressos (números longos são mascarados).
+
+"on":
+  workflow_dispatch:
+  # Roda também quando este arquivo muda (para poder ser disparado por push)
+  push:
+    paths:
+      - .github/workflows/vps-diagnostico.yml
+
+permissions:
+  contents: read
+
+env:
+  VPS_HOST: 72.60.10.108
+  VPS_USER: root
+  SSH_OPTS: -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR
+
+jobs:
+  diagnostico:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Instalar sshpass
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+
+      - name: Coletar informações (read-only)
+        env:
+          SSHPASS: ${{ secrets.VPS_PASSWORD }}
+        run: |
+          sshpass -e ssh $SSH_OPTS "${VPS_USER}@${VPS_HOST}" 'bash -s' <<'EOF' | sed -E 's/[0-9]{8,}/<num>/g'
+          C=para2026-whatsapp
+          echo "=== Container ==="
+          docker ps -a --filter "name=^${C}$" --format '{{.Names}} {{.Image}} {{.Status}}'
+          docker stats --no-stream --format '{{.Name}} mem={{.MemUsage}} cpu={{.CPUPerc}}' "$C" || true
+          echo; echo "=== Versões ==="
+          docker exec "$C" node -e "const v=(p)=>JSON.parse(require('fs').readFileSync('node_modules/'+p+'/package.json')).version; console.log('node', process.version, 'wa-js', v('@wppconnect/wa-js'), 'playwright', v('playwright'))"
+          echo; echo "=== Últimas falhas e envios (sem telefone nem texto) ==="
+          docker exec -i "$C" node - <<'JS'
+          const db = new (require('better-sqlite3'))('/app/data/envios.db', { readonly: true });
+          console.log('por status:', JSON.stringify(db.prepare('SELECT status, COUNT(*) n FROM send_log GROUP BY status').all()));
+          console.log('erros mais comuns:');
+          for (const r of db.prepare("SELECT error, COUNT(*) n, MAX(created_at) ultimo FROM send_log WHERE status='failed' GROUP BY error ORDER BY ultimo DESC LIMIT 15").all()) console.log(' ', r.n, 'x', r.ultimo, '|', r.error);
+          // Por conta (e-mail mascarado): quantos números já receberam com sucesso, pelo histórico e pela lista.
+          const mask = (e) => String(e).replace(/^(.{2}).*@/, '$1***@');
+          console.log('contas (id, e-mail, criada, último login, contatos, enviados na lista, números distintos com envio ok no histórico):');
+          for (const r of db.prepare(`SELECT u.id, u.email, u.created_at, u.last_login,
+              (SELECT COUNT(*) FROM contacts c WHERE c.user_id = u.id) contatos,
+              (SELECT COUNT(*) FROM contacts c WHERE c.user_id = u.id AND c.status = 'sent') enviados_lista,
+              (SELECT COUNT(DISTINCT l.phone) FROM send_log l WHERE l.user_id = u.id AND l.status = 'sent') enviados_hist
+              FROM users u ORDER BY u.id`).all()) console.log(' ', r.id, mask(r.email), r.created_at, r.last_login, r.contatos, r.enviados_lista, r.enviados_hist);
+          console.log('números distintos com envio ok (todas as contas):', db.prepare(`SELECT COUNT(*) n FROM (
+              SELECT phone FROM send_log WHERE status = 'sent' UNION SELECT phone FROM contacts WHERE status = 'sent')`).get().n);
+          console.log('tabelas:');
+          for (const t of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all()) console.log(' ', t.name, db.prepare(`SELECT COUNT(*) n FROM "${t.name}"`).get().n);
+          console.log('histórico por dia/conta/status:');
+          for (const r of db.prepare("SELECT substr(created_at, 1, 10) dia, user_id, status, COUNT(*) n FROM send_log GROUP BY 1, 2, 3 ORDER BY 1, 2, 3").all()) console.log(' ', r.dia, 'conta', r.user_id, r.status, r.n);
+          console.log('lista por conta/status:', JSON.stringify(db.prepare('SELECT user_id, status, COUNT(*) n FROM contacts GROUP BY 1, 2').all()));
+          console.log('números distintos no histórico (qualquer status):', db.prepare('SELECT COUNT(DISTINCT phone) n FROM send_log').get().n);
+          console.log('números distintos em todas as listas:', db.prepare('SELECT COUNT(DISTINCT phone) n FROM contacts').get().n);
+          console.log('falhas por motivo e conta:');
+          for (const r of db.prepare("SELECT user_id, error, COUNT(*) n, MIN(created_at) de, MAX(created_at) ate FROM send_log WHERE status = 'failed' GROUP BY 1, 2 ORDER BY 3 DESC").all()) console.log(' ', 'conta', r.user_id, r.n, 'x', r.de, '→', r.ate, '|', r.error);
+          console.log('últimos 20 registros:');
+          for (const r of db.prepare('SELECT created_at, status, error FROM send_log ORDER BY id DESC LIMIT 20').all()) console.log(' ', r.created_at, r.status, r.error || '');
+          const has = (t) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t);
+          if (has('campaigns')) {
+            console.log('campanhas (id, situação, itens por status):');
+            for (const c of db.prepare('SELECT id, status FROM campaigns').all()) console.log(' ', c.id, c.status, JSON.stringify(db.prepare('SELECT status, COUNT(*) n FROM campaign_items WHERE campaign_id = ? GROUP BY status').all(c.id)));
+            console.log('agendamentos (id, horário, dias, modo, ativo, conteúdos):');
+            for (const s of db.prepare('SELECT s.id, s.time, s.days, s.mode, s.active, (SELECT COUNT(*) FROM schedule_items i WHERE i.schedule_id = s.id) n FROM schedules s').all()) console.log(' ', JSON.stringify(s));
+            console.log('contatos: sem WhatsApp', db.prepare('SELECT COUNT(*) n FROM contacts WHERE no_whatsapp = 1').get().n, '| saíram', db.prepare('SELECT COUNT(*) n FROM contacts WHERE opted_out = 1').get().n, '| responderam', db.prepare('SELECT COUNT(*) n FROM contacts WHERE replied_at IS NOT NULL').get().n, '| quentes', db.prepare('SELECT COUNT(*) n FROM contacts WHERE warm = 1').get().n);
+            const cfg = db.prepare("SELECT value FROM settings WHERE key = 'engine'").get();
+            if (cfg) { const c = JSON.parse(cfg.value); delete c.optoutWords; console.log('ajustes do motor:', JSON.stringify(c)); }
+            // Redes sociais: só se está preenchido (nunca o valor do ID, da chave ou dos tokens).
+            if (has('social_apps')) for (const r of db.prepare('SELECT user_id, app_id, app_secret, config_id, base_url FROM social_apps').all()) console.log('meta app conta', r.user_id, '| id preenchido:', /^\d+$/.test(r.app_id || ''), '| chave preenchida (32):', (r.app_secret || '').length === 32, '| config:', !!r.config_id, '| site:', r.base_url, '| contas:', JSON.stringify(db.prepare('SELECT network, COUNT(*) n FROM social_accounts WHERE user_id = ? GROUP BY network').all(r.user_id)));
+            if (has('outreach_campaigns')) {
+              console.log('campanhas de canal (id, canal, situação, por dia, criada, itens por status):');
+              for (const c of db.prepare('SELECT id, channel, status, per_day, created_at FROM outreach_campaigns').all()) console.log(' ', c.id, c.channel, c.status, c.per_day, c.created_at, JSON.stringify(db.prepare('SELECT status, COUNT(*) n FROM outreach_items WHERE campaign_id = ? GROUP BY status').all(c.id)));
+              console.log('motivos de falha/pulo das campanhas de canal:');
+              for (const r of db.prepare("SELECT campaign_id, status, error, COUNT(*) n FROM outreach_items WHERE status IN ('failed','skipped') GROUP BY 1, 2, 3").all()) console.log(' ', r.campaign_id, r.status, r.n, 'x', String(r.error || '').replace(/[A-Za-z0-9_.+-]+@[A-Za-z0-9_.-]+/g, '<email>'));
+              if (has('email_settings')) for (const r of db.prepare('SELECT * FROM email_settings').all()) console.log('e-mail conta', r.user_id, '| chave preenchida:', !!r.api_key, '| remetente:', !!r.from_email, '| site:', r.base_url || null, '| por minuto:', r.per_minute);
+            }
+            console.log('campanhas WhatsApp criadas (id, situação, criada):', JSON.stringify(db.prepare('SELECT id, status, created_at FROM campaigns ORDER BY id DESC LIMIT 15').all()));
+            console.log('eventos de envio recentes (sem nomes):');
+            for (const r of db.prepare("SELECT created_at, level, message FROM events WHERE created_at >= datetime('now','localtime','-2 days') AND level IN ('warn','error','info') ORDER BY id DESC LIMIT 25").all()) if (!/pediu para sair|[+][0-9]/.test(r.message)) console.log(' ', r.created_at, r.level, r.message.replace(/"[^"]*"/g, '"…"'));
+            console.log('eventos por nível (últimos 2 dias):', JSON.stringify(db.prepare("SELECT level, COUNT(*) n FROM events WHERE created_at >= datetime('now','localtime','-2 days') GROUP BY level").all()));
+          }
+          JS
+          echo; echo "=== Tokens da Meta (só validade e permissões; sem nomes nem valores) ==="
+          docker exec -i "$C" node - <<'JS' || true
+          const db = new (require('better-sqlite3'))('/app/data/envios.db', { readonly: true });
+          const has = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'social_apps'").get();
+          (async () => {
+            if (!has) return;
+            for (const a of db.prepare('SELECT * FROM social_apps WHERE app_id IS NOT NULL AND app_secret IS NOT NULL').all()) {
+              const app = `${a.app_id}|${a.app_secret}`;
+              const need = { facebook: ['pages_manage_posts', 'pages_read_engagement', 'pages_show_list', 'pages_manage_metadata', 'read_insights', 'pages_read_user_content', 'pages_manage_engagement', 'pages_manage_ads', 'ads_read', 'ads_management', 'leads_retrieval', 'catalog_management'], instagram: ['instagram_basic', 'instagram_content_publish', 'instagram_manage_insights', 'instagram_manage_comments', 'instagram_manage_messages', 'instagram_manage_contents', 'instagram_manage_engagement'] };
+              let i = 0;
+              for (const acc of db.prepare('SELECT network, ext_id, token FROM social_accounts WHERE user_id = ? ORDER BY network').all(a.user_id)) {
+                i++;
+                const q = new URLSearchParams({ input_token: acc.token, access_token: app });
+                const d = (await (await fetch('https://graph.facebook.com/v23.0/debug_token?' + q)).json()).data || {};
+                const miss = need[acc.network].filter((s) => !(d.scopes || []).includes(s));
+                let extra = '';
+                if (acc.network === 'instagram') {
+                  const r = await (await fetch(`https://graph.facebook.com/v23.0/${acc.ext_id}/content_publishing_limit?fields=quota_usage,config&access_token=${acc.token}`)).json();
+                  extra = r.error ? `limite: erro ${r.error.code}` : `limite: ${JSON.stringify(r.data?.[0] || {})}`;
+                }
+                console.log(` conta ${a.user_id} #${i} ${acc.network} | válido: ${d.is_valid} | tipo: ${d.type} | expira: ${d.expires_at ? (d.expires_at === 0 ? 'nunca' : new Date(d.expires_at * 1000).toISOString().slice(0, 10)) : 'nunca'} | faltam: ${miss.join(',') || 'nada'} ${extra}`);
+              }
+            }
+          })();
+          JS
+          echo; echo "=== Contatos criados por minuto (últimos 7 dias; só contagens e DDDs) ==="
+          docker exec -i "$C" node - <<'JS' || true
+          const db = new (require('better-sqlite3'))('/app/data/envios.db', { readonly: true });
+          for (const r of db.prepare(`SELECT user_id, substr(created_at, 1, 16) min, COUNT(*) n,
+              SUM(EXISTS(SELECT 1 FROM send_log l WHERE l.user_id = c.user_id AND l.phone = c.phone)) com_envio,
+              SUM(EXISTS(SELECT 1 FROM campaign_items i WHERE i.contact_id = c.id)) em_campanha
+              FROM contacts c WHERE created_at >= datetime('now', 'localtime', '-7 days') GROUP BY 1, 2 HAVING n >= 3 ORDER BY 2`).all()) {
+            const ddd = db.prepare("SELECT substr(phone, 3, 2) d, COUNT(*) n FROM contacts WHERE user_id = ? AND substr(created_at, 1, 16) = ? GROUP BY 1 ORDER BY 2 DESC LIMIT 8").all(r.user_id, r.min);
+            console.log(` conta ${r.user_id} | ${r.min} | ${r.n} contatos | com envio: ${r.com_envio} | em campanha: ${r.em_campanha} | DDDs: ${ddd.map((x) => x.d + ':' + x.n).join(' ')}`);
+          }
+          console.log(' total de contatos por conta:', JSON.stringify(db.prepare('SELECT user_id, COUNT(*) n FROM contacts GROUP BY 1').all()));
+          JS
+          echo; echo "=== Páginas e Instagram ligado (só as com 'fuse' no nome aparecem com nome) ==="
+          docker exec -i "$C" node - <<'JS' || true
+          const db = new (require('better-sqlite3'))('/app/data/envios.db', { readonly: true });
+          (async () => {
+            if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'social_accounts'").get()) return;
+            const igIds = new Set(db.prepare("SELECT ext_id FROM social_accounts WHERE network = 'instagram'").all().map((r) => r.ext_id));
+            let sem = 0;
+            for (const p of db.prepare("SELECT ext_id, name, token FROM social_accounts WHERE network = 'facebook'").all()) {
+              const r = await (await fetch(`https://graph.facebook.com/v23.0/${p.ext_id}?fields=instagram_business_account{id,username},connected_instagram_account{id,username}&access_token=${p.token}`)).json();
+              const ib = r.instagram_business_account, ci = r.connected_instagram_account;
+              if (!ib) sem++;
+              if (/fuse/i.test(p.name || '')) console.log(` Página "${p.name}" | instagram_business_account: ${ib ? '@' + ib.username + (igIds.has(ib.id) ? ' (salvo no app)' : ' (NÃO salvo no app)') : 'nenhum'} | connected_instagram_account: ${ci ? '@' + ci.username : 'nenhum'}${r.error ? ' | erro ' + r.error.code + ': ' + r.error.message : ''}`);
+            }
+            console.log(` Páginas sem Instagram profissional ligado: ${sem}`);
+            const ig = db.prepare("SELECT username FROM social_accounts WHERE network = 'instagram'").all().map((r) => r.username || '');
+            console.log(' Instagram no app com "fuse" no nome:', ig.filter((u) => /fuse/i.test(u)).map((u) => '@' + u).join(', ') || 'nenhum');
+          })();
+          JS
+          echo; echo "=== Arquivos de dados no container (sem as sessões do navegador) ===\"
+          docker exec "$C" sh -c 'cd /app/data && find . -path ./wa-sessions -prune -o -type f -printf "%TY-%Tm-%Td %10s %p\n" | sort' | head -60
+          docker exec "$C" sh -c 'du -sh /app/data/wa-sessions/* 2>/dev/null'
+          echo; echo "=== Outros bancos .db na VPS e volumes Docker ==="
+          find / -xdev \( -name '*.db' -o -name '*.sqlite*' \) -size +10k -path '*para2026*' 2>/dev/null | head -20
+          find /opt /root /home -xdev -name 'envios*.db*' 2>/dev/null | head -20
+          docker volume ls --format '{{.Name}}' | grep -iE 'para|zap|whats|envio' || true
+          for v in $(docker volume ls --format '{{.Name}}' | grep -iE 'para|zap|whats|envio'); do echo "--- $v"; ls -la "$(docker volume inspect -f '{{.Mountpoint}}' "$v")" 2>/dev/null | head; done
+          echo; echo "=== Logs do container (últimas 150 linhas) ==="
+          docker logs --tail 150 "$C" 2>&1
+          EOF

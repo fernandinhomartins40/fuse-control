@@ -1,0 +1,22 @@
+{
+  "modelo": { "id": "evento", "nome": "Evento", "tipo": "evento", "descricao": "Convite para evento ou aula ao vivo, com data em destaque, horário, local e botão." },
+  "formato": "zapfuse-arte", "versao": 1, "largura": 1080, "altura": 1350,
+  "fundo": { "cor": "$escuro" },
+  "camadas": [
+    { "tipo": "retangulo", "nome": "Faixa", "x": 0, "y": 0, "largura": 1080, "altura": 630, "cor": "$primaria" },
+    { "tipo": "elipse", "nome": "Círculo", "x": 660, "y": -200, "largura": 640, "altura": 640, "cor": "$sobre_primaria@10" },
+    { "tipo": "imagem", "nome": "Logo", "src": "$logo", "x": 80, "y": 80, "largura": 200 },
+    { "tipo": "texto", "nome": "Chamada", "texto": "EVENTO AO VIVO E GRÁTIS", "x": 80, "y": 310, "largura": 900, "fonte": "$fonte_texto", "tamanho": 30, "peso": 800, "espacamento": 180, "cor": "$sobre_primaria", "opacidade": 0.85 },
+    { "tipo": "texto", "nome": "Título", "texto": "Aulão de revisão final", "x": 80, "y": 360, "largura": 900, "fonte": "$fonte_titulo", "tamanho": 108, "peso": 800, "entrelinhas": 1, "cor": "$sobre_primaria" },
+    { "tipo": "grupo", "nome": "Data", "camadas": [
+      { "tipo": "retangulo", "nome": "Data fundo", "x": 80, "y": 710, "largura": 220, "altura": 240, "cantos": 28, "cor": "$secundaria" },
+      { "tipo": "texto", "nome": "Dia", "texto": "15", "x": 80, "y": 732, "largura": 220, "fonte": "$fonte_titulo", "tamanho": 128, "peso": 900, "entrelinhas": 0.95, "alinhamento": "centro", "cor": "$sobre_secundaria" },
+      { "tipo": "texto", "nome": "Mês", "texto": "DEZ", "x": 80, "y": 872, "largura": 220, "fonte": "$fonte_texto", "tamanho": 42, "peso": 800, "espacamento": 150, "alinhamento": "centro", "cor": "$sobre_secundaria" }
+    ] },
+    { "tipo": "texto", "nome": "Quando", "texto": "Sábado, às 19h", "x": 350, "y": 728, "largura": 650, "fonte": "$fonte_titulo", "tamanho": 56, "peso": 800, "cor": "#FFFFFF" },
+    { "tipo": "texto", "nome": "Onde", "texto": "No nosso canal do YouTube", "x": 350, "y": 808, "largura": 650, "fonte": "$fonte_texto", "tamanho": 40, "cor": "#FFFFFF", "opacidade": 0.82 },
+    { "tipo": "texto", "nome": "Detalhe", "texto": "Tira-dúvidas ao vivo no final", "x": 350, "y": 878, "largura": 650, "fonte": "$fonte_texto", "tamanho": 34, "peso": 600, "cor": "$secundaria" },
+    { "tipo": "retangulo", "nome": "Botão", "x": 80, "y": 1110, "largura": 920, "altura": 130, "cantos": 65, "cor": "$secundaria" },
+    { "tipo": "texto", "nome": "Texto do botão", "texto": "Garanta sua vaga", "x": 80, "y": 1142, "largura": 920, "fonte": "$fonte_titulo", "tamanho": 56, "peso": 800, "alinhamento": "centro", "cor": "$sobre_secundaria" }
+  ]
+}

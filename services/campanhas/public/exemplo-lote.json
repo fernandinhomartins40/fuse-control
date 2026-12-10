@@ -1,0 +1,27 @@
+{
+  "lote": "Fuse à Prova - semana 50",
+  "padrao": { "grupo": "Fuse à Prova" },
+  "envios": [
+    {
+      "quando": "2026-12-14 08:00",
+      "texto": "{periodo}, turma! 📚 Questão do dia:\n\nQual é a capital do Brasil?\nA) São Paulo\nB) Brasília\nC) Rio de Janeiro",
+      "midias": ["questao-14.mp4"]
+    },
+    {
+      "quando": "2026-12-14 20:00",
+      "texto": "✅ Resposta de hoje: letra B, Brasília.",
+      "midias": ["resposta-14.jpg"]
+    },
+    {
+      "quando": "2026-12-15 08:00",
+      "texto": "{periodo}! Questão do dia: veja o vídeo 👇",
+      "midias": ["questao-15.mp4"],
+      "midia_primeiro": false
+    },
+    {
+      "quando": "2026-12-15 09:30",
+      "para": "11999998888",
+      "texto": "Oi {nome}! Seu material da semana está no grupo."
+    }
+  ]
+}

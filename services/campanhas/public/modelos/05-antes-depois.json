@@ -1,0 +1,18 @@
+{
+  "modelo": { "id": "antes-depois", "nome": "Antes e depois", "tipo": "antes-e-depois", "descricao": "Comparação lado a lado: como era e como fica com o seu produto." },
+  "formato": "zapfuse-arte", "versao": 1, "largura": 1080, "altura": 1350,
+  "fundo": { "cor": "$claro" },
+  "camadas": [
+    { "tipo": "imagem", "nome": "Logo", "src": "$logo", "x": 80, "y": 70, "largura": 180 },
+    { "tipo": "texto", "nome": "Título", "texto": "O que muda com o método", "x": 80, "y": 230, "largura": 920, "fonte": "$fonte_titulo", "tamanho": 84, "peso": 800, "entrelinhas": 1.04, "cor": "$escuro" },
+    { "tipo": "retangulo", "nome": "Painel antes", "x": 80, "y": 470, "largura": 440, "altura": 700, "cantos": 36, "cor": "$escuro@08" },
+    { "tipo": "retangulo", "nome": "Painel depois", "x": 560, "y": 470, "largura": 440, "altura": 700, "cantos": 36, "cor": "$primaria" },
+    { "tipo": "texto", "nome": "Rótulo antes", "texto": "ANTES", "x": 124, "y": 520, "largura": 360, "fonte": "$fonte_texto", "tamanho": 32, "peso": 800, "espacamento": 200, "cor": "$escuro", "opacidade": 0.55 },
+    { "tipo": "texto", "nome": "Rótulo depois", "texto": "DEPOIS", "x": 604, "y": 520, "largura": 360, "fonte": "$fonte_texto", "tamanho": 32, "peso": 800, "espacamento": 200, "cor": "$sobre_primaria", "opacidade": 0.8 },
+    { "tipo": "texto", "nome": "Antes", "texto": "3 horas para montar uma aula\n\nMaterial espalhado em 5 apps\n\nAlunos sem retorno", "x": 124, "y": 600, "largura": 356, "fonte": "$fonte_texto", "tamanho": 40, "entrelinhas": 1.2, "cor": "$escuro", "opacidade": 0.75 },
+    { "tipo": "texto", "nome": "Depois", "texto": "15 minutos com modelos prontos\n\nTudo num lugar só\n\nCorreção automática", "x": 604, "y": 600, "largura": 356, "fonte": "$fonte_texto", "tamanho": 40, "peso": 700, "entrelinhas": 1.2, "cor": "$sobre_primaria" },
+    { "tipo": "elipse", "nome": "Círculo da seta", "x": 490, "y": 770, "largura": 100, "altura": 100, "cor": "$secundaria", "sombra": { "cor": "rgba(0,0,0,0.25)", "desfoque": 20, "x": 0, "y": 6 } },
+    { "tipo": "seta", "nome": "Seta", "x": 514, "y": 800, "largura": 52, "altura": 40, "cor": "$sobre_secundaria" },
+    { "tipo": "texto", "nome": "Rodapé", "texto": "Teste grátis por 7 dias", "x": 80, "y": 1222, "largura": 920, "fonte": "$fonte_titulo", "tamanho": 40, "peso": 700, "alinhamento": "centro", "cor": "$escuro" }
+  ]
+}

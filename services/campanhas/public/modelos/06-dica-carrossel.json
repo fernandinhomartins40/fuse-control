@@ -1,0 +1,44 @@
+{
+  "modelo": { "id": "dica-carrossel", "nome": "Dicas em carrossel", "tipo": "dica", "descricao": "Carrossel de 5 páginas: capa com gancho, três dicas numeradas e chamada para ação." },
+  "formato": "zapfuse-arte", "versao": 2, "largura": 1080, "altura": 1350,
+  "paginas": [
+    { "fundo": { "cor": "$primaria" }, "camadas": [
+      { "tipo": "elipse", "nome": "Círculo", "x": 560, "y": 820, "largura": 760, "altura": 760, "cor": "$sobre_primaria@08" },
+      { "tipo": "imagem", "nome": "Logo", "src": "$logo", "x": 80, "y": 80, "largura": 200 },
+      { "tipo": "texto", "nome": "Página", "texto": "1/5", "x": 880, "y": 96, "largura": 120, "fonte": "$fonte_texto", "tamanho": 30, "peso": 700, "alinhamento": "direita", "cor": "$sobre_primaria", "opacidade": 0.7 },
+      { "tipo": "texto", "nome": "Etiqueta", "texto": "GUIA RÁPIDO", "x": 80, "y": 330, "largura": 900, "fonte": "$fonte_texto", "tamanho": 32, "peso": 800, "espacamento": 220, "cor": "$sobre_primaria", "opacidade": 0.8 },
+      { "tipo": "texto", "nome": "Título", "texto": "3 dicas para estudar menos e render mais", "x": 80, "y": 390, "largura": 920, "fonte": "$fonte_titulo", "tamanho": 116, "peso": 800, "entrelinhas": 1, "cor": "$sobre_primaria" },
+      { "tipo": "texto", "nome": "Arraste", "texto": "Arraste para o lado  →", "x": 80, "y": 1170, "largura": 900, "fonte": "$fonte_texto", "tamanho": 38, "peso": 700, "cor": "$sobre_primaria" }
+    ] },
+    { "fundo": { "cor": "$claro" }, "camadas": [
+      { "tipo": "texto", "nome": "Página", "texto": "2/5", "x": 880, "y": 96, "largura": 120, "fonte": "$fonte_texto", "tamanho": 30, "peso": 700, "alinhamento": "direita", "cor": "$escuro", "opacidade": 0.5 },
+      { "tipo": "texto", "nome": "Número", "texto": "01", "x": 70, "y": 170, "largura": 600, "fonte": "$fonte_titulo", "tamanho": 240, "peso": 900, "entrelinhas": 1, "cor": "$primaria" },
+      { "tipo": "texto", "nome": "Dica", "texto": "Estude em blocos de 25 minutos", "x": 80, "y": 500, "largura": 920, "fonte": "$fonte_titulo", "tamanho": 88, "peso": 800, "entrelinhas": 1.04, "cor": "$escuro" },
+      { "tipo": "texto", "nome": "Explicação", "texto": "Pausas curtas ajudam a memória a fixar o conteúdo. Use um timer e respeite o intervalo.", "x": 80, "y": 760, "largura": 880, "fonte": "$fonte_texto", "tamanho": 42, "entrelinhas": 1.4, "cor": "$escuro", "opacidade": 0.75 },
+      { "tipo": "retangulo", "nome": "Traço", "x": 80, "y": 1190, "largura": 140, "altura": 14, "cantos": 7, "cor": "$secundaria" }
+    ] },
+    { "fundo": { "cor": "$claro" }, "camadas": [
+      { "tipo": "texto", "nome": "Página", "texto": "3/5", "x": 880, "y": 96, "largura": 120, "fonte": "$fonte_texto", "tamanho": 30, "peso": 700, "alinhamento": "direita", "cor": "$escuro", "opacidade": 0.5 },
+      { "tipo": "texto", "nome": "Número", "texto": "02", "x": 70, "y": 170, "largura": 600, "fonte": "$fonte_titulo", "tamanho": 240, "peso": 900, "entrelinhas": 1, "cor": "$primaria" },
+      { "tipo": "texto", "nome": "Dica", "texto": "Revise no dia seguinte", "x": 80, "y": 500, "largura": 920, "fonte": "$fonte_titulo", "tamanho": 88, "peso": 800, "entrelinhas": 1.04, "cor": "$escuro" },
+      { "tipo": "texto", "nome": "Explicação", "texto": "Dez minutos de revisão em 24 horas valem mais que uma hora relendo tudo na véspera.", "x": 80, "y": 760, "largura": 880, "fonte": "$fonte_texto", "tamanho": 42, "entrelinhas": 1.4, "cor": "$escuro", "opacidade": 0.75 },
+      { "tipo": "retangulo", "nome": "Traço", "x": 80, "y": 1190, "largura": 140, "altura": 14, "cantos": 7, "cor": "$secundaria" }
+    ] },
+    { "fundo": { "cor": "$claro" }, "camadas": [
+      { "tipo": "texto", "nome": "Página", "texto": "4/5", "x": 880, "y": 96, "largura": 120, "fonte": "$fonte_texto", "tamanho": 30, "peso": 700, "alinhamento": "direita", "cor": "$escuro", "opacidade": 0.5 },
+      { "tipo": "texto", "nome": "Número", "texto": "03", "x": 70, "y": 170, "largura": 600, "fonte": "$fonte_titulo", "tamanho": 240, "peso": 900, "entrelinhas": 1, "cor": "$primaria" },
+      { "tipo": "texto", "nome": "Dica", "texto": "Teste-se com questões", "x": 80, "y": 500, "largura": 920, "fonte": "$fonte_titulo", "tamanho": 88, "peso": 800, "entrelinhas": 1.04, "cor": "$escuro" },
+      { "tipo": "texto", "nome": "Explicação", "texto": "Responder questões fixa o conteúdo muito mais do que reler o resumo. Erre agora, acerte na prova.", "x": 80, "y": 760, "largura": 880, "fonte": "$fonte_texto", "tamanho": 42, "entrelinhas": 1.4, "cor": "$escuro", "opacidade": 0.75 },
+      { "tipo": "retangulo", "nome": "Traço", "x": 80, "y": 1190, "largura": 140, "altura": 14, "cantos": 7, "cor": "$secundaria" }
+    ] },
+    { "fundo": { "cor": "$escuro" }, "camadas": [
+      { "tipo": "elipse", "nome": "Brilho", "x": -200, "y": 620, "largura": 1000, "altura": 1000, "cor": { "tipo": "radial", "cores": [ { "pos": 0, "cor": "$primaria@55" }, { "pos": 1, "cor": "$primaria@0" } ] } },
+      { "tipo": "imagem", "nome": "Logo", "src": "$logo", "x": 80, "y": 80, "largura": 200 },
+      { "tipo": "texto", "nome": "Página", "texto": "5/5", "x": 880, "y": 96, "largura": 120, "fonte": "$fonte_texto", "tamanho": 30, "peso": 700, "alinhamento": "direita", "cor": "#FFFFFF", "opacidade": 0.6 },
+      { "tipo": "texto", "nome": "Título", "texto": "Quer o plano completo?", "x": 80, "y": 420, "largura": 920, "fonte": "$fonte_titulo", "tamanho": 104, "peso": 800, "entrelinhas": 1.02, "cor": "#FFFFFF" },
+      { "tipo": "texto", "nome": "Apoio", "texto": "Baixe o app e receba um cronograma feito para você.", "x": 80, "y": 680, "largura": 860, "fonte": "$fonte_texto", "tamanho": 44, "entrelinhas": 1.35, "cor": "#FFFFFF", "opacidade": 0.85 },
+      { "tipo": "retangulo", "nome": "Botão", "x": 80, "y": 1100, "largura": 620, "altura": 128, "cantos": 64, "cor": "$secundaria" },
+      { "tipo": "texto", "nome": "Texto do botão", "texto": "Baixar grátis", "x": 80, "y": 1132, "largura": 620, "fonte": "$fonte_titulo", "tamanho": 54, "peso": 800, "alinhamento": "centro", "cor": "$sobre_secundaria" }
+    ] }
+  ]
+}

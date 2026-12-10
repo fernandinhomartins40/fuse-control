@@ -1,0 +1,64 @@
+name: Sondar métricas da Meta (VPS)
+
+# Só leitura: testa quais métricas a Meta aceita para os posts, contas e Páginas conectados.
+# O repositório é público: imprime apenas nomes de métricas, "ok"/erro e códigos (nenhum valor, nome ou texto).
+
+"on":
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/vps-sondar-metricas.yml
+
+permissions:
+  contents: read
+
+env:
+  VPS_HOST: 72.60.10.108
+  VPS_USER: root
+  SSH_OPTS: -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR
+
+jobs:
+  sondar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Instalar sshpass
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+      - name: Sondar
+        env:
+          SSHPASS: ${{ secrets.VPS_PASSWORD }}
+        run: |
+          sshpass -e ssh $SSH_OPTS "${VPS_USER}@${VPS_HOST}" 'bash -s' <<'EOF' | sed -E 's/[0-9]{8,}/<num>/g'
+          docker exec -i -e SO_FB=1 para2026-whatsapp node - <<'JS'
+          const db = new (require('better-sqlite3'))('/app/data/envios.db', { readonly: true });
+          const G = 'https://graph.facebook.com/v23.0';
+          const get = async (path, token, params = {}) => { try { return await (await fetch(`${G}${path}?${new URLSearchParams({ ...params, access_token: token })}`)).json(); } catch (e) { return { error: { code: 'fetch', message: e.message } }; } };
+          process.on('unhandledRejection', (e) => console.log('falhou:', String(e?.message || e).slice(0, 150)));
+          const res = (r) => (r.error ? `erro ${r.error.code}/${r.error.error_subcode || ''} ${String(r.error.message).replace(/\d{6,}/g, '<n>').slice(0, 110)}` : 'ok');
+          const test = async (label, path, token, metrics, extra = {}) => {
+            const out = [];
+            for (const m of metrics) out.push(`${m}=${res(await get(path, token, { metric: m, ...extra }))}`);
+            console.log(label); for (const o of out) console.log('   ', o);
+          };
+          (async () => {
+            const app = db.prepare('SELECT * FROM social_apps WHERE app_id IS NOT NULL').get();
+            const accs = db.prepare('SELECT network, ext_id, page_id, token FROM social_accounts ORDER BY network').all();
+            const d = (await get('/debug_token', `${app.app_id}|${app.app_secret}`, { input_token: accs[0].token })).data || {};
+            for (const sc of ['pages_messaging', 'instagram_manage_messages', 'instagram_basic', 'pages_manage_metadata']) console.log('escopo', sc, (d.scopes || []).includes(sc) ? 'sim' : 'NÃO');
+            console.log('token do usuário guardado:', app.user_token ? 'sim' : 'não');
+            let n = 0;
+            for (const a of accs.filter((x) => x.network === 'instagram')) {
+              n++;
+              const r = await get(`/${a.page_id}/conversations`, a.token, { platform: 'instagram', fields: 'id,updated_time', limit: '50' });
+              const recent = (r.data || []).filter((c) => Date.now() - new Date(c.updated_time) < 86400000).length;
+              console.log(`IG #${n} conversas:`, res(r), (r.data || []).length, '| nas últimas 24h:', recent);
+            }
+            n = 0;
+            for (const a of accs.filter((x) => x.network === 'facebook').slice(0, 19)) {
+              n++;
+              const r = await get(`/${a.ext_id}/conversations`, a.token, { fields: 'id,updated_time', limit: '50' });
+              if (r.error || (r.data || []).length) console.log(`FB #${n} conversas:`, res(r), (r.data || []).length, '| 24h:', (r.data || []).filter((c) => Date.now() - new Date(c.updated_time) < 86400000).length);
+            }
+            console.log('fim');
+          })();
+          JS
+          EOF

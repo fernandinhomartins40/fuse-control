@@ -34,6 +34,10 @@ jobs:
           echo "=== Container ==="
           docker ps -a --filter "name=^${C}$" --format '{{.Names}} {{.Image}} {{.Status}}'
           docker stats --no-stream --format '{{.Name}} mem={{.MemUsage}} cpu={{.CPUPerc}}' "$C" || true
+          echo; echo "=== Memória da VPS e por navegador ==="
+          free -m; nproc; df -h / | tail -1
+          docker stats --no-stream --format '{{.MemUsage}}' | sort -hr | head -8
+          docker exec "$C" sh -c 'for p in /proc/[0-9]*; do k=$(tr "\\0" "\\n" < $p/cmdline 2>/dev/null | sed -n "s/.*user-data-dir=.*wa-sessions.//p" | head -1); m=$(awk "/^Pss:/{print \$2}" $p/smaps_rollup 2>/dev/null); n=$(cat $p/comm 2>/dev/null); echo "${k:-$n} ${m:-0}"; done' | awk '{s[$1]+=$2} END{for(k in s) if(s[k]>5000) print " ", k, int(s[k]/1024) " MB"}'
           echo; echo "=== Versões ==="
           docker exec "$C" node -e "const v=(p)=>JSON.parse(require('fs').readFileSync('node_modules/'+p+'/package.json')).version; console.log('node', process.version, 'wa-js', v('@wppconnect/wa-js'), 'playwright', v('playwright'))"
           echo; echo "=== Últimas falhas e envios (sem telefone nem texto) ==="

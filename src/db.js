@@ -54,6 +54,16 @@ db.exec(`
     opened_at INTEGER NOT NULL,
     closed_at INTEGER
   );
+  CREATE TABLE IF NOT EXISTS audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at INTEGER NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    app_id TEXT,
+    target TEXT,
+    reason TEXT,
+    detail TEXT
+  );
   CREATE INDEX IF NOT EXISTS alerts_open ON alerts (closed_at, key);
 `);
 

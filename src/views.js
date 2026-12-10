@@ -33,6 +33,7 @@ form.box h1{font-size:18px;margin:0 0 16px}label{display:block;margin:12px 0 4px
 input{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
 button{margin-top:16px;padding:9px 14px;border:0;border-radius:8px;background:var(--accent);color:#fff;font:inherit;font-weight:600;cursor:pointer}
 header button{margin:0;background:none;border:1px solid var(--line);color:var(--ink)}.err{color:var(--crit);margin-top:10px}
+nav{display:flex;gap:4px;flex-wrap:wrap}nav a{text-decoration:none;padding:6px 10px;border-radius:8px;color:var(--quiet)}nav a[aria-current]{background:var(--bg);color:var(--ink);font-weight:600}
 details summary{cursor:pointer;color:var(--quiet);margin:8px 0}code{font-size:12px}
 `;
 
@@ -41,8 +42,15 @@ function page(title, body, { refresh = false } = {}) {
 ${refresh ? '<meta http-equiv="refresh" content="60">' : ''}<title>${esc(title)}</title><meta name="robots" content="noindex"><style>${CSS}</style></head><body>${body}</body></html>`;
 }
 
-function header() {
-  return `<header><h1><a href="/" style="text-decoration:none">Fuse <span>Control</span></a></h1><div class="sp"></div>
+// Menu único do painel. Cada área nova acrescenta seu item aqui.
+const NAV = [
+  ['/', 'Visão geral'], ['/usuarios', 'Usuários'], ['/metricas', 'Métricas'], ['/financeiro', 'Financeiro'],
+  ['/campanhas/', 'Campanhas'], ['/esteira', 'Esteira'], ['/auditoria', 'Auditoria'],
+];
+
+function header(active = '/') {
+  const nav = NAV.map(([href, label]) => `<a href="${href}"${href === active ? ' aria-current="page"' : ''}>${label}</a>`).join('');
+  return `<header><h1><a href="/" style="text-decoration:none">Fuse <span>Control</span></a></h1><nav>${nav}</nav><div class="sp"></div>
 <small>atualiza a cada 60s</small><form method="post" action="/logout" style="margin:0"><button>Sair</button></form></header>`;
 }
 
@@ -163,4 +171,4 @@ function appPage(app, state) {
 </main>`, { refresh: true });
 }
 
-module.exports = { loginPage, setupPage, overviewPage, appPage, page, esc };
+module.exports = { loginPage, setupPage, overviewPage, appPage, page, header, esc, ago, fmtDate, gb };

@@ -147,6 +147,11 @@ function loadState() {
   };
 }
 
+// Contexto compartilhado com as áreas do painel (src/routes/*.js). Cada área registra suas rotas com
+// require('./routes/<area>')(app, ctx), sempre protegidas por ctx.requireLogin.
+const ctx = { db, apps, auth, monitor, views, requireLogin, form, loadState, owner: OWNER, audit: require('./audit')(db) };
+// ÁREAS (uma linha por área):
+
 app.get('/', requireLogin, (req, res) => res.send(views.overviewPage(loadState())));
 app.get('/apps/:id', requireLogin, (req, res) => {
   const a = apps.find((x) => x.id === req.params.id);

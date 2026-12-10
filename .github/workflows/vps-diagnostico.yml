@@ -75,7 +75,7 @@ jobs:
             for (const s of db.prepare('SELECT s.id, s.time, s.days, s.mode, s.active, (SELECT COUNT(*) FROM schedule_items i WHERE i.schedule_id = s.id) n FROM schedules s').all()) console.log(' ', JSON.stringify(s));
             console.log('contatos: sem WhatsApp', db.prepare('SELECT COUNT(*) n FROM contacts WHERE no_whatsapp = 1').get().n, '| saíram', db.prepare('SELECT COUNT(*) n FROM contacts WHERE opted_out = 1').get().n, '| responderam', db.prepare('SELECT COUNT(*) n FROM contacts WHERE replied_at IS NOT NULL').get().n, '| quentes', db.prepare('SELECT COUNT(*) n FROM contacts WHERE warm = 1').get().n);
             const cfg = db.prepare("SELECT value FROM settings WHERE key = 'engine'").get();
-            if (cfg) { const c = JSON.parse(cfg.value); delete c.optoutWords; console.log('ajustes do motor:', JSON.stringify(c)); }
+            if (cfg) { const c = JSON.parse(cfg.value); delete c.optoutWords; delete c.nums; console.log('ajustes do motor:', JSON.stringify(c)); }
             // Redes sociais: só se está preenchido (nunca o valor do ID, da chave ou dos tokens).
             if (has('social_apps')) for (const r of db.prepare('SELECT user_id, app_id, app_secret, config_id, base_url FROM social_apps').all()) console.log('meta app conta', r.user_id, '| id preenchido:', /^\d+$/.test(r.app_id || ''), '| chave preenchida (32):', (r.app_secret || '').length === 32, '| config:', !!r.config_id, '| site:', r.base_url, '| contas:', JSON.stringify(db.prepare('SELECT network, COUNT(*) n FROM social_accounts WHERE user_id = ? GROUP BY network').all(r.user_id)));
             if (has('outreach_campaigns')) {

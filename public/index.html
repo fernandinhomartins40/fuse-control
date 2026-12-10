@@ -848,6 +848,24 @@
               <ul id="social-accounts" class="plain-list"></ul>
               <p id="social-ads" class="ads-line"></p>
               <div class="image-actions left"><button id="btn-social-refresh" class="soft" type="button">Atualizar contas</button><span class="note">Ligou um Instagram a uma Página ou mudou a foto? Toque aqui.</span></div>
+              <h3>Empresas sem vencimento</h3>
+              <p class="note">Cada empresa usa um token próprio da Meta, que não vence e não cai se você trocar a senha do Facebook. Coloque quantas quiser.</p>
+              <ul id="social-companies" class="plain-list"></ul>
+              <details id="social-company-add">
+                <summary>Adicionar empresa</summary>
+                <ol class="steps">
+                  <li>Abra as <a class="link" href="https://business.facebook.com/settings/" target="_blank" rel="noopener">Configurações da empresa</a> na Meta e escolha a empresa. Em <b>Contas</b>, confira se estão o app, as Páginas, os Instagrams e as contas de anúncio.</li>
+                  <li>Em <b>Usuários &gt; Usuários do sistema</b>, crie um com a função <b>Administrador</b>.</li>
+                  <li>Em <b>Atribuir ativos</b>, dê a ele controle total do app, das Páginas, dos Instagrams e das contas de anúncio.</li>
+                  <li>Toque em <b>Gerar token</b>, escolha o app, a validade <b>Nunca</b> e estas permissões: <code>pages_show_list, pages_read_engagement, pages_read_user_content, pages_manage_posts, pages_manage_metadata, pages_manage_engagement, pages_manage_ads, read_insights, instagram_basic, instagram_content_publish, instagram_manage_insights, instagram_manage_comments, ads_read, ads_management, business_management</code>.</li>
+                  <li>Cole o token aqui. Se depois liberar outra Página para esse usuário do sistema, toque em <b>Atualizar contas</b>: não precisa de token novo.</li>
+                </ol>
+                <form id="form-social-company" class="row">
+                  <div><label for="soc-company">Nome da empresa</label><input id="soc-company" maxlength="60" autocomplete="off" required placeholder="Ex.: Fuse Aprova"></div>
+                  <div><label for="soc-company-token">Token do usuário do sistema</label><input id="soc-company-token" type="password" autocomplete="off" required></div>
+                  <div class="dlg-actions"><button class="primary" type="submit">Adicionar empresa</button></div>
+                </form>
+              </details>
               <details id="social-setup">
                 <summary>Configurar o app da Meta (uma vez só)</summary>
                 <ol class="steps">
@@ -865,19 +883,8 @@
                   <div class="dlg-actions"><button class="soft" type="submit">Salvar app</button></div>
                 </form>
                 <details>
-                  <summary>Token que não vence (recomendado)</summary>
-                  <p class="note">A conexão comum fica presa ao seu login: trocar a senha do Facebook derruba tudo. O token do <b>usuário do sistema</b> é da empresa e não depende do seu login.</p>
-                  <ol class="steps">
-                    <li>Abra as <a class="link" href="https://business.facebook.com/settings/" target="_blank" rel="noopener">Configurações da empresa</a> na Meta. Confira se o seu app, as Páginas, os Instagrams e as contas de anúncio estão nela (menu <b>Contas</b>).</li>
-                    <li>Em <b>Usuários &gt; Usuários do sistema</b>, crie um com a função <b>Administrador</b>.</li>
-                    <li>Em <b>Atribuir ativos</b>, dê a ele controle total do app e de todas as Páginas, Instagrams e contas de anúncio.</li>
-                    <li>Toque em <b>Gerar token</b>, escolha o app, a validade <b>Nunca</b> e as permissões da lista abaixo.</li>
-                    <li>Copie e cole o token no campo abaixo.</li>
-                  </ol>
-                </details>
-                <details>
-                  <summary>Colar um token</summary>
-                  <p class="note">Cole o token do usuário do sistema ou um gerado no <a class="link" href="https://developers.facebook.com/tools/explorer/" target="_blank" rel="noopener">Explorador da Graph API</a>. Permissões: <code>pages_show_list, pages_read_engagement, pages_read_user_content, pages_manage_posts, pages_manage_metadata, pages_manage_engagement, pages_manage_ads, read_insights, instagram_basic, instagram_content_publish, instagram_manage_insights, instagram_manage_comments, ads_read, ads_management, business_management</code>.</p>
+                  <summary>O botão de conectar não funcionou? Colar um token</summary>
+                  <p class="note">Gere um no <a class="link" href="https://developers.facebook.com/tools/explorer/" target="_blank" rel="noopener">Explorador da Graph API</a>. Permissões: <code>pages_show_list, pages_read_engagement, pages_read_user_content, pages_manage_posts, pages_manage_metadata, pages_manage_engagement, pages_manage_ads, read_insights, instagram_basic, instagram_content_publish, instagram_manage_insights, instagram_manage_comments, ads_read, ads_management, business_management</code>.</p>
                   <form id="form-social-token" class="row">
                     <div><label for="soc-token">Token de acesso</label><input id="soc-token" type="password" autocomplete="off" required></div>
                     <div class="dlg-actions"><button class="soft" type="submit">Conectar com o token</button></div>

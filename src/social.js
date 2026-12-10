@@ -33,7 +33,16 @@ sql.exec(`
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
     UNIQUE (user_id, network, ext_id)
   );
+  CREATE TABLE IF NOT EXISTS social_companies ( -- empresas com token que não vence (usuário do sistema)
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    ext_id     TEXT NOT NULL,     -- id do usuário do sistema na Meta
+    name       TEXT NOT NULL,
+    token      TEXT NOT NULL,
+    UNIQUE (user_id, ext_id)
+  );
 `);
+if (!sql.prepare('PRAGMA table_info(social_accounts)').all().some((c) => c.name === 'company_id')) sql.exec('ALTER TABLE social_accounts ADD COLUMN company_id INTEGER');
 
 for (const [col, def] of [['user_token', 'TEXT'], ['user_token_exp', 'INTEGER']]) if (!sql.prepare('PRAGMA table_info(social_apps)').all().some((c) => c.name === col)) sql.exec(`ALTER TABLE social_apps ADD COLUMN ${col} ${def}`);
 
@@ -61,9 +70,11 @@ function saveApp(userId, { appId, appSecret, configId, baseUrl } = {}) {
   return appOut(userId);
 }
 
+const companies = (userId) => sql.prepare("SELECT c.id, c.name, (SELECT COUNT(*) FROM social_accounts a WHERE a.company_id = c.id AND a.network = 'facebook') AS pages, (SELECT COUNT(*) FROM social_accounts a WHERE a.company_id = c.id AND a.network = 'instagram') AS instagram FROM social_companies c WHERE c.user_id = ? ORDER BY c.name").all(userId);
 const appOut = (userId) => {
   const a = getApp(userId);
-  return { appId: a.app_id || '', hasSecret: !!a.app_secret, configId: a.config_id || '', baseUrl: a.base_url || '', adsUntil: a.user_token ? (a.user_token_exp ? new Date(a.user_token_exp * 1000).toISOString().slice(0, 10) : 'sem prazo') : null };
+  const emp = companies(userId);
+  return { appId: a.app_id || '', hasSecret: !!a.app_secret, configId: a.config_id || '', baseUrl: a.base_url || '', adsUntil: a.user_token ? (a.user_token_exp ? new Date(a.user_token_exp * 1000).toISOString().slice(0, 10) : 'sem prazo') : emp.length ? 'sem prazo' : null, companies: emp };
 };
 
 function graphError(j, status) {
@@ -88,12 +99,14 @@ async function graph(path, { method = 'GET', params = {}, token } = {}) {
   return j;
 }
 
-// Token do usuário guardado na última conexão (para anúncios).
-function userToken(userId) {
+// Tokens que enxergam anúncios: o de cada empresa (não vence) e o da última conexão comum.
+function adTokens(userId) {
   const a = getApp(userId);
-  if (!a.user_token) throw Object.assign(new Error('Para ver anúncios, conecte de novo em Ajustes > Instagram e Facebook (cole um token novo): a conexão antiga não guardou o acesso aos anúncios.'), { final: true });
-  if (a.user_token_exp && a.user_token_exp * 1000 < Date.now()) throw Object.assign(new Error('O acesso aos anúncios venceu (dura 60 dias). Gere um token novo e cole em Ajustes > Instagram e Facebook.'), { final: true });
-  return a.user_token;
+  const list = sql.prepare('SELECT token FROM social_companies WHERE user_id = ?').all(userId).map((c) => c.token);
+  const expired = a.user_token_exp && a.user_token_exp * 1000 < Date.now();
+  if (a.user_token && !expired) list.push(a.user_token);
+  if (!list.length) throw Object.assign(new Error(expired ? 'O acesso aos anúncios venceu (dura 60 dias). Conecte de novo em Ajustes > Instagram e Facebook.' : 'Para ver anúncios, conecte a Meta em Ajustes > Instagram e Facebook.'), { final: true });
+  return list;
 }
 
 function needApp(userId) {
@@ -121,51 +134,76 @@ async function finishConnect(userId, { code, state }) {
   return importPages(userId, t.access_token);
 }
 
-// Token de usuário (curto ou longo) → token longo → Páginas e contas do Instagram ligadas.
-async function importPages(userId, userToken) {
-  const a = needApp(userId);
-  const tok = String(userToken).trim();
-  // Token que já não vence (usuário do sistema da empresa): usar como está, sem trocar por um de 60 dias.
-  const info = await graph('/debug_token', { params: { input_token: tok, access_token: `${a.app_id}|${a.app_secret}` } }).then((r) => r.data || {}).catch(() => ({}));
-  const long = info.is_valid && info.expires_at === 0 ? { access_token: tok }
-    : await graph('/oauth/access_token', { params: { grant_type: 'fb_exchange_token', client_id: a.app_id, client_secret: a.app_secret, fb_exchange_token: tok } });
-  // Token do usuário: os anúncios e as contas de anúncio só respondem a ele, não ao da Página.
-  sql.prepare('UPDATE social_apps SET user_token = ?, user_token_exp = ? WHERE user_id = ?').run(long.access_token, long.expires_in ? Math.floor(Date.now() / 1000) + Number(long.expires_in) : null, userId);
-  const r = await graph('/me/accounts', { token: long.access_token, params: { fields: 'id,name,access_token,picture{url},instagram_business_account{id,username,name,profile_picture_url}', limit: '100' } });
-  const up = sql.prepare(`INSERT INTO social_accounts (user_id, network, ext_id, page_id, name, username, picture, token) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT (user_id, network, ext_id) DO UPDATE SET page_id = excluded.page_id, name = excluded.name, username = excluded.username, picture = excluded.picture, token = excluded.token`);
-  let pages = 0, ig = 0;
-  for (const p of r.data || []) {
-    if (!p.access_token) continue;
-    up.run(userId, 'facebook', p.id, p.id, p.name, null, p.picture?.data?.url || null, p.access_token);
-    pages++;
+// Páginas e Instagrams que o token enxerga. Conta de uma empresa mantém o token dela: a conexão comum não o substitui.
+const upAccount = sql.prepare(`INSERT INTO social_accounts (user_id, network, ext_id, page_id, name, username, picture, token, company_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT (user_id, network, ext_id) DO UPDATE SET page_id = excluded.page_id, name = excluded.name, username = excluded.username, picture = excluded.picture,
+    token = CASE WHEN company_id IS NOT NULL AND excluded.company_id IS NULL THEN token ELSE excluded.token END, company_id = COALESCE(excluded.company_id, company_id)`);
+const fetchPages = async (token) => (await graph('/me/accounts', { token, params: { fields: 'id,name,access_token,picture{url},instagram_business_account{id,username,name,profile_picture_url}', limit: '100' } })).data?.filter((p) => p.access_token) || [];
+function savePages(userId, list, companyId = null) {
+  let ig = 0;
+  for (const p of list) {
+    upAccount.run(userId, 'facebook', p.id, p.id, p.name, null, p.picture?.data?.url || null, p.access_token, companyId);
     const i = p.instagram_business_account;
-    if (i?.id) { up.run(userId, 'instagram', i.id, p.id, i.name || i.username, i.username || null, i.profile_picture_url || null, p.access_token); ig++; }
+    if (i?.id) { upAccount.run(userId, 'instagram', i.id, p.id, i.name || i.username, i.username || null, i.profile_picture_url || null, p.access_token, companyId); ig++; }
   }
-  if (!pages) throw new Error('A Meta não devolveu nenhuma Página. No login, escolha as Páginas (e as contas do Instagram) que a aplicação pode usar.');
-  return { pages, instagram: ig, accounts: accounts(userId) };
+  return ig;
 }
 
-// Busca de novo, com os tokens das Páginas já salvos, nome, foto e o Instagram ligado a cada uma
-// (para quando você liga um Instagram a uma Página depois de conectar, sem gerar token novo).
+// Token colado ou do login. O que não vence (usuário do sistema) vira uma empresa; o comum é trocado por um longo.
+async function importPages(userId, userToken, company) {
+  const a = getApp(userId);
+  const tok = String(userToken).trim();
+  const debug = (access_token) => graph('/debug_token', { params: { input_token: tok, access_token } }).then((r) => r.data || {});
+  // O token pode ser de outro app da Meta (cada empresa com o seu): aí a consulta é feita com ele mesmo.
+  const info = await debug(`${a.app_id}|${a.app_secret}`).catch(() => debug(tok)).catch(() => ({}));
+  const eternal = info.is_valid && info.expires_at === 0 && info.type !== 'PAGE';
+  if (company !== undefined && !eternal) throw new Error(info.is_valid && info.expires_at ? `Esse token vence em ${new Date(info.expires_at * 1000).toLocaleDateString('pt-BR')}. Gere outro no usuário do sistema, com validade "Nunca".` : 'Esse token não é de um usuário do sistema com validade "Nunca" (ou a Meta não o reconheceu).');
+  let token = tok;
+  if (!eternal) {
+    needApp(userId);
+    const long = await graph('/oauth/access_token', { params: { grant_type: 'fb_exchange_token', client_id: a.app_id, client_secret: a.app_secret, fb_exchange_token: tok } });
+    token = long.access_token;
+    // Token do usuário: os anúncios e as contas de anúncio só respondem a ele, não ao da Página.
+    sql.prepare('UPDATE social_apps SET user_token = ?, user_token_exp = ? WHERE user_id = ?').run(token, long.expires_in ? Math.floor(Date.now() / 1000) + Number(long.expires_in) : null, userId);
+  }
+  const list = await fetchPages(token);
+  if (!list.length) throw new Error(eternal ? 'Esse usuário do sistema ainda não tem nenhuma Página. Na Meta, use "Atribuir ativos" e dê a ele as Páginas.' : 'A Meta não devolveu nenhuma Página. No login, escolha as Páginas (e as contas do Instagram) que a aplicação pode usar.');
+  let companyId = null;
+  if (eternal) {
+    const me = await graph('/me', { token, params: { fields: 'id,name' } });
+    const name = String(company || '').trim().slice(0, 60);
+    companyId = sql.prepare(`INSERT INTO social_companies (user_id, ext_id, name, token) VALUES (?, ?, ?, ?)
+      ON CONFLICT (user_id, ext_id) DO UPDATE SET token = excluded.token, name = COALESCE(NULLIF(?, ''), name) RETURNING id`).get(userId, me.id, name || me.name || 'Empresa', token, name).id;
+  }
+  return { pages: list.length, instagram: savePages(userId, list, companyId), accounts: accounts(userId) };
+}
+
+// Tira a empresa e as contas que entraram por ela.
+function removeCompany(userId, id) {
+  sql.prepare('DELETE FROM social_accounts WHERE user_id = ? AND company_id = ?').run(userId, id);
+  return sql.prepare('DELETE FROM social_companies WHERE user_id = ? AND id = ?').run(userId, id).changes;
+}
+
+// Busca de novo nome, foto e Instagram de cada Página já salva, e as Páginas novas liberadas para cada empresa
+// (sem gerar token novo).
 async function refreshAccounts(userId) {
+  let failed = 0;
+  for (const c of sql.prepare('SELECT * FROM social_companies WHERE user_id = ?').all(userId)) {
+    try { savePages(userId, await fetchPages(c.token), c.id); } catch { failed++; }
+  }
   const pages = sql.prepare("SELECT * FROM social_accounts WHERE user_id = ? AND network = 'facebook'").all(userId);
   if (!pages.length) throw new Error('Nenhuma Página conectada ainda');
-  const up = sql.prepare(`INSERT INTO social_accounts (user_id, network, ext_id, page_id, name, username, picture, token) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT (user_id, network, ext_id) DO UPDATE SET page_id = excluded.page_id, name = excluded.name, username = excluded.username, picture = excluded.picture, token = excluded.token`);
-  let ig = 0, failed = 0;
+  let ig = 0;
   for (const p of pages) {
     try {
       const r = await graph(`/${p.ext_id}`, { token: p.token, params: { fields: 'name,picture{url},instagram_business_account{id,username,name,profile_picture_url}' } });
-      up.run(userId, 'facebook', p.ext_id, p.ext_id, r.name || p.name, null, r.picture?.data?.url || p.picture, p.token);
-      const i = r.instagram_business_account;
-      if (i?.id) { up.run(userId, 'instagram', i.id, p.ext_id, i.name || i.username, i.username || null, i.profile_picture_url || null, p.token); ig++; }
+      ig += savePages(userId, [{ ...r, id: p.ext_id, name: r.name || p.name, picture: r.picture?.data?.url ? r.picture : { data: { url: p.picture } }, access_token: p.token }], p.company_id);
     } catch { failed++; }
   }
   return { pages: pages.length, instagram: ig, failed, accounts: accounts(userId) };
 }
 
-const accounts = (userId) => sql.prepare('SELECT id, network, ext_id, page_id, name, username, picture, created_at FROM social_accounts WHERE user_id = ? ORDER BY network DESC, name')
+const accounts = (userId) => sql.prepare('SELECT id, network, ext_id, page_id, name, username, picture, created_at, (SELECT c.name FROM social_companies c WHERE c.id = company_id) AS company FROM social_accounts WHERE user_id = ? ORDER BY network DESC, name')
   .all(userId).map((a) => ({ ...a, target: `${PREFIX[a.network]}:${a.ext_id}`, label: accountLabel(a) }));
 const accountLabel = (a) => `${a.username ? '@' + a.username : a.name} (${NET_LABEL[a.network]})`;
 const removeAccount = (userId, id) => sql.prepare('DELETE FROM social_accounts WHERE user_id = ? AND id = ?').run(userId, id).changes;
@@ -331,4 +369,4 @@ async function publish(userId, p) {
   return network === 'instagram' ? publishInstagram(userId, acc, files, text, p.format) : publishFacebook(userId, acc, files, text);
 }
 
-module.exports = { graph, userToken, refreshAccounts, pageInfo, updatePageInfo, setPageImage, SCOPES, NET_LABEL, PREFIX, isSocial, getApp, saveApp, appOut, connectUrl, finishConnect, importPages, accounts, accountLabel, removeAccount, findAccount, check, publicUrl, verifyPublic, publish };
+module.exports = { graph, adTokens, removeCompany, refreshAccounts, pageInfo, updatePageInfo, setPageImage, SCOPES, NET_LABEL, PREFIX, isSocial, getApp, saveApp, appOut, connectUrl, finishConnect, importPages, accounts, accountLabel, removeAccount, findAccount, check, publicUrl, verifyPublic, publish };

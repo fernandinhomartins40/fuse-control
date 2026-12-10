@@ -714,7 +714,7 @@ app.get('/api/social/callback', async (req, res) => {
 });
 app.post('/api/social/token', noKey, wrap(async (req, res) => {
   social.saveApp(req.user.id, { baseUrl: baseUrl(req) });
-  res.json(await social.importPages(req.user.id, req.body?.token || ''));
+  res.json(await social.importPages(req.user.id, req.body?.token || '', req.body?.company));
 }));
 app.post('/api/social/refresh', wrap(async (req, res) => res.json(await social.refreshAccounts(req.user.id))));
 app.get('/api/social/page/:id', wrap(async (req, res) => res.json(await social.pageInfo(req.user.id, req.params.id))));
@@ -723,6 +723,7 @@ app.post('/api/social/page-image', wrap(async (req, res) => {
   store.event(req.user.id, 'ok', `${req.body?.kind === 'capa' ? 'Capa' : 'Foto de perfil'} da Página ${r.pagina} trocada.`);
   res.json(r);
 }));
+app.delete('/api/social/companies/:id', noKey, (req, res) => res.json({ removed: social.removeCompany(req.user.id, Number(req.params.id)) }));
 app.delete('/api/social/accounts/:id', noKey, (req, res) => res.json({ removed: social.removeAccount(req.user.id, Number(req.params.id)) }));
 
 // ---- Estúdio: marcas (acervo) e agentes Claude Code / Codex rodando na VPS ----

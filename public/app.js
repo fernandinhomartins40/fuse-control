@@ -1651,7 +1651,8 @@ async function loadSocial() {
   $('social-ads').innerHTML = r.adsUntil
     ? `<i class="fa-solid fa-bullhorn" aria-hidden="true"></i> Acesso aos anúncios ${r.adsUntil === 'sem prazo' ? 'sem prazo' : `até <b>${esc(r.adsUntil.split('-').reverse().join('/'))}</b>. Depois disso, gere um token novo e cole abaixo`}.`
     : r.accounts.length ? '<i class="fa-solid fa-bullhorn" aria-hidden="true"></i> Para ver os anúncios, cole um token novo (em "Configurar o app da Meta") marcando as contas de anúncio.' : '';
-  $('social-accounts').innerHTML = r.accounts.length ? r.accounts.map((a) => `<li><span class="post-avatar net ${a.network === 'instagram' ? 'ig' : 'fb'}" aria-hidden="true">${a.picture ? `<img src="${esc(a.picture)}" alt="">` : `<i class="fa-brands ${a.network === 'instagram' ? 'fa-instagram' : 'fa-facebook-f'}"></i>`}</span><span><b>${esc(a.username ? '@' + a.username : a.name)}</b><small>${a.network === 'instagram' ? `Instagram · ligado à Página ${esc(socialAccounts.find((x) => x.network === 'facebook' && x.ext_id === a.page_id)?.name || '')}` : 'Página do Facebook'}</small></span><button class="quiet danger" type="button" data-unlink="${a.id}">Desconectar</button></li>`).join('')
+  $('social-companies').innerHTML = r.companies.map((c) => `<li><span><b>${esc(c.name)}</b><small>${c.pages} Página(s) · ${c.instagram} Instagram · não vence</small></span><button class="quiet danger" type="button" data-company="${c.id}" aria-label="Remover ${esc(c.name)}">Remover</button></li>`).join('') || '<li class="empty-line">Nenhuma empresa ainda.</li>';
+  $('social-accounts').innerHTML = r.accounts.length ? r.accounts.map((a) => `<li><span class="post-avatar net ${a.network === 'instagram' ? 'ig' : 'fb'}" aria-hidden="true">${a.picture ? `<img src="${esc(a.picture)}" alt="">` : `<i class="fa-brands ${a.network === 'instagram' ? 'fa-instagram' : 'fa-facebook-f'}"></i>`}</span><span><b>${esc(a.username ? '@' + a.username : a.name)}</b><small>${a.network === 'instagram' ? `Instagram · ligado à Página ${esc(socialAccounts.find((x) => x.network === 'facebook' && x.ext_id === a.page_id)?.name || '')}` : 'Página do Facebook'}${a.company ? ` · ${esc(a.company)}, não vence` : ''}</small></span><button class="quiet danger" type="button" data-unlink="${a.id}">Desconectar</button></li>`).join('')
     : '<li class="empty-line">Nenhuma conta conectada.</li>';
 }
 $('form-social').onsubmit = async (e) => {
@@ -1661,6 +1662,24 @@ $('form-social').onsubmit = async (e) => {
     toast('App da Meta salvo. Agora toque em "Conectar com Facebook".');
     loadSocial();
   } catch (err) { toast(err.message, true); }
+};
+$('form-social-company').onsubmit = async (e) => {
+  e.preventDefault();
+  const b = e.submitter;
+  if (b) b.disabled = true;
+  try {
+    const name = $('soc-company').value.trim();
+    const r = await send('/api/social/token', 'POST', { token: $('soc-company-token').value, company: name });
+    e.target.reset();
+    $('social-company-add').open = false;
+    toast(`${name}: ${r.pages} Página(s) e ${r.instagram} Instagram sem vencimento`);
+    loadSocial();
+  } catch (err) { toast(err.message, true); } finally { if (b) b.disabled = false; }
+};
+$('social-companies').onclick = async (e) => {
+  const b = e.target.closest('[data-company]');
+  if (!b || !(await confirmBox('Remover empresa', 'As Páginas e os Instagrams dela saem do ZapFuse, e os posts programados neles não vão sair.', 'Remover'))) return;
+  try { await send(`/api/social/companies/${b.dataset.company}`, 'DELETE'); loadSocial(); } catch (err) { toast(err.message, true); }
 };
 $('form-social-token').onsubmit = async (e) => {
   e.preventDefault();

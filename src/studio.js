@@ -208,14 +208,26 @@ function codexServer(uid) {
 // Dois jeitos de entrar no ChatGPT: por código (precisa da "autorização por código de dispositivo" ligada na conta,
 // em ChatGPT > Configurações > Segurança) ou pelo navegador: no fim o ChatGPT manda para 127.0.0.1:1455 (o servidor do
 // Codex aqui na VPS); no seu computador essa página não abre, então você cola o endereço e o ZapFuse entrega a ele.
+// OAuth do ChatGPT igual ao da extensão do VS Code (mesmo cliente, PKCE). Aqui o ZapFuse troca o código pelos tokens
+// sozinho, sem depender do servidor local do Codex; só o último endereço (localhost:1455) precisa ser colado.
+const OAUTH = { issuer: process.env.CODEX_OAUTH_ISSUER || 'https://auth.openai.com', client: 'app_EMoamEEZ73f0CkXaXp7hrann', redirect: 'http://localhost:1455/auth/callback' };
+const oauthPending = new Map();
+const b64url = (b) => b.toString('base64url');
+function codexOAuthStart(uid) {
+  const verifier = b64url(crypto.randomBytes(64));
+  const state = b64url(crypto.randomBytes(32));
+  oauthPending.set(uid, { verifier, state, at: Date.now() });
+  const q = new URLSearchParams({
+    response_type: 'code', client_id: OAUTH.client, redirect_uri: OAUTH.redirect,
+    scope: 'openid profile email offline_access', code_challenge: b64url(crypto.createHash('sha256').update(verifier).digest()),
+    code_challenge_method: 'S256', id_token_add_organizations: 'true', codex_cli_simplified_flow: 'true', state, originator: 'codex_cli_rs',
+  });
+  return { mode: 'navegador', url: `${OAUTH.issuer}/oauth/authorize?${q}`, done: false, ok: false };
+}
 async function codexLogin(uid, mode = 'codigo') {
   assertOwner(uid);
+  if (mode === 'navegador') return codexOAuthStart(uid);
   const s = await codexServer(uid);
-  if (mode === 'navegador') {
-    const r = await s.req('account/login/start', { type: 'chatgpt' });
-    s.login = { mode, url: r.authUrl, done: false, ok: false };
-    return s.login;
-  }
   const r = await s.req('account/login/start', { type: 'chatgptDeviceCode' });
   s.login = { mode: 'codigo', url: r.verificationUrl, code: r.userCode, done: false, ok: false };
   return s.login;
@@ -238,18 +250,28 @@ async function codexImportAuth(uid, text) {
 }
 async function codexLoginCallback(uid, pasted) {
   assertOwner(uid);
-  const s = servers.get(uid);
-  if (!s?.login || s.login.mode !== 'navegador' || s.login.done) throw new Error('O pedido de login expirou. Clique em "Entrar pelo navegador" de novo.');
+  const p = oauthPending.get(uid);
+  if (!p || Date.now() - p.at > 15 * 60000) throw new Error('O pedido de login expirou. Clique em "Entrar com ChatGPT" de novo.');
   let u;
-  try { u = new URL(String(pasted || '').trim()); } catch { throw new Error('Cole o endereço inteiro da barra do navegador (começa com http://localhost:1455 ou http://127.0.0.1:1455)'); }
-  if (!u.searchParams.get('code') || !u.searchParams.get('state')) throw new Error('Esse endereço não tem o código do login. Copie o endereço da página que abriu depois de entrar no ChatGPT.');
-  let r;
-  try { r = await fetch(`http://127.0.0.1:1455${u.pathname || '/auth/callback'}${u.search}`, { redirect: 'manual', signal: AbortSignal.timeout(20000) }); } catch (err) { throw new Error(`O Codex não recebeu o código: ${err.message}`); }
-  if (r.status >= 400) throw new Error(`O Codex recusou o código (${(await r.text()).slice(0, 120) || r.status}). Clique em "Entrar pelo navegador" de novo.`);
-  await waitFor(() => s.login.done, 20000);
-  if (!s.login.done) throw new Error('O Codex ainda não confirmou o login. Espere alguns segundos e confira em Contas.');
-  if (!s.login.ok) throw new Error(`O login não deu certo${s.login.error ? ': ' + s.login.error : ''}.`);
-  return { ok: true };
+  try { u = new URL(String(pasted || '').trim()); } catch { throw new Error('Cole o endereço inteiro da barra do navegador (começa com http://localhost:1455)'); }
+  const code = u.searchParams.get('code');
+  if (u.searchParams.get('error')) throw new Error(`O ChatGPT não autorizou: ${u.searchParams.get('error_description') || u.searchParams.get('error')}`);
+  if (!code) throw new Error('Esse endereço não tem o código do login. Copie o endereço da página que abriu depois de entrar no ChatGPT.');
+  if (u.searchParams.get('state') !== p.state) throw new Error('Esse endereço é de outro pedido de login. Clique em "Entrar com ChatGPT" de novo e use o endereço novo.');
+  const r = await fetch(`${OAUTH.issuer}/oauth/token`, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: AbortSignal.timeout(30000),
+    body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: OAUTH.redirect, client_id: OAUTH.client, code_verifier: p.verifier }),
+  });
+  const t = await r.json().catch(() => ({}));
+  if (!r.ok || !t.access_token || !t.refresh_token) throw new Error(`O ChatGPT recusou o código (${t.error_description || t.error || r.status}). Clique em "Entrar com ChatGPT" de novo.`);
+  oauthPending.delete(uid);
+  let claims = {};
+  try { claims = JSON.parse(Buffer.from(String(t.id_token).split('.')[1], 'base64url').toString())['https://api.openai.com/auth'] || {}; } catch {}
+  return codexImportAuth(uid, JSON.stringify({
+    auth_mode: 'chatgpt', OPENAI_API_KEY: null,
+    tokens: { id_token: t.id_token, access_token: t.access_token, refresh_token: t.refresh_token, account_id: claims.chatgpt_account_id || null },
+    last_refresh: new Date().toISOString(),
+  }));
 }
 async function codexLoginStatus(uid) {
   const l = servers.get(uid)?.login;

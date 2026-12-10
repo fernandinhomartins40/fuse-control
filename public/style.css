@@ -658,6 +658,7 @@ a.btn.soft:hover { background: #dfe2ef; }
 .social-card .steps li { margin-bottom: 8px; }
 .social-card code { word-break: break-all; background: #f0f2f5; padding: 1px 6px; border-radius: 6px; }
 .social-card details { margin-top: 12px; }
+.social-card h3 { margin-top: 28px; }
 .social-card summary { cursor: pointer; font-weight: 600; }
 .pick-accounts { border: 0; padding: 0; margin: 0 0 8px; display: flex; flex-wrap: wrap; gap: 4px 18px; }
 a.btn.primary { color: #fff; }

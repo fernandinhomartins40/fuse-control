@@ -1,0 +1,54 @@
+const path = require('path');
+const fs = require('fs');
+const Database = require('better-sqlite3');
+
+const dir = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
+fs.mkdirSync(dir, { recursive: true });
+
+const db = new Database(path.join(dir, 'fuse-control.db'));
+db.pragma('journal_mode = WAL');
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS admin (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    email TEXT NOT NULL,
+    password TEXT NOT NULL,
+    totp_secret TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS reports (
+    vps TEXT PRIMARY KEY,
+    at INTEGER NOT NULL,
+    json TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS checks (
+    domain TEXT PRIMARY KEY,
+    at INTEGER NOT NULL,
+    ok INTEGER NOT NULL,
+    status INTEGER,
+    ms INTEGER,
+    cert_expires INTEGER,
+    error TEXT
+  );
+  CREATE TABLE IF NOT EXISTS deploys (
+    repo TEXT PRIMARY KEY,
+    at INTEGER NOT NULL,
+    status TEXT,
+    conclusion TEXT,
+    url TEXT,
+    created_at TEXT
+  );
+  CREATE TABLE IF NOT EXISTS alerts (
+    key TEXT NOT NULL,
+    level TEXT NOT NULL,
+    msg TEXT NOT NULL,
+    opened_at INTEGER NOT NULL,
+    closed_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS alerts_open ON alerts (closed_at, key);
+`);
+
+module.exports = db;

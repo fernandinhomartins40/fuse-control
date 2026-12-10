@@ -1,0 +1,8 @@
+[Unit]
+Description=Fuse Control - envia o estado da VPS ao painel
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/fuse-agent/fuse-agent.sh
+Nice=10

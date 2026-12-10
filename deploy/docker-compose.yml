@@ -1,0 +1,26 @@
+# Fuse Control na VPS B (projeto compose "fuse-control").
+# Escuta só em 127.0.0.1:3710; o nginx do host faz o HTTPS de painel.fuseagencia.com.br.
+name: fuse-control
+
+services:
+  web:
+    image: ${FUSE_CONTROL_IMAGE:?defina FUSE_CONTROL_IMAGE em images.env}
+    container_name: fuse-control-web
+    restart: unless-stopped
+    env_file: app.env
+    ports:
+      - "127.0.0.1:3710:3000"
+    volumes:
+      - data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+volumes:
+  data:

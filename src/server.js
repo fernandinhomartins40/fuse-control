@@ -1,0 +1,172 @@
+const crypto = require('crypto');
+const express = require('express');
+const QRCode = require('qrcode');
+const db = require('./db');
+const apps = require('../apps.json');
+const auth = require('./auth');
+const monitor = require('./monitor');
+const views = require('./views');
+
+const PORT = Number(process.env.PORT || 3000);
+const AGENT_TOKEN = process.env.AGENT_TOKEN || '';
+const SETUP_TOKEN = process.env.SETUP_TOKEN || '';
+const GH_TOKEN = process.env.GH_TOKEN || '';
+const OWNER = process.env.GITHUB_OWNER || 'fernandinhomartins40';
+const VPS_INFO = { A: '72.60.10.112', B: '72.60.10.108' };
+const VPS_LIST = Object.keys(VPS_INFO);
+const SESSION_DAYS = 7;
+
+if (AGENT_TOKEN.length < 32) console.warn('AGENT_TOKEN ausente ou curto: o agente das VPS não conseguirá enviar dados.');
+
+const app = express();
+app.set('trust proxy', 'loopback');
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.set({
+    'X-Frame-Options': 'DENY',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'same-origin',
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'",
+  });
+  next();
+});
+
+app.get('/healthz', (req, res) => res.type('text').send('ok'));
+
+// ---------- Agente das VPS ----------
+app.post('/api/agent/report', express.json({ limit: '2mb' }), (req, res) => {
+  const bearer = (req.get('authorization') || '').replace(/^Bearer /, '');
+  if (!AGENT_TOKEN || !auth.safeEqual(bearer, AGENT_TOKEN)) return res.status(401).end();
+  const b = req.body || {};
+  const valid = VPS_LIST.includes(b.vps) && Array.isArray(b.containers) && Array.isArray(b.disk) && Array.isArray(b.mem)
+    && b.containers.every((c) => c && typeof c.Names === 'string' && typeof c.State === 'string' && typeof c.Status === 'string');
+  if (!valid) return res.status(400).json({ error: 'formato inválido' });
+  const data = {
+    cpus: Number(b.cpus) || 0, load1: Number(b.load1) || 0,
+    disk: b.disk.slice(0, 2).map(Number), mem: b.mem.slice(0, 2).map(Number),
+    containers: b.containers.map((c) => ({ Names: c.Names, State: c.State, Status: c.Status, Image: String(c.Image || '') })),
+  };
+  db.prepare('INSERT INTO reports (vps, at, json) VALUES (?, ?, ?) ON CONFLICT(vps) DO UPDATE SET at = excluded.at, json = excluded.json')
+    .run(b.vps, Date.now(), JSON.stringify(data));
+  res.status(204).end();
+});
+
+// ---------- Sessão ----------
+const parseCookies = (req) => Object.fromEntries((req.get('cookie') || '').split(';').map((p) => p.trim().split('=').map(decodeURIComponent)).filter((p) => p[0]));
+const admin = () => db.prepare('SELECT * FROM admin WHERE id = 1').get();
+
+function startSession(req, res) {
+  const token = crypto.randomBytes(32).toString('base64url');
+  const expires = Date.now() + SESSION_DAYS * 86_400_000;
+  db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
+  db.prepare('INSERT INTO sessions (token_hash, expires_at) VALUES (?, ?)').run(auth.sha256(token), expires);
+  res.cookie('fc_session', token, { httpOnly: true, secure: req.secure, sameSite: 'strict', maxAge: SESSION_DAYS * 86_400_000, path: '/' });
+}
+
+function requireLogin(req, res, next) {
+  const token = parseCookies(req).fc_session;
+  const ok = token && db.prepare('SELECT 1 FROM sessions WHERE token_hash = ? AND expires_at > ?').get(auth.sha256(token), Date.now());
+  if (ok) return next();
+  res.redirect(admin() ? '/login' : '/setup-pendente');
+}
+
+// shortcut: limite de tentativas em memória (zera se o contêiner reiniciar); suficiente para um único admin.
+const failures = new Map();
+const tooMany = (ip) => {
+  const f = failures.get(ip);
+  return f && f.count >= 5 && Date.now() - f.first < 15 * 60_000;
+};
+const fail = (ip) => {
+  const f = failures.get(ip);
+  if (!f || Date.now() - f.first > 15 * 60_000) failures.set(ip, { count: 1, first: Date.now() });
+  else f.count++;
+};
+
+const form = express.urlencoded({ extended: false, limit: '10kb' });
+
+app.get('/setup-pendente', (req, res) => res.send(views.page('Fuse Control', '<form class="box"><h1>Fuse Control</h1><p class="muted">Use o link de primeiro acesso para criar o administrador.</p></form>')));
+
+app.get('/setup', async (req, res) => {
+  if (admin() || !SETUP_TOKEN || !auth.safeEqual(req.query.token || '', SETUP_TOKEN)) return res.status(404).send('Não encontrado');
+  const secret = auth.newTotpSecret();
+  const qr = await QRCode.toDataURL(`otpauth://totp/Fuse%20Control?secret=${secret}&issuer=Fuse%20Control`);
+  res.send(views.setupPage({ token: req.query.token, secret, qr }));
+});
+
+app.post('/setup', form, async (req, res) => {
+  const { token, secret, email, password, code } = req.body;
+  if (admin() || !SETUP_TOKEN || !auth.safeEqual(token || '', SETUP_TOKEN)) return res.status(404).send('Não encontrado');
+  let error = null;
+  if (!/^\S+@\S+\.\S+$/.test(email || '')) error = 'E-mail inválido.';
+  else if (String(password || '').length < 12) error = 'A senha precisa de pelo menos 12 caracteres.';
+  else if (!/^[A-Z2-7]{32}$/.test(secret || '') || !auth.verifyTotp(secret, code)) error = 'Código do autenticador não confere. Tente o próximo código.';
+  if (error) {
+    const qr = await QRCode.toDataURL(`otpauth://totp/Fuse%20Control?secret=${secret}&issuer=Fuse%20Control`);
+    return res.status(400).send(views.setupPage({ token, secret, qr, error }));
+  }
+  db.prepare('INSERT INTO admin (id, email, password, totp_secret) VALUES (1, ?, ?, ?)').run(email.trim().toLowerCase(), auth.hashPassword(password), secret);
+  startSession(req, res);
+  res.redirect('/');
+});
+
+app.get('/login', (req, res) => (admin() ? res.send(views.loginPage()) : res.redirect('/setup-pendente')));
+
+app.post('/login', form, (req, res) => {
+  const ip = req.ip;
+  if (tooMany(ip)) return res.status(429).send(views.loginPage('Muitas tentativas. Espere 15 minutos.'));
+  const a = admin();
+  const { email, password, code } = req.body;
+  const ok = a && String(email || '').trim().toLowerCase() === a.email && auth.checkPassword(password || '', a.password) && auth.verifyTotp(a.totp_secret, code);
+  if (!ok) {
+    fail(ip);
+    return res.status(401).send(views.loginPage('E-mail, senha ou código incorretos.'));
+  }
+  failures.delete(ip);
+  startSession(req, res);
+  res.redirect('/');
+});
+
+app.post('/logout', (req, res) => {
+  const token = parseCookies(req).fc_session;
+  if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(auth.sha256(token));
+  res.clearCookie('fc_session', { path: '/' });
+  res.redirect('/login');
+});
+
+// ---------- Painel ----------
+function loadState() {
+  const reports = Object.fromEntries(db.prepare('SELECT * FROM reports').all().map((r) => [r.vps, { at: r.at, data: JSON.parse(r.json) }]));
+  const checks = Object.fromEntries(db.prepare('SELECT * FROM checks').all().map((c) => [c.domain, c]));
+  const deploys = Object.fromEntries(db.prepare('SELECT * FROM deploys').all().map((d) => [d.repo, d]));
+  return {
+    apps, reports, checks, deploys, now: Date.now(), vpsList: VPS_LIST, vpsInfo: VPS_INFO, owner: OWNER, hasGithub: Boolean(GH_TOKEN),
+    isCatalogued: (name, vps) => monitor.isCatalogued(name, vps, apps),
+    openAlerts: db.prepare("SELECT * FROM alerts WHERE closed_at IS NULL ORDER BY level = 'critical' DESC, opened_at").all(),
+    closedAlerts: db.prepare('SELECT * FROM alerts WHERE closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT 20').all(),
+  };
+}
+
+app.get('/', requireLogin, (req, res) => res.send(views.overviewPage(loadState())));
+app.get('/apps/:id', requireLogin, (req, res) => {
+  const a = apps.find((x) => x.id === req.params.id);
+  if (!a) return res.status(404).send('App não encontrado');
+  res.send(views.appPage(a, loadState()));
+});
+
+// ---------- Ciclos de coleta ----------
+function evaluate() {
+  const s = loadState();
+  monitor.syncAlerts(db, monitor.computeProblems(s), s.now);
+}
+const every = (ms, fn) => {
+  const run = () => Promise.resolve().then(fn).catch((e) => console.error('ciclo falhou:', e.message));
+  setTimeout(run, 5_000);
+  setInterval(run, ms);
+};
+
+app.listen(PORT, () => {
+  console.log(`Fuse Control ouvindo na porta ${PORT}`);
+  every(5 * 60_000, () => monitor.checkAllDomains(db, apps));
+  every(10 * 60_000, () => monitor.checkDeploys(db, apps, GH_TOKEN, OWNER));
+  every(60_000, evaluate);
+});

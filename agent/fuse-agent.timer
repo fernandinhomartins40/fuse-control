@@ -1,0 +1,10 @@
+[Unit]
+Description=Fuse Control - agente a cada minuto
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

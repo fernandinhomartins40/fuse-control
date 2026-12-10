@@ -1,0 +1,20 @@
+{
+  "name": "fuse-control",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Super painel de gestão de todas as aplicações Fuse",
+  "main": "src/server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.0.3",
+    "express": "^4.22.3",
+    "qrcode": "^1.5.4"
+  }
+}

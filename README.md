@@ -1,0 +1,25 @@
+# Fuse Control
+
+Super painel de gestão das aplicações Fuse: catálogo, saúde das VPS e contêineres, uptime e SSL dos domínios, status do GitHub Actions e alertas. Plano completo no documento "Fuse Control — Plano do Super Painel".
+
+- **No ar:** https://painel.fuseagencia.com.br (VPS B, 72.60.10.108, contêiner `fuse-control-web` em 127.0.0.1:3710).
+- **Deploy:** só pelo GitHub Actions (`.github/workflows/deploy.yml`), a cada push na `main`.
+- **Agente:** `agent/` é instalado pelo workflow nas duas VPS (systemd timer, a cada minuto). Só lê `docker ps`, disco e RAM e envia ao painel.
+- **Catálogo:** `apps.json`. Para incluir ou tirar um app, edite e faça push.
+
+## Secrets do repositório
+
+| Secret | Uso |
+| --- | --- |
+| `FUSE_CONTROL_DEPLOY_SSH_KEY` | Chave SSH do Actions para as VPS A e B |
+| `AGENT_TOKEN` | Token que o agente usa para enviar dados |
+| `SETUP_TOKEN` | Link de primeiro acesso (`/setup?token=...`); não serve mais depois que o admin existe |
+| `GH_TOKEN` | Opcional. Token só leitura de Actions para mostrar o último workflow de cada app |
+
+## Rodar local
+
+```bash
+npm install
+npm test
+AGENT_TOKEN=$(openssl rand -hex 24) SETUP_TOKEN=teste npm start   # http://localhost:3000/setup?token=teste
+```

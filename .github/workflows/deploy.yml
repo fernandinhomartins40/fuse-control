@@ -1,0 +1,164 @@
+name: Deploy Fuse Control
+
+# Push na main = testes -> imagem no GHCR (por digest) -> deploy na VPS B (painel + HTTPS)
+# -> agente nas VPS A e B -> verificação pública. Nada é feito direto na VPS.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-fuse-control
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  VPS_A: 72.60.10.112
+  VPS_B: 72.60.10.108
+  PUBLIC_URL: https://painel.fuseagencia.com.br
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.out.outputs.image }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - id: image
+        run: echo "name=ghcr.io/$(printf '%s' '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/fuse-control" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          provenance: false
+          cache-from: type=gha,scope=fuse-control
+          cache-to: type=gha,mode=max,scope=fuse-control
+          tags: ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
+      - id: out
+        run: echo "image=${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    env:
+      FUSE_CONTROL_IMAGE: ${{ needs.build.outputs.image }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Chaves SSH (host fixado + chave de deploy)
+        env:
+          DEPLOY_KEY: ${{ secrets.FUSE_CONTROL_DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          [ -n "$DEPLOY_KEY" ] || { echo "Secret FUSE_CONTROL_DEPLOY_SSH_KEY ausente"; exit 1; }
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          install -m 600 .github/vps_known_hosts ~/.ssh/known_hosts
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          for h in a:$VPS_A b:$VPS_B; do
+            cat >> ~/.ssh/config <<EOF
+          Host vps-${h%%:*}
+            HostName ${h#*:}
+            User root
+            IdentityFile ~/.ssh/deploy
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            UserKnownHostsFile ~/.ssh/known_hosts
+            PasswordAuthentication no
+            BatchMode yes
+            ConnectTimeout 30
+            ServerAliveInterval 30
+          EOF
+          done
+          chmod 600 ~/.ssh/config
+          sudo apt-get install -y -qq rsync >/dev/null
+
+      # A Hostinger filtra algumas faixas de IP dos runners; se falhar aqui, "Re-run all jobs".
+      - name: Primeiro contato com as VPS
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          for h in vps-a vps-b; do
+            ssh "$h" "mkdir -p /root/fuse-control" || { echo "Runner sem acesso a $h (IP $(curl -s --max-time 10 ifconfig.me)). Re-run all jobs."; exit 1; }
+          done
+
+      - name: Enviar arquivos
+        run: |
+          set -euo pipefail
+          rsync -rlptz --delete --no-owner --no-group --exclude='images.env*' --exclude='app.env' -e ssh deploy/ vps-b:/root/fuse-control/deploy/
+          for h in vps-a vps-b; do rsync -rlptz --delete --no-owner --no-group -e ssh agent/ "$h:/root/fuse-control/agent/"; done
+
+      - name: Deploy do painel na VPS B
+        env:
+          GHCR_USERNAME: ${{ github.actor }}
+          GHCR_TOKEN: ${{ github.token }}
+          AGENT_TOKEN: ${{ secrets.AGENT_TOKEN }}
+          SETUP_TOKEN: ${{ secrets.SETUP_TOKEN }}
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+        run: |
+          set -euo pipefail
+          ssh vps-b bash -s <<EOF
+          set -euo pipefail
+          printf '%s' '${GHCR_TOKEN}' | docker login ghcr.io --username '${GHCR_USERNAME}' --password-stdin >/dev/null
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          chmod +x /root/fuse-control/deploy/*.sh
+          FUSE_CONTROL_IMAGE='${FUSE_CONTROL_IMAGE}' AGENT_TOKEN='${AGENT_TOKEN}' SETUP_TOKEN='${SETUP_TOKEN}' GH_TOKEN='${GH_TOKEN}' /root/fuse-control/deploy/deploy.sh
+          /root/fuse-control/deploy/setup-host.sh
+          EOF
+
+      - name: Agente nas VPS A e B
+        env:
+          AGENT_TOKEN: ${{ secrets.AGENT_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Na B o agente fala direto com o contêiner; na A, pelo domínio público.
+          for h in "vps-b:B:http://127.0.0.1:3710" "vps-a:A:$PUBLIC_URL"; do
+            host="${h%%:*}"; rest="${h#*:}"; vps="${rest%%:*}"; url="${rest#*:}"
+            ssh "$host" "chmod +x /root/fuse-control/agent/*.sh && FUSE_URL='$url' FUSE_TOKEN='$AGENT_TOKEN' FUSE_VPS='$vps' /root/fuse-control/agent/install-agent.sh"
+          done
+
+  verify-public:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Testar o domínio público
+        run: |
+          set -uo pipefail
+          if curl -fsS --max-time 15 "$PUBLIC_URL/healthz" | grep -q ok; then
+            echo "### Painel no ar: $PUBLIC_URL" >> "$GITHUB_STEP_SUMMARY"
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$PUBLIC_URL/")
+            [ "$code" = "302" ] || { echo "::error::/ respondeu $code (esperado 302 para login)"; exit 1; }
+          else
+            echo "::warning title=HTTPS pendente::Painel rodando na VPS, mas $PUBLIC_URL ainda não responde (DNS/certificado). Rode o workflow de novo depois que o DNS propagar."
+          fi

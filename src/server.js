@@ -19,7 +19,7 @@ const SESSION_DAYS = 7;
 if (AGENT_TOKEN.length < 32) console.warn('AGENT_TOKEN ausente ou curto: o agente das VPS não conseguirá enviar dados.');
 
 const app = express();
-app.set('trust proxy', 'loopback');
+app.set('trust proxy', ['loopback', 'uniquelocal']);
 app.disable('x-powered-by');
 app.use((req, res, next) => {
   res.set({
@@ -60,7 +60,8 @@ function startSession(req, res) {
   const expires = Date.now() + SESSION_DAYS * 86_400_000;
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
   db.prepare('INSERT INTO sessions (token_hash, expires_at) VALUES (?, ?)').run(auth.sha256(token), expires);
-  res.cookie('fc_session', token, { httpOnly: true, secure: req.secure, sameSite: 'strict', maxAge: SESSION_DAYS * 86_400_000, path: '/' });
+  // lax (não strict): a volta do OAuth da Meta nas Campanhas é navegação vinda de outro site; POST externo continua sem cookie.
+  res.cookie('fc_session', token, { httpOnly: true, secure: req.secure, sameSite: 'lax', maxAge: SESSION_DAYS * 86_400_000, path: '/' });
 }
 
 function requireLogin(req, res, next) {
@@ -154,6 +155,7 @@ const ctx = { db, apps, auth, monitor, views, requireLogin, form, loadState, own
 require('./routes/conector')(app, ctx);
 require('./routes/financeiro')(app, ctx);
 require('./routes/esteira')(app, ctx);
+require('./routes/campanhas')(app, ctx);
 
 app.get('/', requireLogin, (req, res) => res.send(views.overviewPage(loadState())));
 app.get('/apps/:id', requireLogin, (req, res) => {

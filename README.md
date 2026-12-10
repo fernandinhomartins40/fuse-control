@@ -7,6 +7,14 @@ Super painel de gestão das aplicações Fuse: catálogo, saúde das VPS e cont�
 - **Agente:** `agent/` é instalado pelo workflow nas duas VPS (systemd timer, a cada minuto). Só lê `docker ps`, disco e RAM e envia ao painel.
 - **Catálogo:** `apps.json`. Para incluir ou tirar um app, edite e faça push.
 
+## Módulo Campanhas (fork do Zap Fuse)
+
+- Código em `services/campanhas`, importado do repositório `zapfuselink` com `git subtree` (histórico preservado). O Zap Fuse original continua rodando em zap.fuselink.com.br, sem mudança.
+- Roda no contêiner `fuse-control-campanhas`, sem porta publicada; o painel faz proxy de `/campanhas/*` e assina cada requisição (header `X-Fuse-Auth`, HMAC com validade de 60s). Sem cadastro nem login próprios: todos entram como o usuário "admin" do serviço.
+- Links públicos (`/campanhas/u/...` descadastro, `/campanhas/pub/...` mídia para a Meta, `/campanhas/hooks/...`) passam sem login.
+- Público "Usuários de um app": o serviço chama `GET /internal/audiences/:appId` no painel, que busca os usuários ativos com telefone pelo conector Fuse Admin v1.
+- Trazer novidades do Zap Fuse: `git subtree pull --prefix services/campanhas https://github.com/fernandinhomartins40/zapfuselink.git main`.
+
 ## Secrets do repositório
 
 | Secret | Uso |
@@ -14,6 +22,7 @@ Super painel de gestão das aplicações Fuse: catálogo, saúde das VPS e cont�
 | `FUSE_CONTROL_DEPLOY_SSH_KEY` | Chave SSH do Actions para as VPS A e B |
 | `AGENT_TOKEN` | Token que o agente usa para enviar dados |
 | `SETUP_TOKEN` | Link de primeiro acesso (`/setup?token=...`); não serve mais depois que o admin existe |
+| `CAMPANHAS_SSO_SECRET` | Segredo (32+ caracteres) que o painel usa para assinar o acesso ao módulo Campanhas e que o serviço usa para chamar o painel |
 | `GH_TOKEN` | Opcional. Token só leitura de Actions para mostrar o último workflow de cada app |
 
 ## Rodar local

@@ -1,0 +1,18 @@
+{
+  "modelo": { "id": "story-oferta", "nome": "Story de oferta", "tipo": "oferta", "descricao": "Story 9:16 com cupom e botão, respeitando as margens do Instagram." },
+  "formato": "zapfuse-arte", "versao": 1, "largura": 1080, "altura": 1920,
+  "fundo": { "cor": "$escuro" },
+  "camadas": [
+    { "tipo": "elipse", "nome": "Brilho", "x": -220, "y": 280, "largura": 1520, "altura": 1520, "cor": { "tipo": "radial", "cores": [ { "pos": 0, "cor": "$primaria@70" }, { "pos": 1, "cor": "$primaria@0" } ] } },
+    { "tipo": "imagem", "nome": "Logo", "src": "$logo", "x": 440, "y": 290, "largura": 200 },
+    { "tipo": "texto", "nome": "Etiqueta", "texto": "SÓ HOJE", "x": 80, "y": 560, "largura": 920, "fonte": "$fonte_texto", "tamanho": 44, "peso": 800, "espacamento": 300, "alinhamento": "centro", "cor": "$secundaria" },
+    { "tipo": "texto", "nome": "Título", "texto": "Frete grátis em todo o site", "x": 80, "y": 630, "largura": 920, "fonte": "$fonte_titulo", "tamanho": 140, "peso": 900, "entrelinhas": 0.98, "alinhamento": "centro", "cor": "#FFFFFF", "sombra": { "cor": "rgba(0,0,0,0.3)", "desfoque": 30, "x": 0, "y": 8 } },
+    { "tipo": "texto", "nome": "Apoio", "texto": "Use o cupom no carrinho", "x": 80, "y": 1136, "largura": 920, "fonte": "$fonte_texto", "tamanho": 44, "alinhamento": "centro", "cor": "#FFFFFF", "opacidade": 0.85 },
+    { "tipo": "grupo", "nome": "Cupom", "camadas": [
+      { "tipo": "retangulo", "nome": "Cupom fundo", "x": 240, "y": 1226, "largura": 600, "altura": 150, "cantos": 24, "cor": "$secundaria@15", "borda": { "cor": "$secundaria", "espessura": 5 } },
+      { "tipo": "texto", "nome": "Cupom texto", "texto": "FRETE0", "x": 240, "y": 1260, "largura": 600, "fonte": "$fonte_titulo", "tamanho": 70, "peso": 900, "espacamento": 200, "alinhamento": "centro", "cor": "$secundaria" }
+    ] },
+    { "tipo": "retangulo", "nome": "Botão", "x": 190, "y": 1476, "largura": 700, "altura": 130, "cantos": 65, "cor": "$secundaria" },
+    { "tipo": "texto", "nome": "Texto do botão", "texto": "Comprar agora", "x": 190, "y": 1509, "largura": 700, "fonte": "$fonte_titulo", "tamanho": 54, "peso": 800, "alinhamento": "centro", "cor": "$sobre_secundaria" }
+  ]
+}

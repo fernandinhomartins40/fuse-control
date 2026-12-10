@@ -1,7 +1,7 @@
 [
   { "id": "fusai", "name": "FusAI", "repo": "fusai", "tipo": "startup", "vps": "A", "domains": ["fusai.com.br"], "containers": ["fuseai-"] },
   { "id": "fuse-acesso", "name": "Fuse Acesso", "repo": "fuse-acesso", "tipo": "startup", "vps": "A", "domains": ["acesso.fusai.com.br"], "containers": ["fuse-acesso"] },
-  { "id": "fuseaprova", "name": "Fuse Aprova", "repo": "fuseaprova", "tipo": "startup", "vps": "A", "domains": ["fuseaprova.com.br"], "containers": ["fuseaprova-"] },
+  { "id": "fuseaprova", "name": "Fuse Aprova", "repo": "fuseaprova", "tipo": "startup", "vps": "A", "domains": ["fuseaprova.com.br"], "containers": ["fuseaprova-"], "connector": "https://www.fuseaprova.com.br/api" },
   { "id": "kondify", "name": "Kondify", "repo": "Kondify", "tipo": "startup", "vps": "A", "domains": ["kondify.com.br"], "containers": ["kondify-"] },
   { "id": "bipae", "name": "Bipae", "repo": "bipae", "tipo": "startup", "vps": "A", "domains": ["bipae.com.br"], "containers": ["bipae-"] },
   { "id": "rebania", "name": "Rebania", "repo": "Rebania", "tipo": "startup", "vps": "A", "domains": ["rebania.com.br"], "containers": ["rebania-"] },

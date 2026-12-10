@@ -70,7 +70,7 @@ function graphError(j, status) {
   const e = j?.error || {};
   const err = new Error(e.error_user_msg || e.message || `A Meta respondeu ${status}`);
   err.code = e.code;
-  if (e.code === 190) err.message = 'a conexão com a Meta expirou ou foi removida. Conecte de novo em Ajustes > Instagram e Facebook.';
+  if (e.code === 190) err.message = `${e.error_subcode === 460 ? 'o Facebook encerrou a conexão (troca de senha ou segurança da conta)' : 'a conexão com a Meta expirou ou foi removida'}. Conecte de novo em Ajustes > Instagram e Facebook.`;
   if (e.code === 10 || e.code === 200 || (e.code >= 200 && e.code < 300)) err.message = `sem permissão na Meta (${e.message}). Conecte de novo e marque todas as permissões.`;
   // Erros de dados ou de permissão não melhoram tentando de novo.
   err.final = [190, 10, 100, 200, 9004, 36003].includes(e.code) || (e.code >= 200 && e.code < 300);
@@ -124,8 +124,12 @@ async function finishConnect(userId, { code, state }) {
 // Token de usuário (curto ou longo) → token longo → Páginas e contas do Instagram ligadas.
 async function importPages(userId, userToken) {
   const a = needApp(userId);
-  const long = await graph('/oauth/access_token', { params: { grant_type: 'fb_exchange_token', client_id: a.app_id, client_secret: a.app_secret, fb_exchange_token: String(userToken).trim() } });
-  // Token do usuário (60 dias): os anúncios e as contas de anúncio só respondem a ele, não ao da Página.
+  const tok = String(userToken).trim();
+  // Token que já não vence (usuário do sistema da empresa): usar como está, sem trocar por um de 60 dias.
+  const info = await graph('/debug_token', { params: { input_token: tok, access_token: `${a.app_id}|${a.app_secret}` } }).then((r) => r.data || {}).catch(() => ({}));
+  const long = info.is_valid && info.expires_at === 0 ? { access_token: tok }
+    : await graph('/oauth/access_token', { params: { grant_type: 'fb_exchange_token', client_id: a.app_id, client_secret: a.app_secret, fb_exchange_token: tok } });
+  // Token do usuário: os anúncios e as contas de anúncio só respondem a ele, não ao da Página.
   sql.prepare('UPDATE social_apps SET user_token = ?, user_token_exp = ? WHERE user_id = ?').run(long.access_token, long.expires_in ? Math.floor(Date.now() / 1000) + Number(long.expires_in) : null, userId);
   const r = await graph('/me/accounts', { token: long.access_token, params: { fields: 'id,name,access_token,picture{url},instagram_business_account{id,username,name,profile_picture_url}', limit: '100' } });
   const up = sql.prepare(`INSERT INTO social_accounts (user_id, network, ext_id, page_id, name, username, picture, token) VALUES (?, ?, ?, ?, ?, ?, ?, ?)

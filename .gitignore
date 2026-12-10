@@ -4,3 +4,4 @@ data/
 studio-video/node_modules/
 studio-video/out/
 studio-video/public/audio/
+motor/target/

@@ -1,0 +1,388 @@
+// Motor do WhatsApp, sem navegador: um processo por número, com o mesmo protocolo do ZapFast (whatsapp-rust).
+// Conversa com o servidor por linhas JSON: pedidos na entrada ({"id":1,"op":"check","phone":"55..."}),
+// respostas ({"id":1,"ok":...} ou {"id":1,"err":"..."}) e eventos ({"ev":"qr",...}) na saída.
+// Uso: zapfuse-motor <arquivo da sessão .db>. Fecha quando a entrada fecha.
+use std::collections::HashMap;
+use std::io::{Cursor, Write};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use image::DynamicImage;
+use image::codecs::jpeg::JpegEncoder;
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::sync::watch;
+use whatsapp_rust::download::MediaType;
+use whatsapp_rust::media::{
+    AudioOptions, DocumentOptions, ImageOptions, VideoOptions, audio_message, document_message,
+    image_message, video_message,
+};
+use whatsapp_rust::prelude::*;
+use whatsapp_rust::types::message::MessageInfo;
+use whatsapp_rust::upload::UploadOptions;
+use whatsapp_rust::wacore::store::DevicePropsOverride;
+use whatsapp_rust::{ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType};
+
+type Res<T> = Result<T, String>;
+
+fn out(v: Value) {
+    let mut o = std::io::stdout().lock();
+    let _ = writeln!(o, "{v}");
+    let _ = o.flush();
+}
+fn text_err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+// Confirmações do servidor por id da mensagem. Podem chegar antes de o envio devolver o id.
+struct Acks {
+    seen: Mutex<HashMap<String, Option<String>>>,
+    bump: watch::Sender<u64>,
+}
+impl Acks {
+    fn add(&self, id: &str, error: Option<String>) {
+        let mut seen = self.seen.lock().unwrap();
+        if seen.len() > 1000 {
+            seen.clear();
+        }
+        seen.insert(id.to_owned(), error);
+        drop(seen);
+        self.bump.send_modify(|n| *n += 1);
+    }
+    async fn wait(&self, id: &str) -> Res<()> {
+        let mut rx = self.bump.subscribe();
+        let wait = async {
+            loop {
+                if let Some(error) = self.seen.lock().unwrap().remove(id) {
+                    return error;
+                }
+                if rx.changed().await.is_err() {
+                    return Some("fechando".into());
+                }
+            }
+        };
+        match tokio::time::timeout(Duration::from_secs(60), wait).await {
+            Err(_) => Err("sem_confirmacao".into()),
+            Ok(Some(code)) => Err(format!("nack:{code}")),
+            Ok(None) => Ok(()),
+        }
+    }
+}
+
+fn parse(s: &str) -> Option<Jid> {
+    s.parse().ok()
+}
+// Só o número, sem o aparelho ("55119...:12" -> "55119...").
+fn user(j: &Jid) -> String {
+    j.user.split([':', '.']).next().unwrap_or("").to_owned()
+}
+
+// Telefone de um endereço (já é telefone, ou é um LID com telefone conhecido).
+async fn phone_of(client: &Client, jid: &Jid) -> Option<String> {
+    if jid.is_pn() {
+        return Some(user(jid));
+    }
+    if !jid.is_lid() {
+        return None;
+    }
+    let bare = Jid::lid(user(jid));
+    let entry = client.get_lid_pn_entry(&bare).await.ok().flatten()?;
+    Some(entry.phone_number.to_string())
+}
+
+// Tipo (nos nomes que o servidor já conhece) e texto curto de uma mensagem recebida.
+fn kind_and_text(m: &wa::Message) -> Option<(&'static str, String)> {
+    let b = m.get_base_message();
+    if let Some(t) = b.text_content() {
+        return Some(("chat", t.to_owned()));
+    }
+    if let Some(x) = b.image_message.as_option() {
+        return Some(("image", x.caption.clone().unwrap_or_default()));
+    }
+    if let Some(x) = b.video_message.as_option() {
+        return Some(("video", x.caption.clone().unwrap_or_default()));
+    }
+    if let Some(x) = b.document_message.as_option() {
+        return Some(("document", x.caption.clone().unwrap_or_default()));
+    }
+    let kind = if b.audio_message.as_option().is_some() {
+        "audio"
+    } else if b.sticker_message.as_option().is_some() {
+        "sticker"
+    } else if b.location_message.as_option().is_some() {
+        "location"
+    } else if b.contact_message.as_option().is_some() {
+        "vcard"
+    } else {
+        return None;
+    };
+    Some((kind, String::new()))
+}
+
+async fn on_message(client: &Client, info: &MessageInfo, message: &wa::Message) {
+    let src = &info.source;
+    let name = (!src.is_from_me && !info.push_name.is_empty()).then(|| info.push_name.to_string());
+    let person = src.chat.is_pn() || src.chat.is_lid();
+    // Quem é a outra pessoa: em conversa individual, o contato; em grupo, quem escreveu.
+    let (jid, alt) = if src.is_from_me { (&src.chat, &src.recipient_alt) } else { (&src.sender, &src.sender_alt) };
+    if src.is_from_me && !person {
+        return;
+    }
+    let phone = match alt.as_ref().filter(|a| a.is_pn()) {
+        Some(a) if !jid.is_pn() => Some(user(a)),
+        _ => phone_of(client, jid).await,
+    };
+    let Some(phone) = phone else { return };
+    if person || name.is_some() {
+        out(json!({"ev": "book", "rows": [{"phone": phone, "name": name, "chat": person}]}));
+    }
+    if person && !src.is_from_me
+        && let Some((kind, text)) = kind_and_text(message)
+    {
+        let body: String = text.chars().take(300).collect();
+        out(json!({"ev": "in", "phone": phone, "type": kind, "body": body}));
+    }
+}
+
+// Histórico que o celular manda ao conectar: quem tem conversa, nomes e telefones.
+async fn on_history(client: &Client, lazy: &whatsapp_rust::types::events::LazyHistorySync) {
+    let mut stream = lazy.stream();
+    let mut chats = Vec::new();
+    while let Ok(Some(c)) = stream.next_conversation() {
+        let name = c.name.clone().or(c.display_name.clone());
+        chats.push((c.id.clone(), c.pn_jid.clone(), name));
+    }
+    let Ok(rest) = stream.remainder() else { return };
+    let pairs: HashMap<String, String> = rest
+        .phone_number_to_lid_mappings
+        .iter()
+        .filter_map(|m| Some((user(&parse(m.lid_jid.as_deref()?)?), user(&parse(m.pn_jid.as_deref()?)?))))
+        .collect();
+    let mut rows = Vec::new();
+    let people = chats
+        .into_iter()
+        .map(|(id, pn, name)| (id, pn, name, true))
+        .chain(rest.pushnames.iter().filter_map(|p| Some((p.id.clone()?, None, p.pushname.clone(), false))));
+    for (id, pn, name, chat) in people.collect::<Vec<_>>() {
+        let Some(jid) = parse(&id) else { continue };
+        let phone = match pn.as_deref().and_then(parse) {
+            Some(p) if p.is_pn() => Some(user(&p)),
+            _ => match pairs.get(&user(&jid)) {
+                Some(p) if jid.is_lid() => Some(p.clone()),
+                _ => phone_of(client, &jid).await,
+            },
+        };
+        if let Some(phone) = phone {
+            rows.push(json!({"phone": phone, "name": name, "chat": chat}));
+        }
+    }
+    if !rows.is_empty() {
+        out(json!({"ev": "book", "rows": rows}));
+    }
+}
+
+async fn on_event(event: &Event, client: &Client, acks: &Acks) {
+    match event {
+        Event::PairingQrCode(qr) => out(json!({"ev": "qr", "code": qr.code})),
+        Event::PairingQrCodesExhausted(_) => out(json!({"ev": "qr_fim"})),
+        Event::PairSuccess(_) => out(json!({"ev": "lido"})),
+        Event::Connected(_) => {
+            let me = client.pn().map(|j| user(&j));
+            out(json!({"ev": "pronto", "me": me, "name": client.push_name(), "picture": null}));
+            if let Some(jid) = client.pn() {
+                let jid = Jid::pn(user(&jid));
+                let request = ProfilePictureRequest::new(ProfilePictureTarget::Contact(&jid), ProfilePictureType::Preview);
+                let picture = client.pictures().lookup(request).await.ok().and_then(|p| p.into_found());
+                out(json!({"ev": "pronto", "me": me, "name": client.push_name(), "picture": picture.map(|p| p.url)}));
+            }
+        }
+        Event::Disconnected(_) => out(json!({"ev": "caiu"})),
+        Event::LoggedOut(_) => out(json!({"ev": "saiu"})),
+        Event::StreamReplaced(_) => out(json!({"ev": "erro", "msg": "Esta conexão foi aberta em outro lugar"})),
+        Event::ClientOutdated(_) => out(json!({"ev": "erro", "msg": "O WhatsApp pede uma versão mais nova do motor"})),
+        Event::TemporaryBan(_) => out(json!({"ev": "ban"})),
+        Event::ServerAck(a) if a.class.as_deref() == Some("message") => acks.add(&a.id, a.error.clone()),
+        Event::Messages(batch) => {
+            for m in batch.messages.iter() {
+                on_message(client, &m.info, &m.message).await;
+            }
+        }
+        Event::HistorySync(lazy) => on_history(client, lazy).await,
+        Event::ContactUpdate(c) => {
+            let name = c.action.full_name.clone().or(c.action.first_name.clone());
+            let phone = match c.action.pn_jid.as_deref().and_then(parse) {
+                Some(p) => Some(user(&p)),
+                None => phone_of(client, &c.jid).await,
+            };
+            if let (Some(phone), Some(name)) = (phone, name) {
+                out(json!({"ev": "book", "rows": [{"phone": phone, "name": name, "saved": true}]}));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn jpeg(img: &DynamicImage, quality: u8) -> Res<Vec<u8>> {
+    let mut buf = Cursor::new(Vec::new());
+    img.to_rgb8()
+        .write_with_encoder(JpegEncoder::new_with_quality(&mut buf, quality))
+        .map_err(text_err)?;
+    Ok(buf.into_inner())
+}
+fn thumb(img: &DynamicImage) -> Option<Vec<u8>> {
+    jpeg(&img.thumbnail(100, 100), 60).ok()
+}
+
+// Monta a mensagem de um arquivo. O que o celular não abre direto (vídeo que não é MP4, áudio WAV...) vai como documento.
+async fn file_message(client: &Client, step: &Value) -> Res<wa::Message> {
+    let get = |k: &str| step[k].as_str().unwrap_or("").to_owned();
+    let (kind, mime, name) = (get("kind"), get("mime"), get("name"));
+    let bytes = tokio::fs::read(get("path")).await.map_err(text_err)?;
+    let up = |bytes: Vec<u8>, t: MediaType| async move { client.upload(bytes, t, UploadOptions::default()).await.map_err(text_err) };
+    if kind == "image" {
+        let is_jpeg = mime == "image/jpeg";
+        let (body, small, w, h) = tokio::task::spawn_blocking(move || -> Res<_> {
+            let img = image::load_from_memory(&bytes).map_err(text_err)?;
+            let body = if is_jpeg { bytes } else { jpeg(&img, 88)? };
+            Ok((body, thumb(&img), img.width(), img.height()))
+        })
+        .await
+        .map_err(text_err)??;
+        let mut options = ImageOptions::default().with_mimetype("image/jpeg");
+        options.jpeg_thumbnail = small;
+        let mut m = image_message(up(body, MediaType::Image).await?, options);
+        if let Some(i) = m.image_message.as_option_mut() {
+            i.width = Some(w);
+            i.height = Some(h);
+        }
+        return Ok(m);
+    }
+    if kind == "video" && mime == "video/mp4" {
+        let poster = match step["thumb"].as_str() {
+            Some(p) => tokio::fs::read(p).await.ok().and_then(|b| image::load_from_memory(&b).ok()),
+            None => None,
+        };
+        let mut options = VideoOptions::default().with_mimetype(mime);
+        options.jpeg_thumbnail = poster.as_ref().and_then(thumb);
+        options.duration_seconds = step["seconds"].as_u64().map(|s| s as u32);
+        let mut m = video_message(up(bytes, MediaType::Video).await?, options);
+        if let (Some(v), Some(p)) = (m.video_message.as_option_mut(), poster) {
+            v.width = Some(p.width());
+            v.height = Some(p.height());
+        }
+        return Ok(m);
+    }
+    let audio = match mime.split(';').next().unwrap_or("") {
+        "audio/mpeg" | "audio/mp3" => Some("audio/mpeg"),
+        "audio/mp4" | "audio/m4a" | "audio/x-m4a" => Some("audio/mp4"),
+        "audio/aac" => Some("audio/aac"),
+        "audio/amr" => Some("audio/amr"),
+        "audio/ogg" => Some("audio/ogg; codecs=opus"),
+        _ => None,
+    };
+    if let (true, Some(audio)) = (kind == "audio", audio) {
+        let options = AudioOptions::default().with_mimetype(audio).with_ptt(false);
+        return Ok(audio_message(up(bytes, MediaType::Audio).await?, options));
+    }
+    let options = DocumentOptions::default().with_mimetype(mime).with_file_name(name.clone()).with_title(name);
+    Ok(document_message(up(bytes, MediaType::Document).await?, options))
+}
+
+async fn run(client: &Arc<Client>, acks: &Acks, req: &Value) -> Res<Value> {
+    let get = |k: &str| req[k].as_str().unwrap_or("").to_owned();
+    match req["op"].as_str().unwrap_or("") {
+        "check" => {
+            let found = client.contacts().is_on_whatsapp(&[Jid::pn(get("phone"))]).await.map_err(text_err)?;
+            let Some(r) = found.into_iter().next().filter(|r| r.is_registered) else {
+                return Ok(json!({"exists": false}));
+            };
+            let pn = if r.jid.is_pn() { Some(user(&r.jid)) } else { r.pn_jid.as_ref().map(user) };
+            let business = r.verified_name.as_ref().and_then(|v| v.name.clone());
+            Ok(json!({"exists": true, "phone": pn, "name": business}))
+        }
+        "send" => {
+            let to = get("to");
+            let jid = if to.contains('@') { parse(&to).ok_or("destino inválido")? } else { Jid::pn(to) };
+            let message = match req["text"].as_str() {
+                Some(t) => wa::Message::text(t),
+                None => file_message(client, req).await?,
+            };
+            let sent = client.send_message(jid, message).await.map_err(text_err)?;
+            acks.wait(&sent.message_id.to_string()).await?;
+            Ok(json!({}))
+        }
+        "groups" => {
+            let list = client.groups().list_participating().await.map_err(text_err)?;
+            Ok(list.iter().map(|g| json!({"id": g.id.to_string(), "name": g.subject, "size": g.participant_count})).collect())
+        }
+        "members" => {
+            let jid = parse(&get("group")).ok_or("grupo inválido")?;
+            let meta = client.groups().fetch_metadata(&jid).await.map_err(text_err)?;
+            let mut phones = Vec::new();
+            for p in &meta.participants {
+                phones.push(match &p.phone_number {
+                    Some(pn) => Some(user(pn)),
+                    None => phone_of(client, &p.jid).await,
+                });
+            }
+            Ok(json!({"name": meta.subject, "phones": phones}))
+        }
+        "logout" => {
+            let _ = client.logout().await;
+            Ok(json!({}))
+        }
+        op => Err(format!("pedido desconhecido: {op}")),
+    }
+}
+
+#[tokio::main(worker_threads = 2)]
+async fn main() {
+    let db = std::env::args().nth(1).expect("uso: zapfuse-motor <sessao.db>");
+    if let Err(e) = start(&db).await {
+        out(json!({"ev": "erro", "msg": e}));
+        std::process::exit(1);
+    }
+    // Pedidos e eventos em andamento não seguram o fechamento.
+    std::process::exit(0);
+}
+
+async fn start(db: &str) -> Res<()> {
+    let acks = Arc::new(Acks { seen: Mutex::default(), bump: watch::channel(0).0 });
+    let on_acks = acks.clone();
+    let store = SqliteStore::open(db).await.map_err(text_err)?;
+    let bot = Bot::builder()
+        .with_backend(store)
+        .with_device_props(
+            DevicePropsOverride::new()
+                .with_os("ZapFuse".to_owned())
+                .with_platform_type(wa::device_props::PlatformType::DESKTOP),
+        )
+        .on_event(move |event, client| {
+            let acks = on_acks.clone();
+            async move { on_event(&event, &client, &acks).await }
+        })
+        .build()
+        .await
+        .map_err(text_err)?;
+    let mut handle = bot.spawn();
+    let client = handle.client();
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    loop {
+        tokio::select! {
+            _ = &mut handle => return Ok(()),
+            line = lines.next_line() => {
+                let Ok(Some(line)) = line else { break };
+                let Ok(req) = serde_json::from_str::<Value>(&line) else { continue };
+                let (client, acks) = (client.clone(), acks.clone());
+                tokio::spawn(async move {
+                    out(match run(&client, &acks, &req).await {
+                        Ok(ok) => json!({"id": req["id"], "ok": ok}),
+                        Err(err) => json!({"id": req["id"], "err": err}),
+                    });
+                });
+            }
+        }
+    }
+    let _ = tokio::time::timeout(Duration::from_secs(8), handle.shutdown()).await;
+    Ok(())
+}

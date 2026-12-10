@@ -174,7 +174,7 @@ const TOOLS = [
   // ajustes
   { name: 'ver_ajustes', description: 'Ajustes do envio automático das campanhas.', inputSchema: obj({}) },
   { name: 'alterar_ajustes', description: 'Altera os ajustes do envio automático. Só os campos enviados mudam.', inputSchema: obj({
-    limite_diario: int('Mensagens de campanha por dia (1-200)'), intervalo_minimo_s: int('Segundos mínimos entre duas (30-3600)'), dias: DIAS,
+    limite_diario: int('Máximo de mensagens de campanha por dia em cada WhatsApp (1-200); chip novo começa em 5 e sobe sozinho até aqui'), intervalo_minimo_s: int('Segundos mínimos entre duas (30-3600)'), dias: DIAS,
     periodos: arr(obj({ inicio: str('"HH:MM"'), fim: str('"HH:MM"'), parte: int('Porcentagem do dia') }, ['inicio', 'fim', 'parte'])),
     aquecimento: bool(), limite_aquecimento: int(), aumento_por_dia: int(), dias_descanso: int(), palavras_saida: str('Separadas por vírgula'),
   }) },
@@ -333,7 +333,7 @@ async function artOut(uid, a, pagina = 1) {
 const fileOut = (uid, m) => ({ id: m.id, nome: m.name, url: `/api/media/${m.id}/file`, caminho: media.fullPath(uid, media.get(uid, m.id)) });
 
 const numbersOut = (uid) => engine.numberList(uid).map((n) => ({
-  whatsapp: n.slot, nome: n.label, ligado: n.enabled, estado: n.enabled ? n.state : 'desligado', numero: n.me, envia_campanhas: n.sends, enviados_hoje: n.sentToday,
+  whatsapp: n.slot, nome: n.label, ligado: n.enabled, estado: n.enabled ? n.state : 'desligado', numero: n.me, envia_campanhas: n.sends, enviados_hoje: n.sentToday, limite_hoje: n.limit, saude: { green: 'verde', yellow: 'amarelo', red: 'vermelho' }[n.color], motivo: n.why || undefined,
   descansa_ate: n.restUntil ? new Date(n.restUntil).toLocaleString('pt-BR') : undefined, aviso: n.repeated ? 'Este número já está conectado em outro WhatsApp da lista' : undefined,
 }));
 
@@ -734,7 +734,7 @@ async function callTool(user, name, a = {}) {
     }
 
     case 'ver_ajustes': {
-      const { warmupDay, strikes, lastRestrictedDay, ...cfg } = store.getConfig(uid);
+      const { warmupDay, strikes, lastRestrictedDay, nums, ...cfg } = store.getConfig(uid);
       return cfg;
     }
     case 'alterar_ajustes': {
@@ -745,7 +745,7 @@ async function callTool(user, name, a = {}) {
       if (a.periodos) input.windows = a.periodos.map((p) => ({ start: p.inicio, end: p.fim, share: p.parte }));
       const cfg = store.saveConfig(uid, store.sanitizeConfig(input, store.getConfig(uid)));
       store.event(uid, 'info', 'Ajustes do envio automático alterados pela IA.');
-      const { warmupDay, strikes, lastRestrictedDay, ...out } = cfg;
+      const { warmupDay, strikes, lastRestrictedDay, nums, ...out } = cfg;
       return out;
     }
     case 'ver_ritmo': return ritmo.overview(uid);

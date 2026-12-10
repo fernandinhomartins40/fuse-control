@@ -283,7 +283,7 @@ app.get('/api/overview', (req, res) => {
 });
 
 const publicConfig = (cfg) => {
-  const { warmupDay, strikes, lastRestrictedDay, numRest, ...rest } = cfg;
+  const { warmupDay, strikes, lastRestrictedDay, nums, ...rest } = cfg;
   return rest;
 };
 app.get('/api/settings', (req, res) => res.json(publicConfig(store.getConfig(req.user.id))));

@@ -28,7 +28,7 @@ addColumn('contacts', 'checked_at', 'TEXT'); // conferido pelo WhatsApp verifica
 addColumn('send_log', 'campaign_id', 'INTEGER');
 addColumn('send_log', 'schedule_id', 'INTEGER');
 addColumn('send_log', 'kind', "TEXT NOT NULL DEFAULT 'campaign'");
-addColumn('send_log', 'numero', 'TEXT'); // qual WhatsApp mandou: 1, 2, 3 ou v (vazio = 1)
+addColumn('send_log', 'numero', 'TEXT'); // telefone do WhatsApp que mandou (o histórico é do chip, não da posição)
 // campanhas e conteúdos recorrentes também usam mídias da biblioteca (ids "3,7")
 
 sql.exec(`
@@ -115,7 +115,7 @@ const DEFAULTS = {
   limitPlan: {}, // { 'AAAA-MM-DD': limite }
   limitPlanEnd: null,
   planAfter: null,
-  numRest: {}, // descanso por WhatsApp depois de bloqueio: { '2': { until, strikes } }
+  nums: {}, // por telefone de envio: { slot, level (limite do dia), mature, strikes, until (descanso) }; slot null = chip fora de uso
 };
 
 const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -127,6 +127,8 @@ function getConfig(userId) {
   return { ...DEFAULTS, ...saved, windows: Array.isArray(saved.windows) && saved.windows.length ? saved.windows : DEFAULTS.windows };
 }
 
+const mapNums = (nums, fn) => Object.fromEntries(Object.entries(nums || {}).map(([k, n]) => [k, fn(n)]));
+
 // Valida o que vem da tela; campos internos (warmupDay, pauseUntil...) só mudam pelo motor.
 function sanitizeConfig(input, current) {
   const out = { ...current };
@@ -136,7 +138,10 @@ function sanitizeConfig(input, current) {
   if ('minGap' in input) out.minGap = clampInt(input.minGap, 30, 3600, current.minGap);
   if ('cooldownDays' in input) out.cooldownDays = clampInt(input.cooldownDays, 0, 90, current.cooldownDays);
   if ('warmup' in input) out.warmup = !!input.warmup;
-  if ('warmupLevel' in input) out.warmupLevel = clampInt(input.warmupLevel, 1, 200, current.warmupLevel);
+  if ('warmupLevel' in input) {
+    out.warmupLevel = clampInt(input.warmupLevel, 1, 200, current.warmupLevel);
+    if (out.warmupLevel !== current.warmupLevel) out.nums = mapNums(current.nums, (n) => (n.slot === '1' ? { ...n, level: out.warmupLevel } : n));
+  }
   if ('warmupStep' in input) out.warmupStep = clampInt(input.warmupStep, 1, 50, current.warmupStep);
   if ('optoutWords' in input) out.optoutWords = String(input.optoutWords).slice(0, 500);
   if ('windows' in input) {
@@ -151,7 +156,7 @@ function sanitizeConfig(input, current) {
     out.windows = ws;
   }
   if ('distribution' in input) out.distribution = input.distribution === 'em_ordem' ? 'em_ordem' : 'equilibrada';
-  if (input.clearPause) { out.pauseUntil = 0; out.pauseReason = null; out.numRest = {}; }
+  if (input.clearPause) { out.pauseUntil = 0; out.pauseReason = null; out.nums = mapNums(out.nums, (n) => ({ ...n, until: 0 })); }
   return out;
 }
 
@@ -476,9 +481,20 @@ function logSend(userId, { kind, campaignId = null, scheduleId = null, contactId
 // Mensagens de campanha entregues num dia (é o que conta para o limite diário).
 const sentOn = (userId, day) => q("SELECT COUNT(*) AS n FROM send_log WHERE user_id = ? AND kind = 'campaign' AND status = 'sent' AND date(created_at) = ?").get(userId, day).n;
 
-// Campanha por WhatsApp no dia ({ '1': 10, '2': 9 }) e qual WhatsApp falou por último com o contato.
-const sentByNumber = (userId, day) => Object.fromEntries(q("SELECT COALESCE(numero, '1') AS k, COUNT(*) AS n FROM send_log WHERE user_id = ? AND kind = 'campaign' AND status = 'sent' AND date(created_at) = ? GROUP BY 1").all(userId, day).map((r) => [r.k, r.n]));
-const lastNumberTo = (userId, contactId) => q("SELECT COALESCE(numero, '1') AS k FROM send_log WHERE user_id = ? AND contact_id = ? AND status = 'sent' ORDER BY id DESC LIMIT 1").get(userId, contactId)?.k;
+// Campanha por WhatsApp no dia ({ '55119...': 10 }) e qual WhatsApp falou por último com o contato.
+const sentByNumber = (userId, day) => Object.fromEntries(q("SELECT COALESCE(numero, '') AS k, COUNT(*) AS n FROM send_log WHERE user_id = ? AND kind = 'campaign' AND status = 'sent' AND date(created_at) = ? GROUP BY 1").all(userId, day).map((r) => [r.k, r.n]));
+const lastNumberTo = (userId, contactId) => q("SELECT numero AS k FROM send_log WHERE user_id = ? AND contact_id = ? AND kind = 'campaign' AND status = 'sent' ORDER BY id DESC LIMIT 1").get(userId, contactId)?.k;
+
+// O que foi enviado antes de guardar o telefone passa para o número principal.
+const adoptHistory = (userId, numero) => q("UPDATE send_log SET numero = ? WHERE user_id = ? AND kind = 'campaign' AND (numero IS NULL OR numero = '1')").run(numero, userId);
+// Saúde de um número: últimos 7 dias de campanha (e falhas de hoje).
+const numberStats = (userId, numero) => q(`SELECT
+    COUNT(DISTINCT CASE WHEN l.status = 'sent' THEN l.contact_id END) AS sent,
+    COUNT(DISTINCT CASE WHEN l.status = 'sent' AND c.replied_at >= datetime('now', 'localtime', '-7 days') THEN c.id END) AS replied,
+    COUNT(DISTINCT CASE WHEN l.status = 'sent' AND c.opted_out = 1 AND c.replied_at >= datetime('now', 'localtime', '-7 days') THEN c.id END) AS optouts,
+    COUNT(CASE WHEN l.status = 'failed' AND l.error != 'Número sem WhatsApp' AND date(l.created_at) = date('now', 'localtime') THEN 1 END) AS failedToday
+  FROM send_log l LEFT JOIN contacts c ON c.id = l.contact_id
+  WHERE l.user_id = ? AND l.kind = 'campaign' AND l.numero = ? AND l.created_at >= datetime('now', 'localtime', '-7 days')`).get(userId, numero);
 
 // ---- Respostas ----
 function registerReply(userId, contact) {
@@ -611,7 +627,7 @@ module.exports = {
   listCampaigns, getCampaign, createCampaign, updateCampaign, deleteCampaign, listItems, addToCampaign, contactIdsByTags,
   resetItems, removeItems, getItem, candidates, closeBlockedItems, finishCampaigns, markItemSent, markItemFailed, markNoWhatsapp,
   markChecked, uncheckedContacts, contactsByIds,
-  logSend, sentOn, sentByNumber, lastNumberTo, registerReply, optOut, markWarm,
+  logSend, sentOn, sentByNumber, lastNumberTo, adoptHistory, numberStats, registerReply, optOut, markWarm,
   listSchedules, getSchedule, scheduleItems, saveSchedule, deleteSchedule, getScheduleItem, addScheduleItem, updateScheduleItem,
   deleteScheduleItem, nextScheduleContent, markScheduleContentUsed, markScheduleRun,
   migrateUser,

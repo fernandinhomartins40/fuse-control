@@ -794,13 +794,13 @@
           <div class="pane" data-pane="whatsapp">
             <section class="card">
               <div class="section-head"><h2>Conexão</h2><button id="btn-open-conn" class="soft" type="button">Gerenciar conexões</button></div>
-              <p class="note">Conecte até 3 WhatsApps de envio: o limite diário de campanhas é dividido entre eles. O verificador confere números e só envia se você ligar.</p>
+              <p class="note">Conecte até 3 WhatsApps de envio: cada um tem o seu limite, começa devagar e sobe a cada dia sem problema. O verificador confere números e só envia se você ligar.</p>
             </section>
             <form id="form-settings" class="settings">
             <section class="card">
               <h2>Quanto e quando</h2>
               <div class="row">
-                <div><label for="cfg-limit">Máximo de mensagens de campanha por dia</label><input id="cfg-limit" type="number" min="1" max="200" required></div>
+                <div><label for="cfg-limit">Máximo de mensagens de campanha por dia, em cada WhatsApp</label><input id="cfg-limit" type="number" min="1" max="200" required></div>
                 <div><label for="cfg-gap">Intervalo mínimo entre duas mensagens (segundos)</label><input id="cfg-gap" type="number" min="30" max="3600" required></div>
               </div>
               <fieldset class="days" id="cfg-days"><legend>Dias em que pode enviar</legend></fieldset>
@@ -813,7 +813,7 @@
               <h2>Proteção do número</h2>
               <label class="check"><input type="checkbox" id="cfg-warmup"> Aquecimento: começar com poucas mensagens e aumentar um pouco a cada dia</label>
               <div class="row">
-                <div><label for="cfg-warmup-level">Limite de hoje no aquecimento</label><input id="cfg-warmup-level" type="number" min="1" max="200"></div>
+                <div><label for="cfg-warmup-level">Limite de hoje no aquecimento (WhatsApp 1)</label><input id="cfg-warmup-level" type="number" min="1" max="200"></div>
                 <div><label for="cfg-warmup-step">Aumento por dia</label><input id="cfg-warmup-step" type="number" min="1" max="50"></div>
               </div>
               <label for="cfg-cooldown">Dias de descanso: a mesma pessoa não recebe outra campanha antes de</label>

@@ -64,8 +64,9 @@ function slot(cfg, now, sentToday) {
 }
 
 // Espera até a próxima mensagem: espalha o que falta do período até o fim dele, com sorteio, nunca abaixo do mínimo.
-function gapAfterSend(cfg, s, nowMs) {
-  const min = cfg.minGap * 1000;
+// pool: com vários WhatsApps conectados, o mínimo entre duas mensagens se divide (cada um tem o seu próprio intervalo).
+function gapAfterSend(cfg, s, nowMs, pool = 1) {
+  const min = Math.max(20000, (cfg.minGap * 1000) / pool);
   if (!s.canSend) return null;
   const even = (s.windowEnd - nowMs) / s.remaining;
   return Math.max(min, Math.round(even * (0.55 + Math.random() * 0.75)));
@@ -98,7 +99,7 @@ function imagePath(userId, file) {
 const states = new Map();
 function state(userId) {
   let s = states.get(userId);
-  if (!s) states.set(userId, (s = { working: false, nextAt: null, failStreak: 0, sched: new Map(), postRetry: new Map(), groups: null, lastForce: {}, warned: {} }));
+  if (!s) states.set(userId, (s = { working: false, nextAt: null, numNext: {}, fails: {}, sched: new Map(), postRetry: new Map(), groups: null, lastForce: {}, warned: {} }));
   return s;
 }
 // Avisa uma vez por motivo (até o motivo mudar), para o histórico não encher de repetição.
@@ -111,7 +112,21 @@ function warnOnce(userId, st, key, level, message) {
 function dailyRollover(userId, cfg, now) {
   const today = dayKey(now);
   if (cfg.warmupDay === today) return cfg;
-  if (cfg.warmupDay && cfg.warmup && cfg.warmupLevel < cfg.dailyLimit) {
+  const nums = ritmo.inUse(cfg);
+  if (cfg.warmupDay && nums.length) {
+    // Cada WhatsApp sobe sozinho: só depois de um dia em que usou pelo menos metade do limite, sem problema.
+    const sent = store.sentByNumber(userId, cfg.warmupDay);
+    for (const [key, n] of nums) {
+      const used = (sent[key] || 0) >= Math.max(1, Math.floor(n.level / 2));
+      const barred = (n.strikes || []).some((t) => dayKey(new Date(t)) === cfg.warmupDay);
+      if (n.level < cfg.dailyLimit && used && !barred && ritmo.health(userId, cfg, key).color === 'green') {
+        n.level = Math.min(cfg.dailyLimit, n.level + cfg.warmupStep);
+        store.event(userId, 'info', `Aquecimento: o ${numeros.LABEL[n.slot]} passa a mandar até ${n.level} mensagens de campanha por dia.`);
+      }
+      if (n.level >= cfg.dailyLimit) n.mature = true;
+      if (n.slot === '1') cfg.warmupLevel = n.level;
+    }
+  } else if (cfg.warmupDay && cfg.warmup && cfg.warmupLevel < cfg.dailyLimit) {
     const prevSent = store.sentOn(userId, cfg.warmupDay);
     if (prevSent >= cfg.warmupLevel && cfg.lastRestrictedDay !== cfg.warmupDay) {
       cfg.warmupLevel = Math.min(cfg.dailyLimit, cfg.warmupLevel + cfg.warmupStep);
@@ -136,12 +151,16 @@ function dailyRollover(userId, cfg, now) {
 async function keepAlive(userId, st) {
   const list = numeros.senders(userId);
   for (const { slot, label, client: c } of list) {
+    // Sem QR Code lido não adianta abrir: espera alguém na tela.
+    if (!c.paired) {
+      warnOnce(userId, st, 'qr' + slot, 'error', list.length > 1 ? `O ${label} está desconectado. Leia o QR Code de novo para ele voltar a enviar.` : 'O WhatsApp foi desconectado. Leia o QR Code de novo para os envios continuarem.');
+      continue;
+    }
     const force = c.state === 'error' && Date.now() - (st.lastForce[slot] || 0) > 15 * 60000;
     if (force) st.lastForce[slot] = Date.now();
     await wa.ensureStarted(numeros.key(userId, slot), { force });
     c.lastSeen = Date.now(); // com automação ligada o WhatsApp fica aberto
     if (c.state === 'ready') { st.warned['qr' + slot] = false; st.warned.offline = false; }
-    if (c.state === 'qr') warnOnce(userId, st, 'qr' + slot, 'error', list.length > 1 ? `O ${label} está desconectado. Leia o QR Code de novo para ele voltar a enviar.` : 'O WhatsApp foi desconectado. Leia o QR Code de novo para os envios continuarem.');
   }
   return wa.get(userId);
 }
@@ -293,20 +312,51 @@ async function runSocial(userId, p, st, label, manual) {
 }
 
 // ---- Campanhas ----
-// Escolhe o próximo: quem já tem conversa com você primeiro (mais seguro e com mais chance de resposta).
-// Escolhe a próxima mensagem: campanhas na ordem do Ritmo Inteligente (a que recebeu menos hoje pelo peso primeiro);
-// dentro dela, quem já conversa com o número vai antes.
-// WhatsApps conectados e fora de descanso, o que menos enviou hoje primeiro. cap: a parte de cada um no limite do dia;
-// quem está descansando segura a parte dele, para os outros não compensarem.
-function freeNumbers(userId, cfg, now = new Date()) {
-  const pool = numeros.ready(userId);
-  const sent = store.sentByNumber(userId, dayKey(now));
-  const cap = Math.ceil(effectiveLimit(cfg, now) / (pool.length || 1));
-  return pool.filter((n) => !(cfg.numRest?.[n.slot]?.until > Date.now()))
-    .map((n) => ({ ...n, cap, sent: sent[n.slot] || 0 })).sort((a, b) => a.sent - b.sent);
+// Próxima mensagem: campanhas na ordem do Ritmo Inteligente (a que recebeu menos hoje pelo peso primeiro);
+// dentro dela, quem já conversa com um dos números vai antes (mais seguro e com mais chance de resposta).
+const keyOf = (n) => n.client.me || n.slot;
+// Guarda quais telefones estão em uso. Telefone novo começa do zero; o primeiro de todos herda o limite que a conta já tinha.
+function syncNumbers(userId, cfg) {
+  const senders = numeros.senders(userId);
+  const before = JSON.stringify(cfg.nums || {});
+  const nums = (cfg.nums = JSON.parse(before));
+  const inherit = effectiveLimit(cfg);
+  for (const n of numeros.ready(userId)) {
+    const key = keyOf(n);
+    for (const [k, x] of Object.entries(nums)) if (k !== key && x.slot === n.slot) x.slot = null;
+    if (!nums[key]) {
+      const first = n.slot === '1' && !Object.keys(nums).length;
+      nums[key] = { level: first ? inherit : Math.min(ritmo.NEW_CHIP, cfg.dailyLimit), mature: first, strikes: [], until: 0 };
+      if (first) store.adoptHistory(userId, key);
+    }
+    nums[key].slot = n.slot;
+  }
+  for (const x of Object.values(nums)) if (x.slot && !senders.some((n) => n.slot === x.slot)) x.slot = null;
+  if (JSON.stringify(nums) !== before) store.saveConfig(userId, cfg);
+  return cfg;
 }
-// Quem já recebeu de um WhatsApp continua recebendo dele, se ele puder enviar agora.
-const numberFor = (userId, item, free) => free.find((n) => n.slot === store.lastNumberTo(userId, item.contact_id)) || free[0];
+// WhatsApps conectados e fora de descanso, cada um com a sua parte do dia (cap): quem está mais longe dela vai primeiro,
+// os saudáveis antes. A parte de quem parou não passa para os outros.
+function freeNumbers(userId, cfg, now = new Date()) {
+  const sent = store.sentByNumber(userId, dayKey(now));
+  const share = ritmo.shares(cfg, dayKey(now));
+  return numeros.ready(userId).map((n) => ({ ...n, key: keyOf(n) }))
+    .filter((n) => !(cfg.nums?.[n.key]?.until > Date.now()))
+    .map((n) => {
+      const cap = share[n.key] || 0;
+      const used = sent[n.key] || 0;
+      return { ...n, cap, sent: used, order: used / (cap || 1) + (ritmo.health(userId, cfg, n.key).color === 'green' ? 0 : 0.5) };
+    }).sort((a, b) => a.order - b.order);
+}
+// Quem já fala com um dos WhatsApps continua com ele: se ele não puder agora, a pessoa espera (null).
+async function numberFor(userId, item, free) {
+  const pool = numeros.ready(userId).map((n) => ({ ...n, key: keyOf(n) }));
+  const last = store.lastNumberTo(userId, item.contact_id);
+  if (last && pool.some((n) => n.key === last)) return free.find((n) => n.key === last) || null;
+  const talks = [];
+  for (const n of pool) if ((await n.client.chatsWith([item.phone])).length) talks.push(n.key);
+  return talks.length ? free.find((n) => talks.includes(n.key)) || null : free[0];
+}
 
 // Quando um número barrado pode voltar: no próximo período do dia seguinte, ou em 3 dias se for a segunda vez.
 function reopenAt(cfg, level, strikes) {
@@ -316,16 +366,47 @@ function reopenAt(cfg, level, strikes) {
   const reopen = nextOpening(cfg, tomorrow, 0, windowPlan(cfg, level)) || tomorrow.getTime();
   return strikes >= 2 ? Math.max(Date.now() + 3 * 86400000, reopen) : reopen;
 }
-const recentStrikes = (list) => (list || []).filter((t) => Date.now() - t < 3 * 86400000);
+const recentStrikes = ritmo.recentStrikes;
 
-async function pickItem(userId, cfg, client) {
+// Um número foi barrado: ele descansa e volta com metade do limite. Dois números em 3 dias: para tudo.
+// Devolve 'rested' (os outros seguem), 'restricted' (tudo pausado) ou null (era o único: quem chama pausa a conta).
+function strikeNumber(userId, cfg, key, slotId) {
+  const n = cfg.nums?.[key];
+  if (!n) return null;
+  n.level = Math.max(3, Math.floor(ritmo.numberLimit(cfg, n) / 2));
+  n.mature = false;
+  n.strikes = recentStrikes(n.strikes).concat(Date.now());
+  n.until = reopenAt(cfg, effectiveLimit(cfg), n.strikes.length);
+  store.saveConfig(userId, cfg);
+  if (Object.values(cfg.nums).filter((x) => recentStrikes(x.strikes).length).length >= 2) {
+    pause(userId, cfg, 3 * 86400000, 'O WhatsApp barrou dois números seus em menos de 3 dias: parei tudo por segurança.');
+    return 'restricted';
+  }
+  if (!freeNumbers(userId, cfg).length) return null;
+  store.event(userId, 'error', `O WhatsApp barrou o ${numeros.LABEL[slotId]}. Ele descansa até ${clock(n.until)} e volta com ${n.level} por dia; os outros seguem, cada um com a sua parte.`);
+  return 'rested';
+}
+wa.onBan = (clientKey) => {
+  const userId = numeros.ownerOf(clientKey);
+  const slotId = Object.keys(numeros.LABEL).find((x) => String(numeros.key(userId, x)) === clientKey);
+  const cfg = store.getConfig(userId);
+  const key = Object.keys(cfg.nums || {}).find((k) => cfg.nums[k].slot === slotId);
+  if (key && !strikeNumber(userId, cfg, key, slotId)) pause(userId, cfg, 86400000, 'O WhatsApp suspendeu o seu número por um tempo.');
+};
+
+// Devolve { item, numero } do próximo envio, ou null se ninguém pode receber agora.
+async function pickItem(userId, cfg, free) {
   for (const k of ritmo.campaignOrder(userId, cfg)) {
-    const list = store.candidates(userId, cfg.cooldownDays, 25, k.id);
-    if (!list.length) continue;
-    const cold = list.filter((i) => !i.warm).slice(0, 10);
-    const warm = await client.chatsWith(cold.map((i) => i.phone));
-    if (warm.length) store.markWarm(userId, warm);
-    return list.find((i) => i.warm || warm.includes(i.phone)) || list[0];
+    const list = store.candidates(userId, cfg.cooldownDays, 100, k.id);
+    const cold = list.filter((i) => !i.warm).slice(0, 10).map((i) => i.phone);
+    const warm = new Set();
+    for (const n of numeros.ready(userId)) for (const p of await n.client.chatsWith(cold)) warm.add(p);
+    if (warm.size) store.markWarm(userId, [...warm]);
+    const hot = (i) => i.warm || warm.has(i.phone);
+    for (const item of [...list.filter(hot), ...list.filter((i) => !hot(i))]) {
+      const numero = await numberFor(userId, item, free);
+      if (numero) return { item, numero };
+    }
   }
   return null;
 }
@@ -341,6 +422,7 @@ function pause(userId, cfg, ms, reason) {
 async function sendItem(userId, item, cfg, st, { manual = false, numero = null } = {}) {
   const client = numero?.client || wa.get(userId);
   const slotId = numero?.slot || '1';
+  const key = numero?.key || null;
   try {
     const r = await client.sendMessage({
       phone: item.phone,
@@ -350,31 +432,26 @@ async function sendItem(userId, item, cfg, st, { manual = false, numero = null }
       files: libraryFiles(userId, item.media_ids),
       imageFirst: !!item.image_first,
     });
-    store.markItemSent(userId, item, r.text, slotId);
-    st.failStreak = 0;
+    store.markItemSent(userId, item, r.text, key);
+    st.fails[key] = 0;
     return 'sent';
   } catch (err) {
     if (err.code === 'no_whatsapp') {
       store.markNoWhatsapp(userId, item.contact_id);
-      store.markItemFailed(userId, item, 'Número sem WhatsApp', { numero: slotId });
+      store.markItemFailed(userId, item, 'Número sem WhatsApp', { numero: key });
       return 'no_whatsapp';
     }
     if (err.code === 'restricted') {
       const now = new Date();
-      // Há outro WhatsApp em condições: só o barrado descansa.
-      if (freeNumbers(userId, cfg).some((n) => n.slot !== slotId)) {
-        const own = recentStrikes(cfg.numRest?.[slotId]?.strikes).concat(Date.now());
-        const until = reopenAt(cfg, effectiveLimit(cfg), own.length);
-        cfg.numRest = { ...cfg.numRest, [slotId]: { until, strikes: own } };
-        store.saveConfig(userId, cfg);
-        store.event(userId, 'error', `O WhatsApp barrou conversas novas no ${numeros.LABEL[slotId]} (código 463). Ele descansa até ${clock(until)}; os outros seguem, cada um com a sua parte.`);
+      const before = effectiveLimit(cfg);
+      const outcome = strikeNumber(userId, cfg, key, slotId);
+      if (outcome) {
         if (manual) throw err;
-        return 'rested';
+        return outcome;
       }
       const strikes = recentStrikes(cfg.strikes).concat(Date.now());
       cfg.strikes = strikes;
       cfg.lastRestrictedDay = dayKey(now);
-      const before = effectiveLimit(cfg);
       cfg.warmup = true;
       cfg.warmupLevel = Math.max(3, Math.floor(before / 2));
       const ms = reopenAt(cfg, cfg.warmupLevel, strikes.length) - Date.now();
@@ -387,10 +464,18 @@ async function sendItem(userId, item, cfg, st, { manual = false, numero = null }
       return 'not_ready';
     }
     const final = item.attempts + 1 >= 3;
-    store.markItemFailed(userId, item, err.message, { final, retryAt: Date.now() + 30 * 60000, numero: slotId });
+    store.markItemFailed(userId, item, err.message, { final, retryAt: Date.now() + 30 * 60000, numero: key });
     if (manual) throw err;
-    if (++st.failStreak >= 3) {
-      st.failStreak = 0;
+    st.fails[key] = (st.fails[key] || 0) + 1;
+    if (st.fails[key] >= 3) {
+      st.fails[key] = 0;
+      // Há outro WhatsApp em condições: só este descansa.
+      if (cfg.nums?.[key] && freeNumbers(userId, cfg).some((n) => n.key !== key)) {
+        Object.assign(cfg.nums[key], { until: Date.now() + 2 * 3600000, level: Math.max(3, Math.floor(ritmo.numberLimit(cfg, cfg.nums[key]) / 2)), mature: false });
+        store.saveConfig(userId, cfg);
+        store.event(userId, 'error', `3 envios seguidos falharam no ${numeros.LABEL[slotId]}. Ele descansa 2 horas e volta com metade do limite.`);
+        return 'rested';
+      }
       pause(userId, cfg, 2 * 3600000, '3 envios seguidos falharam.');
     }
     return 'failed';
@@ -409,6 +494,7 @@ async function tick(userId) {
     const schedules = store.listSchedules(userId).filter((s) => s.active);
     if (!cfg.autoOn && !schedules.length && !posts.pendingCount(userId)) { st.nextAt = null; return; }
     const client = await keepAlive(userId, st);
+    cfg = syncNumbers(userId, cfg);
 
     const due = schedules.find((s) => scheduleDue(s, now, today, st));
     if (due) return await runSchedule(userId, due, now, st);
@@ -449,17 +535,23 @@ async function tick(userId) {
     if (!st.nextAt) { st.nextAt = Date.now() + randInt(45, 240) * 1000; return; }
     if (Date.now() < st.nextAt) return;
 
-    const item = await pickItem(userId, cfg, free[0].client);
-    if (!item) {
+    // Cada WhatsApp respeita o próprio intervalo, sorteado.
+    const rested = free.filter((n) => !(st.numNext[n.key] > Date.now()));
+    if (!rested.length) return;
+    const next1 = await pickItem(userId, cfg, rested);
+    if (!next1) {
+      // Quem falta já fala com um WhatsApp que está esperando a vez ou descansando.
+      if (rested.length < numeros.ready(userId).length) { st.nextAt = Date.now() + 60000; return; }
       st.nextAt = null;
       return warnOnce(userId, st, 'empty', 'info', 'Nenhuma campanha ativa com pessoas para receber agora.');
     }
     st.warned.empty = false;
-    const outcome = await sendItem(userId, item, cfg, st, { numero: numberFor(userId, item, free) });
+    const outcome = await sendItem(userId, next1.item, cfg, st, { numero: next1.numero });
     const t = Date.now();
+    st.numNext[next1.numero.key] = t + Math.round(cfg.minGap * 1000 * (1 + Math.random() * 0.8));
     if (outcome === 'sent') {
       const next = slot(cfg, new Date(t), store.sentOn(userId, today));
-      st.nextAt = next.canSend ? t + gapAfterSend(cfg, next, t) : null;
+      st.nextAt = next.canSend ? t + gapAfterSend(cfg, next, t, free.length) : null;
     } else if (outcome === 'no_whatsapp') st.nextAt = t + randInt(40, 120) * 1000;
     else if (outcome === 'not_ready') st.nextAt = t + 60000;
     else if (outcome === 'rested') st.nextAt = t + randInt(300, 600) * 1000;
@@ -496,10 +588,14 @@ wa.onIncoming = (clientKey, m) => {
 function numberList(userId) {
   const cfg = store.getConfig(userId);
   const sent = store.sentByNumber(userId, dayKey(new Date()));
+  const share = ritmo.shares(cfg, dayKey(new Date()));
   const list = Object.keys(numeros.LABEL).map((slot) => {
-    const until = cfg.numRest?.[slot]?.until;
+    const client = numeros.client(userId, slot);
+    const key = client.me || slot;
+    const until = cfg.nums?.[key]?.until;
+    const h = ritmo.health(userId, cfg, key);
     return { slot, label: numeros.LABEL[slot], enabled: numeros.isOn(userId, slot), sends: slot !== 'v' || numeros.checkerSends(userId),
-      ...numeros.client(userId, slot).getStatus(), sentToday: sent[slot] || 0, restUntil: until > Date.now() ? until : null };
+      ...client.getStatus(), sentToday: sent[key] || 0, limit: share[key] ?? null, color: h.color, why: h.why, restUntil: until > Date.now() ? until : null };
   });
   // O mesmo celular lido em dois lugares não divide nada: a tela avisa.
   for (const n of list) n.repeated = !!n.me && list.some((x) => x !== n && x.me === n.me);
@@ -531,7 +627,7 @@ function dashboard(userId) {
     health,
     healthText: paused ? cfg.pauseReason : strikes ? 'O WhatsApp barrou conversas novas nos últimos 3 dias. Indo devagar.' : failedToday >= 2 ? `${failedToday} falhas hoje. Fique de olho.` : 'Tudo certo.',
     paused, pauseUntil: paused ? cfg.pauseUntil : null,
-    limit: s.limit, dailyLimit: cfg.dailyLimit, warmup: cfg.warmup, warmupLevel: cfg.warmupLevel,
+    limit: s.limit, dailyLimit: cfg.dailyLimit * Math.max(1, ritmo.inUse(cfg).length), warmup: cfg.warmup, warmupLevel: s.limit,
     sentToday, failedToday, windows,
     allowedDay: cfg.days.includes(dow),
     canSend: s.canSend && cfg.autoOn && !paused,
@@ -549,12 +645,11 @@ const WA_TEXT = {
   qr: 'O WhatsApp está desconectado: leia o QR Code na tela WhatsApp do ZapFuse.',
   starting: 'O WhatsApp está abrindo. Espere 1 ou 2 minutos.',
   loading: 'O WhatsApp está carregando as conversas. Espere 1 ou 2 minutos.',
-  waiting: 'O servidor está no limite de conexões; o WhatsApp entra quando abrir uma vaga.',
   error: 'O WhatsApp deu erro ao abrir. O ZapFuse tenta de novo sozinho; se continuar, abra a tela WhatsApp e reconecte.',
   stopped: 'O WhatsApp está fechado; o ZapFuse está abrindo.',
 };
 function diagnose(userId) {
-  const cfg = store.getConfig(userId);
+  const cfg = syncNumbers(userId, store.getConfig(userId));
   const now = new Date();
   const st = state(userId);
   const client = wa.get(userId);
@@ -566,7 +661,7 @@ function diagnose(userId) {
   if (cfg.pauseUntil > Date.now()) bloqueios.push(`Pausa de segurança até ${clock(cfg.pauseUntil)}: ${cfg.pauseReason || ''} Só retome se tiver certeza (retomar_envios).`.trim());
   const ready = numeros.ready(userId);
   const free = freeNumbers(userId, cfg, now);
-  if (!ready.length) bloqueios.push(WA_TEXT[client.state] || `O WhatsApp não está pronto (${client.state}).` + (client.lastError ? ` Erro: ${client.lastError}` : ''));
+  if (!ready.length) bloqueios.push(WA_TEXT[client.state === 'stopped' && !client.paired ? 'qr' : client.state] || `O WhatsApp não está pronto (${client.state}).` + (client.lastError ? ` Erro: ${client.lastError}` : ''));
   else if (!free.length) bloqueios.push('Os WhatsApps conectados estão descansando depois de um bloqueio.');
   else if (s.canSend && !free.some((n) => n.sent < n.cap)) bloqueios.push('Cada WhatsApp disponível já mandou a sua parte de hoje.');
   if (!f.ativas.length) bloqueios.push(f.pausadas.length ? `Nenhuma campanha ativa. Pausadas com gente na fila: ${f.pausadas.map((c) => `#${c.id} "${c.name}" (${c.pending})`).join(', ')}.` : 'Nenhuma campanha com gente na fila.');
@@ -643,8 +738,9 @@ async function sendItemNow(userId, itemId) {
   if (st.working) throw new Error('O envio automático está mandando uma mensagem agora. Tente em alguns segundos.');
   st.working = true;
   try {
-    const cfg = store.getConfig(userId);
-    const outcome = await sendItem(userId, item, cfg, st, { manual: true, numero: numberFor(userId, item, freeNumbers(userId, cfg)) });
+    const cfg = syncNumbers(userId, store.getConfig(userId));
+    const free = freeNumbers(userId, cfg);
+    const outcome = await sendItem(userId, item, cfg, st, { manual: true, numero: (await numberFor(userId, item, free)) || free[0] });
     if (outcome === 'no_whatsapp') throw new Error('Este número não tem WhatsApp');
     if (outcome === 'failed') throw new Error(store.getItem(userId, itemId)?.error || 'Falhou');
     return store.getItem(userId, itemId);

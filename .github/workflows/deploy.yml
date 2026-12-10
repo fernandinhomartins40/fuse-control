@@ -33,7 +33,7 @@ env:
   SSH_OPTS: -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR
 
 jobs:
-  # Build separado em 3 jobs. base e deps rodam em paralelo; app junta os dois.
+  # Build separado em jobs. base, deps e motor rodam em paralelo; app junta tudo.
 
   # 1) Node + Chromium do Playwright (pesado, muda pouco, fica em cache no GHCR)
   build-base:
@@ -103,9 +103,40 @@ jobs:
           provenance: false
           sbom: false
 
-  # 3) Imagem final = base + deps + código da aplicação
+  # 2b) Motor do WhatsApp (Rust). Compilar leva uns 15 min; sem mudança na pasta motor/, sai do cache.
+  build-motor:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push motor
+        uses: docker/build-push-action@v6
+        with:
+          context: motor
+          file: docker/motor.Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE }}-motor:latest
+            ${{ env.IMAGE }}-motor:${{ github.sha }}
+          cache-from: type=registry,ref=${{ env.IMAGE }}-motor:buildcache
+          cache-to: type=registry,ref=${{ env.IMAGE }}-motor:buildcache,mode=max
+          provenance: false
+          sbom: false
+
+  # 3) Imagem final = base + deps + motor + código da aplicação
   build-app:
-    needs: [build-base, build-deps]
+    needs: [build-base, build-deps, build-motor]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -137,6 +168,7 @@ jobs:
           build-args: |
             BASE_IMAGE=${{ env.IMAGE }}-base:${{ github.sha }}
             DEPS_IMAGE=${{ env.IMAGE }}-deps:${{ github.sha }}
+            MOTOR_IMAGE=${{ env.IMAGE }}-motor:${{ github.sha }}
 
   # 4) VPS só faz pull da imagem final
   deploy:

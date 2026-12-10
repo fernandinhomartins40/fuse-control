@@ -16,7 +16,6 @@ const STATE_LABEL = {
   loading: 'Carregando WhatsApp',
   starting: 'Abrindo WhatsApp',
   stopped: 'WhatsApp desconectado',
-  waiting: 'Aguardando vaga',
   error: 'Erro na conexão',
 };
 const ITEM_LABEL = { pending: 'Na fila', sent: 'Enviado', failed: 'Não enviado' };
@@ -138,7 +137,6 @@ async function refreshStatus() {
       msg.textContent =
         s.state === 'ready' ? (s.me ? `Conectado no número ${formatPhone(s.me)}.` : 'WhatsApp conectado.') :
         s.state === 'error' ? (s.error || 'Erro ao abrir o WhatsApp') + '. Toque em Reconectar.' :
-        s.state === 'waiting' ? s.error :
         STATE_LABEL[s.state] || s.state;
     }
     $('card-conn').dataset.state = s.state;
@@ -162,8 +160,10 @@ function renderProfile(id, s) {
 
 // ---- WhatsApps de envio (2 e 3) ----
 let numbersHtml = '';
-const numberInfo = (n) => [n.state === 'ready' ? `${n.sentToday} mensagem(ns) de campanha hoje.` : '',
-  n.restUntil ? `Descansando até ${new Date(n.restUntil).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}: o WhatsApp barrou conversas novas.` : '',
+const HEALTH = { green: '🟢 Saudável', yellow: '🟡 Atenção', red: '🔴 Descansando' };
+const numberInfo = (n) => [n.state === 'ready' && n.sends ? `${HEALTH[n.color]}. ${n.sentToday} de ${n.limit ?? 0} mensagens de campanha hoje.` : '',
+  n.color === 'yellow' ? n.why : '',
+  n.restUntil ? `Descansando até ${new Date(n.restUntil).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}. Depois volta com metade do limite.` : '',
   n.repeated ? 'Este número já está conectado em outro lugar daqui. Use um celular diferente.' : ''].filter(Boolean).join(' ');
 function renderNumbers(list) {
   const by = Object.fromEntries(list.map((n) => [n.slot, n]));
@@ -176,7 +176,7 @@ function renderNumbers(list) {
     const n = by[s];
     const msg = n.state === 'ready' ? `Conectado no número ${formatPhone(n.me || '')}. ${numberInfo(n)}`
       : n.state === 'qr' ? 'No celular, abra o WhatsApp, toque em Aparelhos conectados, depois em Conectar aparelho, e aponte para o código:'
-      : n.state === 'error' ? (n.error || 'Erro ao abrir o WhatsApp') + '. Toque em Reconectar.' : n.state === 'waiting' ? n.error : STATE_LABEL[n.state] || n.state;
+      : n.state === 'error' ? (n.error || 'Erro ao abrir o WhatsApp') + '. Toque em Reconectar.' : STATE_LABEL[n.state] || n.state;
     return `<section class="conn-box"><h3>${esc(n.label)} <span class="opt">opcional</span></h3>
       <p class="note">${n.enabled ? esc(msg) : 'Conecte outro celular para dividir as campanhas.'}</p>
       ${n.enabled && n.state === 'qr' && n.qr ? `<img class="conn-qr" src="${esc(n.qr)}" alt="QR Code para conectar o ${esc(n.label)}">` : ''}
@@ -451,7 +451,7 @@ async function loadDashboard() {
   $('btn-resume').hidden = !d.paused;
   tickNext();
   $('warmup-note').textContent = d.warmup && d.warmupLevel < d.dailyLimit
-    ? `Aquecimento: hoje até ${d.warmupLevel} (sobe um pouco por dia até ${d.dailyLimit}).`
+    ? `Hoje até ${d.warmupLevel} (cada WhatsApp sobe um pouco por dia até ${d.dailyLimit}).`
     : '';
   $('today-windows').innerHTML = d.windows.map((w) => {
     const pct = w.quota ? Math.min(100, Math.round((w.sent / w.quota) * 100)) : 0;

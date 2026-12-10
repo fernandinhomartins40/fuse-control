@@ -1,4 +1,4 @@
-# Arte em camadas (`zapfuse-arte`, versão 1)
+# Arte em camadas (`zapfuse-arte`, versões 1 e 2)
 
 Formato JSON das artes editáveis do Estúdio. O editor (tela Estúdio) salva e abre neste formato, e o servidor
 desenha o mesmo JSON em PNG, JPG ou PDF com **o mesmo código do editor** (`public/arte.js` + Fabric.js numa página
@@ -12,7 +12,8 @@ headless). Foi pensado para um agente de IA conseguir escrever à mão.
 - Campos opcionais podem ser omitidos. Valores desconhecidos são ignorados.
 - Cores: `"#RRGGBB"`, `"#RRGGBBAA"` ou `"rgba(r,g,b,a)"`. Onde aceita cor, também aceita **degradê** (ver abaixo).
 - Imagens: sempre de **Mídias** do usuário. Use `"midia:12"` (id), `"#12"` ou o nome do arquivo (`"logo.png"`; vale o mais recente com esse nome). Ao salvar, o servidor troca por `"midia:<id>"`. Links externos não são aceitos.
-- Limites: largura/altura de 16 a 5000; até 500 camadas; grupos até 6 níveis; texto até 5000 letras por camada; JSON até 1,5 MB.
+- Agentes do Estúdio (só pelo MCP: `criar_arte` / `editar_arte`): `"arquivo:camadas/fundo.png"` usa uma imagem gerada na pasta da marca (ou em `$CODEX_HOME/generated_images/`); ela vai para Mídias e vira `"midia:<id>"`. Caminho fora dessas pastas é recusado; até 25 MB; só PNG, JPG ou WEBP.
+- Limites: largura/altura de 16 a 5000; até 20 páginas; até 500 camadas (somando as páginas); grupos até 6 níveis; texto até 5000 letras por camada; JSON até 1,5 MB.
 
 ## Documento
 
@@ -25,6 +26,26 @@ headless). Foi pensado para um agente de IA conseguir escrever à mão.
   "camadas": [ ... ]
 }
 ```
+
+### Carrossel (versão 2)
+
+Várias páginas do mesmo tamanho numa arte só. No lugar de `fundo` e `camadas`, use `paginas`:
+
+```text
+{
+  "formato": "zapfuse-arte",
+  "versao": 2,
+  "largura": 1080, "altura": 1350,
+  "paginas": [
+    { "fundo": { ... }, "camadas": [ ... ] },   página 1 (capa)
+    { "fundo": { ... }, "camadas": [ ... ] }    página 2 ...
+  ]
+}
+```
+
+A versão 1 continua valendo (é uma arte de uma página). O editor salva como versão 1 quando só há uma página.
+Export: PNG/JPG de uma página (`pagina`, 1 = primeira) ou PDF com todas; no editor, "Baixar PNG/JPG" baixa um
+arquivo por página (`nome-01.png`, `nome-02.png`...).
 
 ### Fundo
 
@@ -145,6 +166,24 @@ Logo da marca: use o arquivo original do acervo como `imagem` (nunca redesenhe).
 | `PUT /api/studio/artes/<id>` `{ "nome"?, "arte"? }` | Atualiza (o PNG em Mídias é regravado na mesma mídia). |
 | `DELETE /api/studio/artes/<id>` | Apaga o projeto editável (o PNG continua em Mídias). |
 | `GET /api/studio/artes/<id>/export?formato=png\|jpg\|pdf` | Baixa a arte salva desenhada pelo servidor. |
-| `POST /api/studio/render` `{ "arte": {...}, "formato": "png" }` | Desenha um JSON sem salvar (prévia, miniatura). |
+| `POST /api/studio/render` `{ "arte": {...}, "formato": "png", "pagina": 1 }` | Desenha um JSON sem salvar (prévia, miniatura). |
+| `GET /api/studio/modelos?marca=<id>` | Modelos prontos (`public/modelos/*.json`) já com as cores, fontes e logo da marca. |
+
+`/export` também aceita `pagina=<n>` (carrossel; png/jpg). O PDF sempre leva todas as páginas.
+
+## Modelos prontos
+
+Ficam em `public/modelos/*.json`: um documento `zapfuse-arte` com `"modelo": { "id", "nome", "tipo", "descricao" }` e
+marcadores trocados pela marca ao abrir: `"$primaria"`, `"$secundaria"`, `"$destaque"`, `"$escuro"`, `"$claro"`,
+`"$sobre_primaria"` / `"$sobre_secundaria"` / `"$sobre_destaque"` (cor de texto legível em cima dessa cor),
+`"$fonte_titulo"`, `"$fonte_texto"` e `"$logo"` (logo do acervo; sem logo a camada sai). Cor com opacidade:
+`"$primaria@40"` (40%). As cores e fontes vêm do campo "Cores e fontes" do guia da marca (#hex e nomes do Google Fonts).
+
+## MCP
+
+`listar_modelos`, `guia_arte`, `criar_arte` (JSON ou `modelo` + `mudancas`), `ver_arte`, `editar_arte` (JSON inteiro ou
+`mudancas` por nome de camada: `{ "camada": "Título", "texto": "...", "cor": "#fff", "oculta": true, "pagina": 2 }`;
+`"camada": "Fundo"` muda o fundo), `exportar_arte`, `listar_artes`, `apagar_arte`, `remover_fundo`. `criar_arte`,
+`editar_arte` e `ver_arte` devolvem a prévia como imagem e o caminho do PNG, para o agente conferir o resultado.
 
 Erros voltam com status 400 e `{ "error": "mensagem em português" }`, por exemplo uma imagem que não existe em Mídias.

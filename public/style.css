@@ -1026,6 +1026,22 @@ body.studio-mode .main { max-width: none; padding: 0; }
 .sx-pieces button[aria-current=true] { border-color: var(--sun); }
 .sx-pieces img, .sx-pieces video, .st-media img, .st-media video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .sx-pieces i, .st-media button i { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; text-shadow: 0 1px 6px rgba(0, 0, 0, .6); }
+.sx-pages { display: flex; align-items: center; gap: 4px; padding: 6px 20px; border-top: 1px solid rgba(255, 255, 255, .08); flex: none; }
+.sx-pages .sx-strip-label { width: 68px; }
+.sx-page-list { list-style: none; margin: 0 6px 0 0; padding: 0; display: flex; gap: 4px; overflow-x: auto; }
+.sx-page-list button { min-height: 0; width: 32px; height: 32px; padding: 0; border-radius: 8px; background: rgba(255, 255, 255, .08); color: #fff; font-weight: 700; border: 2px solid transparent; }
+.sx-page-list button[aria-current=true] { border-color: var(--sun); background: rgba(255, 201, 60, .16); }
+.sx-pages .sx-icon { color: #fff; }
+.sx-pages .sx-icon:disabled { opacity: .35; }
+.sx-pieces .sx-badge.img { background: rgba(0, 0, 0, .6); color: #fff; }
+.sx-models-btn { width: 100%; margin-top: 8px; }
+.models-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; max-height: 62vh; overflow: auto; }
+.models-grid button { display: flex; flex-direction: column; align-items: stretch; gap: 6px; width: 100%; padding: 8px; text-align: left; background: var(--bg, #f4f5fa); border: 2px solid transparent; border-radius: 12px; }
+.models-grid button:hover, .models-grid button:focus-visible { border-color: var(--sun); }
+.models-grid .thumb { width: 100%; aspect-ratio: 4 / 5; background: #e6e8f0; border-radius: 8px; display: grid; grid-template: 100% / 100%; place-items: center; overflow: hidden; }
+.models-grid img { width: 100%; height: 100%; object-fit: contain; }
+.models-grid b { font-size: .9375rem; }
+.models-grid small { color: #5b5f7a; font-size: .8125rem; font-weight: 400; line-height: 1.3; }
 .sx-strip-empty { color: rgba(255, 255, 255, .55); font-size: .875rem; align-self: center; }
 
 /* Agente */
@@ -1116,7 +1132,7 @@ body.studio-mode .main { max-width: none; padding: 0; }
 .st-asset select { font-size: .8125rem; padding: 4px 6px; min-height: 32px; }
 
 @media (max-width: 1200px) { .sx { grid-template-columns: 232px minmax(0, 1fr) 360px; } }
-@media (max-height: 800px) { .sx-sec { padding: 10px 14px; } .sx-add button { padding: 7px 6px; } .sx-strip { min-height: 76px; padding: 8px 16px 10px; } .sx-pieces button { width: 54px; height: 54px; } }
+@media (max-height: 800px) { .sx-sec { padding: 10px 14px; } .sx-add button { padding: 7px 6px; } .sx-strip { min-height: 76px; padding: 8px 16px 10px; } .sx-pieces button { width: 54px; height: 54px; } .sx-pages { padding: 3px 16px; } .sx-page-list button { width: 28px; height: 28px; } }
 @media (max-width: 900px) {
   .sx { display: flex; flex-direction: column; height: auto; }
   .sx-stage { order: 1; min-height: 70vh; }

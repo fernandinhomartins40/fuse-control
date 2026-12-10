@@ -49,25 +49,39 @@ function findImage(uid, src) {
   return m;
 }
 const isData = (s) => /^data:image\/(png|jpeg|webp|gif);base64,/.test(String(s));
-function prepare(uid, doc) {
+// Páginas da arte: versão 1 = uma página; versão 2 (carrossel) = "paginas": [{ fundo, camadas }].
+const pages = (doc) => (Array.isArray(doc.paginas) ? doc.paginas : [doc]);
+// Visita toda imagem (fundo e camadas, de todas as páginas); fn devolve o novo src.
+function eachImage(doc, fn) {
+  for (const p of pages(doc)) {
+    walk(p.camadas, (l) => { if (l.tipo === 'imagem') l.src = fn(l.src); });
+    if (p.fundo && typeof p.fundo === 'object' && p.fundo.imagem) p.fundo.imagem = fn(p.fundo.imagem);
+  }
+}
+function parse(doc) {
   if (typeof doc === 'string') {
     if (doc.length > MAX_DOC) throw new Error('Arte grande demais');
     try { doc = JSON.parse(doc); } catch { throw new Error('A arte não é um JSON válido'); }
   }
   if (!doc || typeof doc !== 'object' || doc.formato !== 'zapfuse-arte') throw new Error('Não é uma arte do ZapFuse (falta "formato": "zapfuse-arte")');
-  if (Number(doc.versao) !== 1) throw new Error('Versão da arte não suportada (use "versao": 1)');
+  if (![1, 2].includes(Number(doc.versao))) throw new Error('Versão da arte não suportada (use "versao": 1, ou 2 para carrossel)');
   const W = Number(doc.largura);
   const H = Number(doc.altura);
   if (!(W >= 16 && W <= 5000 && H >= 16 && H <= 5000)) throw new Error('"largura" e "altura" vão de 16 a 5000');
-  if (!Array.isArray(doc.camadas)) throw new Error('"camadas" precisa ser uma lista');
+  if (doc.paginas !== undefined && !(Array.isArray(doc.paginas) && doc.paginas.length >= 1 && doc.paginas.length <= 20)) throw new Error('"paginas" precisa ser uma lista de 1 a 20 páginas');
+  if (!pages(doc).every((p) => p && typeof p === 'object' && Array.isArray(p.camadas))) throw new Error('"camadas" precisa ser uma lista');
+  return doc;
+}
+function prepare(uid, doc) {
+  doc = parse(doc);
   let count = 0;
-  const fix = (src) => (isData(src) ? src : `midia:${findImage(uid, src).id}`);
-  walk(doc.camadas, (l) => {
-    if (++count > 500) throw new Error('Camadas demais (máximo 500)');
-    if (l.tipo === 'imagem') l.src = fix(l.src);
-    if (typeof l.texto === 'string' && l.texto.length > 5000) throw new Error('Texto longo demais numa camada (máximo 5000 letras)');
-  });
-  if (doc.fundo && typeof doc.fundo === 'object' && doc.fundo.imagem) doc.fundo.imagem = fix(doc.fundo.imagem);
+  for (const p of pages(doc)) {
+    walk(p.camadas, (l) => {
+      if (++count > 500) throw new Error('Camadas demais (máximo 500 somando as páginas)');
+      if (typeof l.texto === 'string' && l.texto.length > 5000) throw new Error('Texto longo demais numa camada (máximo 5000 letras)');
+    });
+  }
+  eachImage(doc, (src) => (isData(src) ? src : `midia:${findImage(uid, src).id}`));
   if (JSON.stringify(doc).length > MAX_DOC) throw new Error('Arte grande demais');
   return doc;
 }
@@ -120,21 +134,24 @@ async function browser() {
 }
 const dataUrl = (file, mime) => `data:${mime};base64,${fs.readFileSync(file).toString('base64')}`;
 
-// Devolve o arquivo da arte: png (padrão), jpg ou pdf.
-async function render(uid, doc, format = 'png') {
+// Devolve o arquivo da arte: png (padrão) ou jpg de uma página (o.pagina, a partir de 0; o.escala para prévia),
+// ou pdf com todas as páginas.
+async function render(uid, doc, format = 'png', o = {}) {
   doc = prepare(uid, doc);
   const srcs = {};
   const used = new Set();
-  const add = (src) => {
-    if (!src || srcs[src] || isData(src)) return;
-    const m = findImage(uid, src);
-    if (m.size > MAX_IMG) throw new Error(`"${m.name}" é grande demais para a arte (máximo 25 MB)`);
-    srcs[src] = dataUrl(media.fullPath(uid, m), m.mime || 'image/png');
-  };
-  walk(doc.camadas, (l) => { if (l.tipo === 'imagem') add(l.src); if (l.tipo === 'texto' && l.fonte) used.add(String(l.fonte)); });
-  if (doc.fundo?.imagem) add(doc.fundo.imagem);
+  eachImage(doc, (src) => {
+    if (src && !srcs[src] && !isData(src)) {
+      const m = findImage(uid, src);
+      if (m.size > MAX_IMG) throw new Error(`"${m.name}" é grande demais para a arte (máximo 25 MB)`);
+      srcs[src] = dataUrl(media.fullPath(uid, m), m.mime || 'image/png');
+    }
+    return src;
+  });
+  for (const p of pages(doc)) walk(p.camadas, (l) => { if (l.tipo === 'texto' && l.fonte) used.add(String(l.fonte)); });
   const own = Object.fromEntries(fonts(uid).filter((f) => used.has(f.family)).map((f) => [f.family, dataUrl(path.join(fontDir(uid), f.file), FONT_EXT[path.extname(f.file).toLowerCase()])]));
   const kind = format === 'png' ? 'png' : 'jpeg';
+  const which = format === 'pdf' ? pages(doc).map((_, i) => i) : [Math.min(pages(doc).length - 1, Math.max(0, Math.floor(Number(o.pagina) || 0)))];
   const job = queue.then(async () => {
     const page = await (await browser()).newPage();
     try {
@@ -143,20 +160,25 @@ async function render(uid, doc, format = 'png') {
       await page.setContent('<!DOCTYPE html><html><head><meta charset="utf-8"></head><body></body></html>');
       await page.addScriptTag({ path: FABRIC_JS });
       await page.addScriptTag({ path: ARTE_JS });
-      const url = await Promise.race([
-        page.evaluate(([d, s, f, k]) => window.Arte.render(d, { src: (x) => s[x] || x, fonts: f }, k), [doc, srcs, own, kind]),
-        new Promise((_, no) => setTimeout(() => no(new Error('A arte demorou demais para desenhar')), 60000)),
-      ]);
-      return Buffer.from(url.slice(url.indexOf(',') + 1), 'base64');
+      const out = [];
+      for (const i of which) {
+        const url = await Promise.race([
+          page.evaluate(([d, s, f, k, opt]) => window.Arte.render(d, { src: (x) => s[x] || x, fonts: f, ...opt }, k), [doc, srcs, own, kind, { pagina: i, escala: o.escala || 1 }]),
+          new Promise((_, no) => setTimeout(() => no(new Error('A arte demorou demais para desenhar')), 60000)),
+        ]);
+        out.push(Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'));
+      }
+      return out;
     } finally { await page.close().catch(() => {}); }
   });
   queue = job.catch(() => {});
-  const buf = await job;
-  return format === 'pdf' ? pdfFromJpeg(buf, doc.largura, doc.altura) : buf;
+  const bufs = await job;
+  return format === 'pdf' ? pdfFromJpeg(bufs, doc.largura, doc.altura) : bufs[0];
 }
 
-// PDF de uma página com a arte (JPEG embutido), sem biblioteca: 1 px = 0,75 pt (96 dpi).
-function pdfFromJpeg(jpg, w, h) {
+// PDF com uma página por imagem (JPEG embutido), sem biblioteca: 1 px = 0,75 pt (96 dpi).
+function pdfFromJpeg(jpgs, w, h) {
+  jpgs = [].concat(jpgs);
   const W = (w * 0.75).toFixed(2);
   const H = (h * 0.75).toFixed(2);
   const draw = `q ${W} 0 0 ${H} 0 0 cm /I0 Do Q`;
@@ -165,14 +187,19 @@ function pdfFromJpeg(jpg, w, h) {
   let len = 0;
   const put = (x) => { const b = Buffer.isBuffer(x) ? x : Buffer.from(x, 'latin1'); parts.push(b); len += b.length; };
   const obj = (i, body) => { offs[i] = len; put(`${i} 0 obj\n`); body(); put('\nendobj\n'); };
+  const n = 2 + jpgs.length * 3; // catálogo, páginas e, por página: página, imagem e desenho
+  const at = (k) => 3 + k * 3;
   put('%PDF-1.4\n%\xe2\xe3\xcf\xd3\n');
   obj(1, () => put('<< /Type /Catalog /Pages 2 0 R >>'));
-  obj(2, () => put('<< /Type /Pages /Kids [3 0 R] /Count 1 >>'));
-  obj(3, () => put(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /I0 4 0 R >> >> /Contents 5 0 R >>`));
-  obj(4, () => { put(`<< /Type /XObject /Subtype /Image /Width ${Math.round(w)} /Height ${Math.round(h)} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>\nstream\n`); put(jpg); put('\nendstream'); });
-  obj(5, () => put(`<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`));
+  obj(2, () => put(`<< /Type /Pages /Kids [${jpgs.map((_, k) => `${at(k)} 0 R`).join(' ')}] /Count ${jpgs.length} >>`));
+  jpgs.forEach((jpg, k) => {
+    const p = at(k);
+    obj(p, () => put(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /I0 ${p + 1} 0 R >> >> /Contents ${p + 2} 0 R >>`));
+    obj(p + 1, () => { put(`<< /Type /XObject /Subtype /Image /Width ${Math.round(w)} /Height ${Math.round(h)} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>\nstream\n`); put(jpg); put('\nendstream'); });
+    obj(p + 2, () => put(`<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`));
+  });
   const xref = len;
-  put(`xref\n0 6\n0000000000 65535 f \n${offs.slice(1).map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  put(`xref\n0 ${n + 1}\n0000000000 65535 f \n${offs.slice(1).map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${n + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
   return Buffer.concat(parts);
 }
 
@@ -217,6 +244,85 @@ function remove(uid, id) {
   sql.prepare('DELETE FROM studio_artes WHERE id = ? AND user_id = ?').run(Number(id), uid);
   return { ok: true }; // o PNG continua em Mídias
 }
+// Exporta a arte salva para Mídias (pasta da marca): png/jpg = um arquivo por página (nome-01.png...), pdf = um arquivo.
+async function exportMedia(uid, id, formato = 'png') {
+  const a = get(uid, id);
+  const f = ['png', 'jpg', 'pdf'].includes(formato) ? formato : 'png';
+  const folder = studio.brandOut(uid, studio.brand(uid, a.marca)).folder;
+  const n = pages(a.arte).length;
+  const out = [];
+  for (const i of f === 'pdf' ? [0] : [...Array(n).keys()]) {
+    const buf = await render(uid, a.arte, f, { pagina: i });
+    const m = media.addBuffer(uid, `${a.nome}${f !== 'pdf' && n > 1 ? `-${String(i + 1).padStart(2, '0')}` : ''}.${f}`, buf);
+    media.move(uid, [m.id], folder);
+    out.push(media.out(media.get(uid, m.id)));
+  }
+  return out;
+}
+
+// ---- Modelos prontos (public/modelos/*.json): "$primaria", "$fonte_titulo", "$logo"... viram as cores, fontes e logo da marca ----
+const MODELOS_DIR = path.join(__dirname, '..', 'public', 'modelos');
+const GOOGLE_FONTS = path.join(__dirname, '..', 'public', 'fonts-google.json');
+let modelCache = null;
+function modelFiles() {
+  modelCache ||= fs.readdirSync(MODELOS_DIR).filter((f) => f.endsWith('.json')).sort().map((f) => JSON.parse(fs.readFileSync(path.join(MODELOS_DIR, f), 'utf8')));
+  return modelCache;
+}
+const lum = (hex) => { const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+const full = (h) => (h.length === 4 ? '#' + [...h.slice(1)].map((c) => c + c).join('') : h).toUpperCase();
+// Cores e fontes da marca, lidas do guia (o mesmo que o kit da marca no editor faz).
+function brandKit(uid, b) {
+  const txt = `${b.colors} ${b.about}`;
+  const colors = [...new Set((txt.match(/#[0-9a-f]{6}\b|#[0-9a-f]{3}\b/gi) || []).map(full))];
+  let google = [];
+  try { google = JSON.parse(fs.readFileSync(GOOGLE_FONTS, 'utf8')).map((f) => f[0]); } catch { /* sem catálogo */ }
+  const fontsIn = google.filter((f) => new RegExp(`(^|[^\\p{L}])${f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\p{L}]|$)`, 'iu').test(txt));
+  const sorted = [...colors].sort((x, y) => lum(x) - lum(y));
+  const primaria = colors[0] || '#4B44B8';
+  const secundaria = colors[1] || '#FFC93C';
+  const dark = (h, k) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(h.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('').toUpperCase();
+  // Escuro: a cor mais escura do guia; se for a própria primária, uma versão mais funda dela (o brilho da primária aparece).
+  const escuro = sorted[0] && lum(sorted[0]) < 0.06 && sorted[0] !== primaria ? sorted[0] : lum(primaria) < 0.2 ? dark(primaria, 0.42) : '#15172E';
+  const claro = sorted.at(-1) && lum(sorted.at(-1)) > 0.85 ? sorted.at(-1) : '#FFFFFF';
+  const sobre = (c) => (lum(c) > 0.4 ? escuro : '#FFFFFF');
+  const destaque = colors[2] || secundaria;
+  const logo = studio.brandOut(uid, b).assets.find((m) => m.role === 'logo');
+  return {
+    cores: { primaria, secundaria, destaque, escuro, claro, sobre_primaria: sobre(primaria), sobre_secundaria: sobre(secundaria), sobre_destaque: sobre(destaque) },
+    fontes: { fonte_titulo: fontsIn[0] || 'Bricolage Grotesque', fonte_texto: fontsIn[1] || fontsIn[0] || 'Inter' },
+    logo: logo ? `midia:${logo.id}` : null,
+  };
+}
+// Troca "$nome" (ou "$nome@40" = cor com 40% de opacidade) pelos valores da marca; sem logo, a camada do logo sai.
+function applyBrand(doc, kit) {
+  const json = JSON.stringify(doc).replace(/"\$(\w+)(?:@(\d{1,3}))?"/g, (all, k, a) => {
+    if (kit.cores[k]) return JSON.stringify(a ? kit.cores[k] + Math.round((Math.min(100, Number(a)) / 100) * 255).toString(16).padStart(2, '0').toUpperCase() : kit.cores[k]);
+    if (kit.fontes[k]) return JSON.stringify(kit.fontes[k]);
+    if (k === 'logo') return kit.logo ? JSON.stringify(kit.logo) : '"$logo"';
+    return all;
+  });
+  const out = JSON.parse(json);
+  delete out.modelo;
+  const drop = (list) => list.filter((l) => !(l.tipo === 'imagem' && l.src === '$logo')).map((l) => (l.tipo === 'grupo' ? { ...l, camadas: drop(l.camadas || []) } : l));
+  for (const p of pages(out)) p.camadas = drop(p.camadas);
+  return out;
+}
+const flat = (list) => list.flatMap((l) => (l.tipo === 'grupo' ? [l, ...flat(l.camadas || [])] : [l]));
+const modelOut = (m) => ({
+  id: m.modelo.id, nome: m.modelo.nome, tipo: m.modelo.tipo, descricao: m.modelo.descricao, largura: m.largura, altura: m.altura, paginas: pages(m).length,
+  camadas: pages(m).flatMap((p, i) => flat(p.camadas).filter((l) => l.nome).map((l) => ({ pagina: i + 1, nome: l.nome, tipo: l.tipo, ...(l.texto ? { texto: l.texto } : {}) }))),
+});
+// Lista dos modelos; com marca, cada um já vem com as cores, fontes e logo dela (pronto para abrir).
+function modelos(uid, brandId) {
+  const kit = brandId ? brandKit(uid, studio.brand(uid, brandId)) : null;
+  return modelFiles().map((m) => ({ ...modelOut(m), ...(kit ? { arte: applyBrand(m, kit) } : {}) }));
+}
+function modelo(uid, brandId, ref) {
+  const s = String(ref || '').trim().toLowerCase();
+  const m = modelFiles().find((x) => x.modelo.id === s) || modelFiles().find((x) => x.modelo.nome.toLowerCase() === s) || modelFiles().find((x) => x.modelo.tipo === s);
+  if (!m) throw new Error(`Modelo "${String(ref).slice(0, 40)}" não existe. Modelos: ${modelFiles().map((x) => x.modelo.id).join(', ')}`);
+  return applyBrand(m, brandKit(uid, studio.brand(uid, brandId)));
+}
 
 // ---- Remover fundo de uma imagem (rembg, modelo u2net; roda em Python fora do Node) ----
 const PYTHON = () => process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
@@ -248,4 +354,4 @@ async function removeBg(uid, mediaId) {
   } finally { fs.rmSync(dst, { force: true }); }
 }
 
-module.exports = { prepare, render, pdfFromJpeg, list, get, save, remove, fonts, fontFile, addFont, removeFont, removeBg, FABRIC_JS, FABRIC_EXT_JS, FONT_EXT };
+module.exports = { prepare, parse, render, pdfFromJpeg, pages, eachImage, list, get, save, remove, exportMedia, modelos, modelo, fonts, fontFile, addFont, removeFont, removeBg, FABRIC_JS, FABRIC_EXT_JS, FONT_EXT };

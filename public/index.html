@@ -391,6 +391,7 @@
               <button id="ed-add-up" type="button"><i class="fa-solid fa-upload" aria-hidden="true"></i>Do computador</button>
               <button id="ed-add-logo" type="button"><i class="fa-solid fa-copyright" aria-hidden="true"></i>Logo</button>
             </div>
+            <button id="ed-models" class="soft sx-models-btn" type="button"><i class="fa-solid fa-table-cells-large" aria-hidden="true"></i> Modelos prontos</button>
             <input id="ed-file" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
             <div class="sx-shapes" role="group" aria-label="Formas">
               <button type="button" data-shape="retangulo" title="Retângulo" aria-label="Retângulo"><i class="fa-regular fa-square" aria-hidden="true"></i></button>
@@ -458,6 +459,15 @@
               <p>Uma marca é um app ou produto seu. Depois ponha o logo e a identidade visual no acervo: os agentes usam como referência em tudo que criam.</p>
               <button id="st-empty-new" class="primary" type="button"><i class="fa-solid fa-plus" aria-hidden="true"></i> Nova marca</button>
             </div>
+          </div>
+          <div class="sx-pages" role="group" aria-label="Páginas da arte (carrossel)">
+            <span class="sx-strip-label">Páginas</span>
+            <ol id="ed-pages" class="sx-page-list"></ol>
+            <button type="button" class="sx-icon" data-pg="add" title="Nova página" aria-label="Nova página"><i class="fa-solid fa-plus" aria-hidden="true"></i></button>
+            <button type="button" class="sx-icon" data-pg="dup" title="Duplicar página" aria-label="Duplicar página"><i class="fa-regular fa-clone" aria-hidden="true"></i></button>
+            <button type="button" class="sx-icon" data-pg="left" title="Mover a página para a esquerda" aria-label="Mover a página para a esquerda"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></button>
+            <button type="button" class="sx-icon" data-pg="right" title="Mover a página para a direita" aria-label="Mover a página para a direita"><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>
+            <button type="button" class="sx-icon" data-pg="del" title="Apagar página" aria-label="Apagar página"><i class="fa-regular fa-trash-can" aria-hidden="true"></i></button>
           </div>
           <div class="sx-strip">
             <span class="sx-strip-label">Peças e artes salvas</span>
@@ -540,6 +550,13 @@
           </div>
         </aside>
       </div>
+
+      <dialog id="dlg-models" class="wide" aria-labelledby="h-models">
+        <h2 id="h-models">Modelos prontos</h2>
+        <p class="note">Já abrem com as cores, as fontes e o logo da marca. Depois é só trocar os textos.</p>
+        <ul id="models-list" class="models-grid"></ul>
+        <div class="dlg-actions"><button id="models-close" class="soft" type="button">Fechar</button></div>
+      </dialog>
 
       <dialog id="dlg-font" class="wide" aria-labelledby="h-font">
         <h2 id="h-font">Escolher fonte</h2>

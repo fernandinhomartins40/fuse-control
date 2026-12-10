@@ -1,0 +1,21 @@
+{
+  "modelo": { "id": "depoimento", "nome": "Depoimento", "tipo": "depoimento", "descricao": "Fala de cliente com aspas grandes, estrelas, nome e resultado." },
+  "formato": "zapfuse-arte", "versao": 1, "largura": 1080, "altura": 1350,
+  "fundo": { "cor": "$claro" },
+  "camadas": [
+    { "tipo": "elipse", "nome": "Círculo", "x": 560, "y": -260, "largura": 820, "altura": 820, "cor": "$primaria@10" },
+    { "tipo": "imagem", "nome": "Logo", "src": "$logo", "x": 800, "y": 80, "largura": 200 },
+    { "tipo": "texto", "nome": "Aspas", "texto": "“", "x": 64, "y": 150, "largura": 300, "fonte": "Georgia", "tamanho": 340, "peso": 700, "entrelinhas": 0.8, "cor": "$primaria" },
+    { "tipo": "texto", "nome": "Depoimento", "texto": "Eu achava que não tinha tempo para estudar. Com 20 minutos por dia, passei na prova que eu queria.", "x": 80, "y": 440, "largura": 920, "fonte": "$fonte_titulo", "tamanho": 62, "peso": 700, "entrelinhas": 1.18, "cor": "$escuro" },
+    { "tipo": "estrela", "nome": "Estrela 1", "x": 80, "y": 880, "largura": 54, "altura": 52, "cor": "#F5B301" },
+    { "tipo": "estrela", "nome": "Estrela 2", "x": 146, "y": 880, "largura": 54, "altura": 52, "cor": "#F5B301" },
+    { "tipo": "estrela", "nome": "Estrela 3", "x": 212, "y": 880, "largura": 54, "altura": 52, "cor": "#F5B301" },
+    { "tipo": "estrela", "nome": "Estrela 4", "x": 278, "y": 880, "largura": 54, "altura": 52, "cor": "#F5B301" },
+    { "tipo": "estrela", "nome": "Estrela 5", "x": 344, "y": 880, "largura": 54, "altura": 52, "cor": "#F5B301" },
+    { "tipo": "linha", "nome": "Divisor", "x": 80, "y": 990, "largura": 920, "altura": 2, "cor": "$escuro@15" },
+    { "tipo": "elipse", "nome": "Foto", "x": 80, "y": 1060, "largura": 150, "altura": 150, "cor": "$primaria" },
+    { "tipo": "texto", "nome": "Iniciais", "texto": "AL", "x": 80, "y": 1103, "largura": 150, "fonte": "$fonte_titulo", "tamanho": 56, "peso": 800, "alinhamento": "centro", "cor": "$sobre_primaria" },
+    { "tipo": "texto", "nome": "Nome", "texto": "Ana Lima", "x": 264, "y": 1080, "largura": 700, "fonte": "$fonte_texto", "tamanho": 46, "peso": 800, "cor": "$escuro" },
+    { "tipo": "texto", "nome": "Resultado", "texto": "Aprovada no concurso do TJ em 2026", "x": 264, "y": 1144, "largura": 720, "fonte": "$fonte_texto", "tamanho": 34, "cor": "$escuro", "opacidade": 0.7 }
+  ]
+}

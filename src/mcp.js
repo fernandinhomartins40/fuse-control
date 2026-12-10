@@ -13,6 +13,9 @@ const social = require('./social');
 const insights = require('./insights');
 const outreach = require('./outreach');
 const studio = require('./studio');
+const arte = require('./arte');
+const fs = require('fs');
+const path = require('path');
 const { parseList } = require('./phone');
 const { FORMAT_GUIDE } = require('./guide');
 
@@ -31,7 +34,7 @@ Campanhas por canal (além do WhatsApp): e-mail pelo Velomail (adicionar_emails 
 Métricas: melhores_conteudos (o que engaja por formato, dia e hora) e metricas_posts/metricas_conta antes de sugerir conteúdo;
 anúncios (gestão de tráfego): contas_anuncio -> metricas_anuncios (nivel campaign/ad) -> alterar_anuncio só com confirmação do usuário.
 Mídias são citadas pelo nome do arquivo na biblioteca ou por "#id". Mantenha a biblioteca organizada em pastas: ao subir, passe "pasta"
-(ex.: "Instagram - Reels", "Aulas de março"); para arrumar o que já existe, listar_pastas + listar_midias -> mover_midias / renomear_pasta. Marcas (Estúdio): antes de criar peças para um app/produto, ver_marca traz o guia e o acervo (logo e referências, por id); nunca altere o logo. Configurar uma marca: salvar_marca + acervo_marca (o logo pode ir direto em base64 ou url). Os agentes do Estúdio (Claude Code e Codex na VPS): estudio_entrar, uso_agentes, estudio_pedir e estudio_mensagens. Comece por painel para ver o estado. Ritmo Inteligente (limite por dia, plano progressivo e divisão entre campanhas): ver_ritmo / configurar_ritmo. Depois de criar campanhas, use iniciar_envios e leia os bloqueios (diagnostico_envios explica por que não sai). Não é para envio em massa a desconhecidos.`;
+(ex.: "Instagram - Reels", "Aulas de março"); para arrumar o que já existe, listar_pastas + listar_midias -> mover_midias / renomear_pasta. Marcas (Estúdio): antes de criar peças para um app/produto, ver_marca traz o guia e o acervo (logo e referências, por id); nunca altere o logo. Configurar uma marca: salvar_marca + acervo_marca (o logo pode ir direto em base64 ou url). Os agentes do Estúdio (Claude Code e Codex na VPS): estudio_entrar, uso_agentes, estudio_pedir e estudio_mensagens. Artes estáticas são EM CAMADAS e editáveis: fundo/cena gerado sem texto + textos de verdade + logo original do acervo, salvos com criar_arte (formato em guia_arte; modelos prontos em listar_modelos), conferidos pela imagem devolvida e ajustados com editar_arte; imagem chapada só se o usuário pedir. Comece por painel para ver o estado. Ritmo Inteligente (limite por dia, plano progressivo e divisão entre campanhas): ver_ritmo / configurar_ritmo. Depois de criar campanhas, use iniciar_envios e leia os bloqueios (diagnostico_envios explica por que não sai). Não é para envio em massa a desconhecidos.`;
 
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const str = (description) => ({ type: 'string', ...(description && { description }) });
@@ -48,6 +51,12 @@ const ENVIO = obj({
   texto: str('Aceita {periodo} e, para pessoas, {nome}'), midias: MIDIAS, midia_primeiro: bool(),
 }, ['quando']);
 const CONTEUDO = obj({ texto: str(), midia: str('Nome na biblioteca ou "#id" (opcional)') });
+const NUM = { type: 'number' };
+const MUDANCAS = arr(obj({
+  camada: str('Nome da camada (campo "nome"); "Fundo" muda o fundo (cor ou src)'), pagina: int('Carrossel: só nesta página (1 = primeira); sem = todas'),
+  texto: str(), cor: { description: 'Cor "#RRGGBB" ou degradê' }, fonte: str(), tamanho: NUM, peso: NUM, alinhamento: str('esquerda, centro, direita, justificado'),
+  x: NUM, y: NUM, largura: NUM, altura: NUM, angulo: NUM, opacidade: NUM, oculta: bool(), src: str('"midia:<id>" ou "arquivo:<caminho>"'),
+}, ['camada']), 'Mudanças simples por nome de camada');
 
 const TOOLS = [
   // visão geral
@@ -98,6 +107,15 @@ const TOOLS = [
   { name: 'estudio_mensagens', description: 'Mensagens de uma conversa do Estúdio (depois = só as com id maior), se o agente ainda está trabalhando e as peças criadas (mídias).', inputSchema: obj({ conversa: int(), depois: int() }, ['conversa']) },
   { name: 'estudio_parar', description: 'Para o agente no meio da resposta.', inputSchema: obj({ conversa: int() }, ['conversa']) },
   { name: 'estudio_apagar_conversa', description: 'Apaga uma conversa do Estúdio (as peças continuam em Mídias).', inputSchema: obj({ conversa: int() }, ['conversa']) },
+  { name: 'listar_modelos', description: 'Modelos prontos de arte por tipo de peça (oferta, depoimento, aviso, evento, antes e depois, dica/carrossel, lançamento, citação), com os nomes das camadas. Use com criar_arte (modelo + mudancas): o modelo já vem com as cores, fontes e o logo da marca.', inputSchema: obj({}) },
+  { name: 'guia_arte', description: 'Formato completo das artes em camadas (zapfuse-arte), com exemplo. Leia antes de montar uma arte do zero.', inputSchema: obj({}) },
+  { name: 'criar_arte', description: 'Cria uma arte EDITÁVEL em camadas (formato zapfuse-arte, ver guia_arte) na marca: valida, desenha o PNG, guarda em Mídias e abre no editor do Estúdio. Mande "arte" (o JSON) ou "modelo" (id de listar_modelos) com "mudancas". Imagens: "midia:<id>" ou "arquivo:<caminho>" (arquivo gerado na pasta da marca ou em $CODEX_HOME/generated_images; vai para Mídias sozinho). Devolve id, link, o PNG (caminho e imagem) para você conferir.', inputSchema: obj({ marca: str('Nome ou id'), nome: str('Nome da arte'), arte: { type: 'object', description: 'Documento zapfuse-arte (versao 1, ou 2 com "paginas" para carrossel)' }, modelo: str('Id do modelo (listar_modelos), no lugar de arte'), mudancas: MUDANCAS }, ['marca']) },
+  { name: 'ver_arte', description: 'Uma arte salva: o JSON (camadas), o PNG em Mídias (caminho e link) e a imagem renderizada para conferir.', inputSchema: obj({ id: int(), pagina: int('Carrossel: página da imagem (1 = primeira)') }, ['id']) },
+  { name: 'editar_arte', description: 'Altera uma arte salva: troca o JSON inteiro (arte) ou aplica mudancas simples pelo nome da camada (texto, cor, fonte, tamanho, posição, esconder...). O PNG em Mídias é regravado e a arte reabre no editor. Devolve a imagem nova para conferir.', inputSchema: obj({ id: int(), nome: str('Novo nome (opcional)'), arte: { type: 'object', description: 'Documento zapfuse-arte completo (substitui o atual)' }, mudancas: MUDANCAS }, ['id']) },
+  { name: 'exportar_arte', description: 'Exporta uma arte salva para Mídias (pasta da marca): png ou jpg = um arquivo por página (numerados no carrossel), pdf = um arquivo com todas as páginas. Devolve ids, links e caminhos.', inputSchema: obj({ id: int(), formato: { type: 'string', enum: ['png', 'jpg', 'pdf'] } }, ['id']) },
+  { name: 'listar_artes', description: 'Artes em camadas salvas (de uma marca ou todas), com id, nome e o PNG em Mídias.', inputSchema: obj({ marca: str('Nome ou id (opcional)') }) },
+  { name: 'apagar_arte', description: 'Apaga o projeto editável de uma arte (o PNG continua em Mídias).', inputSchema: obj({ id: int() }, ['id']) },
+  { name: 'remover_fundo', description: 'Tira o fundo de uma imagem (produto, pessoa, ícone) e guarda a versão PNG transparente em Mídias. Mande midia (nome ou "#id") ou marca + arquivo (imagem gerada na pasta da marca, ex.: "camadas/produto.png"). Use o id devolvido como "midia:<id>" na arte.', inputSchema: obj({ midia: str('Nome ou "#id" em Mídias'), marca: str('Nome ou id (com arquivo)'), arquivo: str('Caminho na pasta da marca ou em $CODEX_HOME/generated_images') }) },
   { name: 'uso_agentes', description: 'Conta conectada e quanto do limite do plano já foi usado no Claude Code e no Codex do Estúdio (sessão de 5 horas, semana, quando renova).', inputSchema: obj({}) },
   { name: 'listar_pastas', description: 'Pastas da biblioteca de mídia, com quantos arquivos cada uma tem ("" = sem pasta).', inputSchema: obj({}) },
   { name: 'mover_midias', description: 'Organiza: põe mídias numa pasta (cria a pasta se não existe). pasta "" tira da pasta. Use nomes claros, ex.: "Instagram - Reels", "Aulas de março", "Campanha Natal".', inputSchema: obj({ midias: arr(str(), 'Nomes ou "#id"'), pasta: str() }, ['midias', 'pasta']) },
@@ -264,6 +282,53 @@ function findBrand(uid, ref) {
   if (!b) throw new Error(`Marca "${ref}" não encontrada. Marcas: ${all.map((x) => x.name).join(', ') || 'nenhuma'}`);
   return b;
 }
+// ---- artes em camadas ----
+const docOf = (v) => { if (typeof v !== 'string') return v; try { return JSON.parse(v); } catch { throw new Error('"arte" não é um JSON válido'); } };
+const CHANGE_KEYS = ['texto', 'cor', 'fonte', 'tamanho', 'peso', 'alinhamento', 'x', 'y', 'largura', 'altura', 'angulo', 'opacidade', 'oculta', 'src'];
+// Mudanças por nome de camada (sem diferenciar maiúsculas), em todas as páginas ou só numa.
+function applyChanges(doc, list) {
+  doc = arte.parse(JSON.parse(JSON.stringify(doc)));
+  const pgs = arte.pages(doc);
+  const flat = (ls) => ls.flatMap((l) => (l && l.tipo === 'grupo' ? [l, ...flat(l.camadas || [])] : [l]));
+  for (const ch of [].concat(list || [])) {
+    const nome = norm(ch.camada);
+    const vals = Object.fromEntries(CHANGE_KEYS.filter((k) => ch[k] !== undefined).map((k) => [k, ch[k]]));
+    const scope = ch.pagina ? [pgs[Number(ch.pagina) - 1]].filter(Boolean) : pgs;
+    if (!scope.length) throw new Error(`A arte não tem a página ${ch.pagina}`);
+    const hits = scope.flatMap((p) => flat(p.camadas)).filter((l) => l && norm(l.nome) === nome);
+    if (hits.length) { hits.forEach((l) => Object.assign(l, vals)); continue; }
+    if (nome === 'fundo') {
+      for (const p of scope) {
+        p.fundo = { ...(p.fundo || {}) };
+        if (vals.cor !== undefined) { delete p.fundo.degrade; delete p.fundo.cor; Object.assign(p.fundo, typeof vals.cor === 'object' ? { degrade: vals.cor } : { cor: vals.cor }); }
+        if (vals.src !== undefined) p.fundo.imagem = vals.src || undefined;
+      }
+      continue;
+    }
+    const names = [...new Set(scope.flatMap((p) => flat(p.camadas)).map((l) => l?.nome).filter(Boolean))];
+    throw new Error(`Camada "${String(ch.camada).slice(0, 60)}" não existe. Camadas: ${names.join(', ') || 'nenhuma com nome'}`);
+  }
+  return doc;
+}
+// "arquivo:<caminho>" (imagem gerada pelo agente) vira mídia da marca.
+function resolveFiles(uid, brandId, doc) {
+  doc = arte.parse(doc);
+  arte.eachImage(doc, (src) => (/^arquivo:/.test(String(src)) ? `midia:${studio.workFile(uid, brandId, src).id}` : src));
+  return doc;
+}
+async function artOut(uid, a, pagina = 1) {
+  const m = a.midia && media.get(uid, a.midia.id);
+  const n = arte.pages(a.arte).length;
+  const prev = await arte.render(uid, a.arte, 'jpg', { pagina: Math.min(n, Math.max(1, Number(pagina) || 1)) - 1, escala: 0.5 });
+  return {
+    id: a.id, nome: a.nome, marca: a.marca, paginas: n, link: `/#estudio/arte-${a.id}`,
+    midia: m ? { id: m.id, nome: m.name, url: `/api/media/${m.id}/file` } : null, png: m ? media.fullPath(uid, m) : null,
+    proximo_passo: 'Olhe a imagem: texto cortado, contraste, logo íntegro, nada em cima de rosto/produto. Corrija com editar_arte.',
+    _imagem: { data: prev.toString('base64'), mimeType: 'image/jpeg' },
+  };
+}
+const fileOut = (uid, m) => ({ id: m.id, nome: m.name, url: `/api/media/${m.id}/file`, caminho: media.fullPath(uid, media.get(uid, m.id)) });
+
 async function callTool(user, name, a = {}) {
   const uid = user.id;
   switch (name) {
@@ -377,6 +442,37 @@ async function callTool(user, name, a = {}) {
       return { conectado: { claude: c.claude.ok, codex: c.codex.ok }, instalado: c.installed, ...(c.owner ? await studio.usage(uid, true) : { aviso: 'Só a conta dona do ZapFuse usa o Estúdio' }) };
     }
     case 'apagar_marca': return studio.removeBrand(uid, findBrand(uid, a.marca).id);
+    case 'listar_modelos': return arte.modelos(uid);
+    case 'guia_arte': return fs.readFileSync(path.join(__dirname, '..', 'docs', 'arte-em-camadas.md'), 'utf8');
+    case 'criar_arte': {
+      const b = findBrand(uid, a.marca);
+      let doc = a.arte !== undefined ? docOf(a.arte) : a.modelo ? arte.modelo(uid, b.id, a.modelo) : null;
+      if (!doc) throw new Error('Mande "arte" (o JSON zapfuse-arte) ou "modelo" (listar_modelos)');
+      if (a.mudancas) doc = applyChanges(doc, a.mudancas);
+      const r = await arte.save(uid, { brand: b.id, nome: a.nome, arte: resolveFiles(uid, b.id, doc) });
+      studio.notePiece(uid, b.id, `Arte em camadas "${r.nome}" pronta. Ela abriu no editor: mude textos, cores e posições à vontade.`, [r.midia.id]);
+      return artOut(uid, r);
+    }
+    case 'ver_arte': {
+      const r = arte.get(uid, a.id);
+      return { ...(await artOut(uid, r, a.pagina)), arte: r.arte, proximo_passo: undefined };
+    }
+    case 'editar_arte': {
+      const cur = arte.get(uid, a.id);
+      if (a.arte === undefined && !a.mudancas && a.nome === undefined) throw new Error('Mande arte, mudancas ou nome');
+      let doc = a.arte !== undefined ? docOf(a.arte) : cur.arte;
+      if (a.mudancas) doc = applyChanges(doc, a.mudancas);
+      const r = await arte.save(uid, { id: cur.id, nome: a.nome, arte: resolveFiles(uid, cur.marca, doc) });
+      studio.notePiece(uid, r.marca, `Arte "${r.nome}" atualizada.`, [r.midia.id]);
+      return artOut(uid, r);
+    }
+    case 'exportar_arte': return (await arte.exportMedia(uid, a.id, a.formato || 'png')).map((m) => fileOut(uid, m));
+    case 'listar_artes': return arte.list(uid, a.marca ? findBrand(uid, a.marca).id : null).map((x) => ({ id: x.id, nome: x.nome, marca: x.marca, atualizada: x.atualizada, link: `/#estudio/arte-${x.id}`, midia: x.midia && { id: x.midia.id, nome: x.midia.name } }));
+    case 'apagar_arte': return arte.remove(uid, a.id);
+    case 'remover_fundo': {
+      const m = a.arquivo ? studio.workFile(uid, findBrand(uid, a.marca).id, a.arquivo) : findMedia(uid, a.midia);
+      return fileOut(uid, await arte.removeBg(uid, m.id));
+    }
     case 'estudio_entrar': {
       if (a.agente === 'claude') {
         if (a.codigo) { await studio.claudeLoginCode(uid, a.codigo); return { conectado: true }; }
@@ -704,7 +800,9 @@ async function handleMessage(user, msg) {
     case 'tools/call': {
       try {
         const out = await callTool(user, params?.name, params?.arguments || {});
-        return reply({ content: [{ type: 'text', text: typeof out === 'string' ? out : JSON.stringify(out, null, 2) }] });
+        const img = out?._imagem; // prévia da arte: o agente "vê" o resultado
+        if (img) delete out._imagem;
+        return reply({ content: [{ type: 'text', text: typeof out === 'string' ? out : JSON.stringify(out, null, 2) }, ...(img ? [{ type: 'image', ...img }] : [])] });
       } catch (err) {
         if (err.rpc) return fail(err.rpc, err.message);
         return reply({ content: [{ type: 'text', text: 'Erro: ' + err.message }], isError: true });

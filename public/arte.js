@@ -234,17 +234,25 @@
   function check(doc) {
     if (typeof doc === 'string') doc = JSON.parse(doc);
     if (!doc || doc.formato !== 'zapfuse-arte') throw new Error('Não é uma arte do ZapFuse (falta "formato": "zapfuse-arte")');
-    if (n(doc.versao) !== 1) throw new Error('Versão da arte não suportada (use "versao": 1)');
+    if (![1, 2].includes(n(doc.versao))) throw new Error('Versão da arte não suportada (use "versao": 1, ou 2 para carrossel)');
     const W = n(doc.largura);
     const H = n(doc.altura);
     if (!(W >= 16 && W <= 5000 && H >= 16 && H <= 5000)) throw new Error('"largura" e "altura" vão de 16 a 5000');
-    if (!Array.isArray(doc.camadas)) throw new Error('"camadas" precisa ser uma lista');
+    if (doc.paginas !== undefined && !(Array.isArray(doc.paginas) && doc.paginas.length >= 1 && doc.paginas.length <= 20)) throw new Error('"paginas" precisa ser uma lista de 1 a 20 páginas');
+    if (!pages(doc).every((p) => p && Array.isArray(p.camadas))) throw new Error('"camadas" precisa ser uma lista');
     return doc;
   }
+  // Carrossel (versão 2): "paginas": [{ fundo, camadas }, ...]. A versão 1 é uma página só.
+  const pages = (doc) => (Array.isArray(doc.paginas) ? doc.paginas : [{ fundo: doc.fundo, camadas: doc.camadas }]);
+  const page = (doc, i = 0) => { const p = pages(doc)[i] || pages(doc)[0]; return { formato: 'zapfuse-arte', versao: 1, largura: doc.largura, altura: doc.altura, fundo: p.fundo, camadas: p.camadas }; };
+  // Junta páginas num documento: uma página = versão 1 (abre em qualquer lugar); várias = versão 2.
+  const join = (W, H, list) => (list.length === 1
+    ? { formato: 'zapfuse-arte', versao: 1, largura: W, altura: H, fundo: list[0].fundo || { cor: '#ffffff' }, camadas: list[0].camadas }
+    : { formato: 'zapfuse-arte', versao: 2, largura: W, altura: H, paginas: list.map((p) => ({ fundo: p.fundo || { cor: '#ffffff' }, camadas: p.camadas })) });
 
-  // Põe a arte inteira num canvas do Fabric (o tamanho de exibição fica com quem chama).
-  async function load(c, doc, o = {}) {
-    doc = check(doc);
+  // Põe uma página da arte num canvas do Fabric (o tamanho de exibição fica com quem chama).
+  async function load(c, doc, o = {}, i = 0) {
+    doc = page(check(doc), i);
     const objs = [];
     for (const l of doc.camadas) objs.push(await make(l, o));
     c.zfLoading = true;
@@ -259,14 +267,14 @@
   }
   const save = (c) => ({ formato: 'zapfuse-arte', versao: 1, largura: c.zfW, altura: c.zfH, fundo: c.zfFundo || { cor: '#ffffff' }, camadas: c.getObjects().map(toLayer) });
 
-  // Desenha a arte no tamanho real e devolve "data:image/png;base64,..." (ou jpeg). Usado no export e no servidor.
+  // Desenha uma página (o.pagina, padrão a 1ª) no tamanho real (ou × o.escala) e devolve "data:image/png;base64,..." (ou jpeg).
   async function render(doc, o = {}, format = 'png', quality = 0.92) {
-    doc = check(doc);
+    doc = page(check(doc), n(o.pagina));
     const sc = new F.StaticCanvas(null, { width: Math.round(doc.largura), height: Math.round(doc.altura), enableRetinaScaling: false });
     await load(sc, doc, o);
     if (format === 'jpeg' && !doc.fundo?.cor && !doc.fundo?.degrade && !doc.fundo?.imagem) sc.backgroundColor = '#ffffff';
     sc.renderAll();
-    const url = sc.toDataURL({ format, quality, multiplier: 1 });
+    const url = sc.toDataURL({ format, quality, multiplier: Math.min(1, Math.max(0.05, n(o.escala, 1))) });
     sc.dispose();
     return url;
   }
@@ -274,5 +282,5 @@
   // Referência de mídia no navegador: "midia:12" ou "#12" vira o endereço do arquivo na biblioteca.
   const mediaUrl = (src) => { const m = String(src).match(/^(?:midia:|#)(\d+)$/); return m ? `/api/media/${m[1]}/file` : src; };
 
-  window.Arte = { load, save, render, make, toLayer, setFill, setFundo, gradient, points, applyMask, applyFilters, lock, loadFont, check, mediaUrl, place, SYSTEM, POLY, MASKS };
+  window.Arte = { load, save, render, make, toLayer, setFill, setFundo, gradient, points, applyMask, applyFilters, lock, loadFont, check, pages, page, join, mediaUrl, place, SYSTEM, POLY, MASKS };
 })();

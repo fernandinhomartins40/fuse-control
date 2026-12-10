@@ -2895,9 +2895,15 @@ async function loadStudio(arg) {
   else { st.chats = []; renderSessions(); openChat(null); }
   await loadFontLists();
   renderBrandKit();
-  loadArtes();
+  await loadArtes();
   edFit();
   edRefresh();
+  const want = /^arte-(\d+)$/.exec(arg || '')?.[1]; // link do MCP: /#estudio/arte-12
+  if (want) {
+    const a = await api('/api/studio/artes/' + want).catch((err) => toast(err.message, true));
+    if (a && a.marca !== st.brandId) { $('st-brand').value = a.marca; $('st-brand').onchange(); }
+    if (a) openArte(a.id);
+  }
 }
 $('st-brand').onchange = () => {
   st.brandId = Number($('st-brand').value);
@@ -3030,6 +3036,7 @@ async function pollChat(first = false) {
   renderPieces();
   // Peça nova aparece no palco na hora. Ao abrir a conversa, só se o editor estiver vazio.
   const fresh = r.messages.filter((m) => m.role === 'assistant').flatMap((m) => m.media);
+  if (fresh.length) await loadArtes(); // arte em camadas feita pelo agente: abre no editor, camada por camada
   if (fresh.length && (!first || (!cv.getObjects().length && !cv.zfFundo.imagem))) showPiece(fresh[fresh.length - 1]);
   if (r.chat.running && !$('view-estudio').hidden) st.poll = setTimeout(pollChat, 2000);
   if (finished || first) refreshChats();
@@ -3082,11 +3089,14 @@ const pieces = () => {
   const seen = new Set();
   return st.msgs.filter((m) => m.role === 'assistant').flatMap((m) => m.media).filter((m) => !seen.has(m.id) && seen.add(m.id));
 };
+// Faixa: arte editável (lápis), imagem chapada (foto) e vídeo (play). Arte feita pelo agente aparece uma vez só, como editável.
+const arteHtml = (a) => `<li><button type="button" data-arte="${a.id}" aria-current="${ed.arteId === a.id}" title="Arte editável: ${esc(a.nome)}" aria-label="Arte editável: ${esc(a.nome)}"><img src="${esc(a.midia.url)}" alt="" loading="lazy"><i class="fa-solid fa-pen sx-badge" aria-hidden="true"></i></button></li>`;
 function renderPieces() {
+  const isArte = (m) => st.artes.find((a) => a.midia?.id === m.id);
   const list = pieces();
   $('st-pieces').innerHTML = (list.length || st.artes.length)
-    ? list.map((m) => `<li><button type="button" data-piece="${m.id}" aria-current="${st.piece === m.id}" title="${esc(m.name)}">${m.kind === 'video' ? `<video src="${esc(m.url)}#t=0.5" muted preload="metadata"></video><i class="fa-solid fa-play" aria-hidden="true"></i>` : `<img src="${esc(m.url)}" alt="${esc(m.name)}" loading="lazy">`}</button></li>`).join('')
-      + st.artes.filter((a) => a.midia).map((a) => `<li><button type="button" data-arte="${a.id}" aria-current="${ed.arteId === a.id}" title="Editar: ${esc(a.nome)}" aria-label="Editar a arte ${esc(a.nome)}"><img src="${esc(a.midia.url)}" alt="" loading="lazy"><i class="fa-solid fa-pen sx-badge" aria-hidden="true"></i></button></li>`).join('')
+    ? list.map((m) => (isArte(m) ? arteHtml(isArte(m)) : `<li><button type="button" data-piece="${m.id}" aria-current="${st.piece === m.id}" title="${m.kind === 'video' ? 'Vídeo' : 'Imagem'}: ${esc(m.name)}" aria-label="${m.kind === 'video' ? 'Vídeo' : 'Imagem (não editável em camadas)'}: ${esc(m.name)}">${m.kind === 'video' ? `<video src="${esc(m.url)}#t=0.5" muted preload="metadata"></video><i class="fa-solid fa-play" aria-hidden="true"></i>` : `<img src="${esc(m.url)}" alt="" loading="lazy"><i class="fa-regular fa-image sx-badge img" aria-hidden="true"></i>`}</button></li>`)).join('')
+      + st.artes.filter((a) => a.midia && !list.some((m) => m.id === a.midia.id)).map(arteHtml).join('')
     : '<li class="sx-strip-empty">As artes e os vídeos que o agente criar aparecem aqui e no palco.</li>';
 }
 $('st-pieces').onclick = (e) => {
@@ -3385,7 +3395,7 @@ const F = window.fabric;
 const edCv = $('ed-canvas');
 const cv = new F.Canvas(edCv, { preserveObjectStacking: true, uniformScaling: true, backgroundColor: '#ffffff' });
 Object.assign(cv, { zfW: 1080, zfH: 1350, zfFundo: { cor: '#ffffff' } });
-const ed = { arteId: null, nome: '', undo: [], redo: [], last: JSON.stringify(Arte.save(cv)), clip: null, fonts: [], google: null };
+const ed = { arteId: null, nome: '', undo: [], redo: [], last: JSON.stringify(Arte.save(cv)), clip: null, fonts: [], google: null, pages: [{ fundo: { cor: '#ffffff' }, camadas: [] }], page: 0, thumbs: {} };
 const edShow = (on) => { cv.wrapperEl.style.display = on ? '' : 'none'; };
 const loadImg = (url) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('Não consegui abrir a imagem')); i.src = url; });
 const edOpts = () => ({ src: Arte.mediaUrl, fonts: Object.fromEntries(ed.fonts.map((f) => [f.family, f.url])) });
@@ -3417,9 +3427,14 @@ function edFit() {
 new ResizeObserver(() => edFit()).observe(document.querySelector('.sx-canvas'));
 
 // Desfazer/refazer: fotos do JSON da arte a cada mudança.
+// Carrossel: cada página fica em ed.pages; a página aberta vive no canvas. edDoc() junta tudo (1 página = versão 1).
+function edDoc() {
+  ed.pages[ed.page] = { fundo: cv.zfFundo, camadas: Arte.save(cv).camadas };
+  return Arte.join(cv.zfW, cv.zfH, ed.pages);
+}
 function edCommit() {
   if (cv.zfLoading) return;
-  const s = JSON.stringify(Arte.save(cv));
+  const s = JSON.stringify(edDoc());
   if (s === ed.last) return;
   if (ed.last) ed.undo.push(ed.last);
   if (ed.undo.length > 80) ed.undo.shift();
@@ -3438,15 +3453,46 @@ async function edHistory(from, to) {
   ed.last = from.pop();
   await edLoad(JSON.parse(ed.last), true);
 }
-async function edLoad(doc, keepHistory = false) {
-  try { await Arte.load(cv, doc, edOpts()); } catch (err) { toast(err.message, true); return false; }
+async function edLoad(doc, keepHistory = false, page = keepHistory ? ed.page : 0) {
+  try {
+    doc = Arte.check(JSON.parse(JSON.stringify(doc)));
+    page = Math.min(Math.max(0, page), Arte.pages(doc).length - 1);
+    await Arte.load(cv, doc, edOpts(), page);
+  } catch (err) { toast(err.message, true); return false; }
+  Object.assign(ed, { pages: Arte.pages(doc), page });
   edSizeSelect(cv.zfW, cv.zfH);
   edFit();
-  if (!keepHistory) Object.assign(ed, { undo: [], redo: [], last: JSON.stringify(Arte.save(cv)) });
+  if (!keepHistory) Object.assign(ed, { undo: [], redo: [], last: JSON.stringify(edDoc()) });
   edRefresh();
   return true;
 }
-function edRefresh() { edLayers(); edPanel(); edBar(); }
+// ---- Páginas (carrossel): ir, nova, duplicar, mover e apagar ----
+function renderPages() {
+  const n = ed.pages.length;
+  $('ed-pages').innerHTML = ed.pages.map((_, i) => `<li><button type="button" data-go="${i}" aria-current="${i === ed.page}" aria-label="Página ${i + 1} de ${n}">${i + 1}</button></li>`).join('');
+  document.querySelector('[data-pg=left]').disabled = ed.page === 0;
+  document.querySelector('[data-pg=right]').disabled = ed.page === n - 1;
+  document.querySelector('[data-pg=del]').disabled = n === 1;
+  document.querySelector('[data-pg=add]').disabled = document.querySelector('[data-pg=dup]').disabled = n >= 20;
+}
+async function edPage(fn) {
+  clearTimeout(edTimer);
+  const doc = edDoc();
+  const at = fn(doc.paginas ? doc.paginas : (doc.paginas = [{ fundo: doc.fundo, camadas: doc.camadas }]));
+  await edLoad(Arte.join(doc.largura, doc.altura, doc.paginas), true, at);
+  edCommit();
+}
+document.querySelector('.sx-pages').onclick = (e) => {
+  const go = e.target.closest('[data-go]');
+  const k = e.target.closest('[data-pg]')?.dataset.pg;
+  const i = ed.page;
+  if (go) return Number(go.dataset.go) !== i && edPage(() => Number(go.dataset.go));
+  if (k === 'add') edPage((p) => (p.splice(i + 1, 0, { fundo: { ...p[i].fundo }, camadas: [] }), i + 1));
+  if (k === 'dup') edPage((p) => (p.splice(i + 1, 0, JSON.parse(JSON.stringify(p[i]))), i + 1));
+  if (k === 'left' || k === 'right') edPage((p) => { const j = k === 'left' ? i - 1 : i + 1; [p[i], p[j]] = [p[j], p[i]]; return j; });
+  if (k === 'del') confirmBox('Apagar página', `A página ${i + 1} sai da arte. Dá para desfazer com Ctrl+Z.`, 'Apagar').then((ok) => ok && edPage((p) => (p.splice(i, 1), Math.min(i, p.length - 1))));
+};
+function edRefresh() { edLayers(); edPanel(); edBar(); renderPages(); }
 function edBar() {
   const has = cv.getActiveObjects().length > 0;
   document.querySelectorAll('.sx-toolbar [data-sel]').forEach((b) => (b.disabled = !has));
@@ -4018,6 +4064,36 @@ document.querySelector('.sx-shapes').onclick = (e) => {
   edAdd({ tipo: t, x: (cv.zfW - s) / 2, y: (cv.zfH - h) / 2, largura: s, altura: h, cor: t === 'linha' ? '#1c1f3d' : '#4b44b8', ...(t === 'retangulo' ? { cantos: 24 } : {}) });
 };
 
+// ---- Modelos prontos (public/modelos), já com as cores, fontes e logo da marca; miniaturas desenhadas aqui ----
+async function openModels() {
+  if (!st.brandId) return toast('Crie uma marca primeiro', true);
+  $('models-list').innerHTML = '<li class="empty-line">Carregando…</li>';
+  $('dlg-models').showModal();
+  let list;
+  try { list = (await api('/api/studio/modelos?marca=' + st.brandId)).modelos; } catch (err) { $('dlg-models').close(); return toast(err.message, true); }
+  st.modelos = list;
+  $('models-list').innerHTML = list.map((m, i) => `<li><button type="button" data-model="${i}"><span class="thumb" data-thumb="${i}" style="aspect-ratio:${m.largura}/${m.altura}"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i></span><b>${esc(m.nome)}</b><small>${esc(m.descricao)}${m.paginas > 1 ? ` (${m.paginas} páginas)` : ''}</small></button></li>`).join('');
+  $('models-list').querySelector('button')?.focus();
+  for (const [i, m] of list.entries()) {
+    const k = `${st.brandId}:${m.id}:${JSON.stringify(m.arte).length}`;
+    try { ed.thumbs[k] ||= await Arte.render(m.arte, { ...edOpts(), escala: 0.3 }, 'jpeg', 0.85); } catch { continue; }
+    const el = $('models-list').querySelector(`[data-thumb="${i}"]`);
+    if (!el || st.modelos !== list) return;
+    el.innerHTML = `<img src="${ed.thumbs[k]}" alt="">`;
+  }
+}
+$('ed-models').onclick = openModels;
+$('models-close').onclick = () => $('dlg-models').close();
+$('models-list').onclick = async (e) => {
+  const m = st.modelos?.[Number(e.target.closest('[data-model]')?.dataset.model)];
+  if (!m) return;
+  $('dlg-models').close();
+  if ((cv.getObjects().length || cv.zfFundo.imagem || ed.pages.length > 1) && !(await confirmBox('Usar modelo', 'A arte aberta sai do editor. O que já foi salvo continua em Mídias.', 'Usar modelo'))) return;
+  closePlayer();
+  Object.assign(ed, { arteId: null, nome: m.nome });
+  if (await edLoad(m.arte)) { st.piece = null; renderPieces(); toast(`Modelo "${m.nome}" aberto: troque os textos e salve.`); }
+};
+
 // ---- Formato: trocar adapta a arte (posições proporcionais, tamanhos pela menor escala) ----
 function edSizeSelect(w, h) {
   const v = `${w}x${h}`;
@@ -4025,7 +4101,7 @@ function edSizeSelect(w, h) {
   $('ed-size').value = v;
 }
 async function edResize(w, h) {
-  const doc = Arte.save(cv);
+  const doc = edDoc();
   const sx = w / doc.largura;
   const sy = h / doc.altura;
   const s = Math.min(sx, sy);
@@ -4040,7 +4116,7 @@ async function edResize(w, h) {
     l.x = cx * sx - l.largura / 2;
     l.y = l.altura ? cy * sy - l.altura / 2 : l.y * sy;
   };
-  doc.camadas.forEach(fit);
+  Arte.pages(doc).forEach((p) => p.camadas.forEach(fit));
   Object.assign(doc, { largura: w, altura: h });
   await edLoad(doc, true);
   edSoon();
@@ -4070,7 +4146,7 @@ $('ed-save').onclick = async () => {
   try {
     clearTimeout(edTimer);
     edCommit();
-    const body = { nome, arte: Arte.save(cv) };
+    const body = { nome, arte: edDoc() };
     const a = ed.arteId ? await send('/api/studio/artes/' + ed.arteId, 'PUT', body) : await send('/api/studio/artes', 'POST', { ...body, marca: st.brandId });
     Object.assign(ed, { arteId: a.id, nome: a.nome });
     toast(`Arte salva em Mídias, pasta "${curBrand().folder}". Para editar de novo, clique nela na faixa embaixo da arte.`);
@@ -4080,17 +4156,18 @@ $('ed-save').onclick = async () => {
 async function edDownload(fmt, btn) {
   btn.disabled = true;
   try {
-    let blob;
-    if (fmt === 'pdf') {
-      const r = await fetch('/api/studio/render', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ arte: Arte.save(cv), formato: 'pdf' }) });
+    const doc = edDoc();
+    const get = (blob, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+    if (fmt === 'pdf') { // o PDF leva todas as páginas
+      const r = await fetch('/api/studio/render', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ arte: doc, formato: 'pdf' }) });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Não consegui gerar o PDF');
-      blob = await r.blob();
-    } else blob = await (await fetch(await Arte.render(Arte.save(cv), edOpts(), fmt === 'jpg' ? 'jpeg' : 'png'))).blob();
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${fileName()}.${fmt}`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      return get(await r.blob(), `${fileName()}.pdf`);
+    }
+    const n = Arte.pages(doc).length; // carrossel: um arquivo por página, numerados
+    for (let i = 0; i < n; i++) {
+      get(await (await fetch(await Arte.render(doc, { ...edOpts(), pagina: i }, fmt === 'jpg' ? 'jpeg' : 'png'))).blob(), `${fileName()}${n > 1 ? `-${String(i + 1).padStart(2, '0')}` : ''}.${fmt}`);
+      if (n > 1) await new Promise((r) => setTimeout(r, 300));
+    }
   } catch (err) { toast(err.message, true); } finally { btn.disabled = false; }
 }
 document.querySelector('.sx-foot').addEventListener('click', (e) => { const b = e.target.closest('[data-dl]'); if (b) edDownload(b.dataset.dl, b); });

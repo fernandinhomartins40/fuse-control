@@ -756,10 +756,12 @@ const ARTE_TYPES = { png: 'image/png', jpg: 'image/jpeg', pdf: 'application/pdf'
 async function sendArte(req, res, doc, name) {
   const asked = String(req.query.formato || req.body?.formato || 'png').toLowerCase();
   const f = ARTE_TYPES[asked] ? asked : 'png';
-  const buf = await arte.render(req.user.id, doc, f);
-  const file = `${String(name || 'arte').replace(/[^\p{L}\p{N} _-]+/gu, '').trim() || 'arte'}.${f}`;
+  const pg = Number(req.query.pagina || req.body?.pagina) || 0; // carrossel: página do png/jpg (1 = primeira); o pdf leva todas
+  const buf = await arte.render(req.user.id, doc, f, { pagina: pg ? pg - 1 : 0 });
+  const file = `${String(name || 'arte').replace(/[^\p{L}\p{N} _-]+/gu, '').trim() || 'arte'}${pg && f !== 'pdf' ? `-${String(pg).padStart(2, '0')}` : ''}.${f}`;
   res.type(ARTE_TYPES[f]).set('Content-Disposition', `attachment; filename="arte.${f}"; filename*=UTF-8''${encodeURIComponent(file)}`).send(buf);
 }
+app.get('/api/studio/modelos', studioRoute((req) => ({ modelos: arte.modelos(req.user.id, req.query.marca) })));
 app.get('/api/studio/artes', studioRoute((req) => ({ artes: arte.list(req.user.id, req.query.marca || req.query.brand) })));
 app.get('/api/studio/artes/:id', studioRoute((req) => arte.get(req.user.id, req.params.id)));
 app.post('/api/studio/artes', wrap(async (req, res) => res.json(await arte.save(req.user.id, { brand: req.body?.marca ?? req.body?.brand, nome: req.body?.nome, arte: req.body?.arte }))));

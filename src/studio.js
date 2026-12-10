@@ -425,7 +425,7 @@ function removeAsset(uid, brandId, mediaId) {
 // Guia da marca lido pelos agentes (AGENTS.md no Codex, CLAUDE.md no Claude Code). Também vai para o MCP.
 function guideText(uid, b, files = null) {
   const list = assets(uid, b.id);
-  const line = (m, i) => `- ${files ? `marca/${files[i]}` : `#${m.id} ${m.name}`} — ${ROLES[m.role] || m.role}${m.note ? `: ${m.note}` : ''}`;
+  const line = (m, i) => `- ${files ? `marca/${files[i]} (midia:${m.id})` : `#${m.id} ${m.name}`} — ${ROLES[m.role] || m.role}${m.note ? `: ${m.note}` : ''}`;
   return `# Marca: ${b.name}
 
 ${b.about || '(sem descrição)'}
@@ -444,20 +444,23 @@ ${list.map(line).join('\n') || '(vazio)'}
 
 ## Como trabalhar
 - Responda sempre em português do Brasil, de forma curta. Você está no Estúdio do ZapFuse criando campanhas publicitárias desta marca.
-- O LOGO É SAGRADO: nunca invente, redesenhe, recolora ou distorça o logo. Passe o arquivo do logo (marca/) como referência em
-  toda geração e confira o resultado: se o logo saiu diferente, gere de novo pedindo fidelidade total ao arquivo.
-  Só como último recurso aplique o arquivo original por cima (python3 com Pillow), respeitando margem e proporção.
+- O LOGO É SAGRADO: nunca invente, redesenhe, recolora ou distorça o logo. Nas artes ele entra como camada com o arquivo
+  ORIGINAL do acervo ("src": "midia:<id>"), nunca gerado.
 - Divisão de papéis: o Codex faz as imagens e artes; o Claude Code faz os vídeos.
-- Imagens: a arte INTEIRA sai da geração de imagens do Codex ($imagegen), com as imagens do acervo como referência (cores, estilo,
-  produto, telas reais). Nada de montar arte em HTML. No Claude Code, chame o Codex pelo terminal, com o pedido pela entrada padrão:
-  \`echo '$imagegen <pedido detalhado>' | codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -i marca/ARQUIVO.png -\`
-  e copie a imagem gerada (em $CODEX_HOME/generated_images/) para saida/. Texto em português dentro da imagem pode sair errado: confira.
-- Antes de criar, veja as peças da marca que já existem em Mídias (pasta "${folderOf(b)}") para manter o padrão.
+- ARTES SÃO EM CAMADAS, EDITÁVEIS (skill "arte-em-camadas"): o $imagegen gera SÓ o fundo/cena e os elementos, sem nenhum texto
+  nem logo; os textos de verdade, o logo original e as formas são montados no formato zapfuse-arte e salvos com criar_arte
+  (MCP). Depois confira o PNG renderizado e corrija com editar_arte. A arte abre sozinha no editor do Estúdio.
+  Imagem chapada (tudo numa imagem só, texto dentro) só se o usuário pedir assim; aí salve o PNG em saida/.
+- No Claude Code, imagem gerada vem do Codex pelo terminal, com o pedido pela entrada padrão:
+  \`echo '$imagegen <pedido detalhado, sem texto>' | codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -i marca/ARQUIVO.png -\`
+  e a imagem gerada fica em $CODEX_HOME/generated_images/ (copie para camadas/ e use "arquivo:camadas/NOME.png" na arte).
+- Antes de criar, veja as peças da marca que já existem em Mídias (pasta "${folderOf(b)}") e as artes (listar_artes) para manter o padrão.
 - Vídeos (só no Claude Code): use a skill "video-anuncio" (pasta video/: Remotion, narração, legendas e trilha). Renderize em video/out/ e só copie o MP4 pronto para saida/.
 - Todo vídeo segue as regras de roteiro da skill: começa pelo conflito (não pelo contexto), título forte na tela desde o 1º segundo, gancho amplo e depois exemplos específicos, edição orgânica (sem efeito o tempo todo) e chamada para ação no fim.
 - Formatos: feed 1080x1350 (4:5), quadrado 1080x1080, story/reels 1080x1920 (9:16). Deixe 250 px livres em cima e embaixo nos stories.
-- Salve toda peça final em saida/ (PNG, JPG ou MP4, nome claro, ex.: saida/natal-feed-01.png). Ela aparece na hora no Estúdio
-  e vai para Mídias, pasta "${folderOf(b)}". Anexos que o usuário mandou ficam em anexos/.
+- Vídeos e imagens chapadas prontos vão para saida/ (nome claro, ex.: saida/natal-reels-01.mp4): aparecem na hora no Estúdio
+  e vão para Mídias, pasta "${folderOf(b)}". Artes em camadas não: criar_arte já salva e mostra. Imagens de trabalho
+  (fundos, elementos) ficam em camadas/. Anexos que o usuário mandou ficam em anexos/.
 - Você tem o MCP "zapfuse" (o app inteiro): métricas (melhores_conteudos), mídias, agendamentos no Instagram/Facebook/WhatsApp,
   campanhas e contatos. Antes de criar, olhe melhores_conteudos para saber o que engaja. Só agende ou publique quando o usuário pedir.
 `;
@@ -469,10 +472,12 @@ const ENGINE_GUIDE = {
 ## Você é o Claude Code: você faz os vídeos
 - Vídeo, reels, story animado ou motion: skill "video-anuncio". Antes do roteiro, pesquise na internet (WebSearch e WebFetch)
   referências e tendências do tema e do formato, e cite as fontes (links) no resumo final.
-- Precisa de imagem para uma cena? Peça ao Codex pelo terminal, como em "Imagens" acima, sem texto na imagem.
+- Precisa de imagem para uma cena? Peça ao Codex pelo terminal, como acima, sem texto na imagem.
+- Pediram uma arte estática? Monte em camadas com a skill "arte-em-camadas" (criar_arte), igual ao Codex.
 `,
   codex: `
 ## Você é o Codex: você faz as imagens e artes
+- Toda arte segue a skill "arte-em-camadas": fundo e elementos com $imagegen (sem texto), textos e logo como camadas, criar_arte, conferir.
 - Se pedirem vídeo, reels animado, motion ou narração, não faça: responda curto que os vídeos são feitos pelo Claude Code
   e que basta trocar para "Claude Code" no topo do painel do agente e mandar o pedido de novo.
 `,
@@ -502,11 +507,56 @@ function prepareVideoKit(uid, dir) {
   fs.rmSync(path.join(codexHome(uid), 'skills', 'video-anuncio'), { recursive: true, force: true }); // o Codex não faz mais vídeo
 }
 
+// Skill das artes em camadas (docs/skills): os dois agentes ganham, com o formato completo ao lado (formato.md).
+const DOCS = path.join(__dirname, '..', 'docs');
+function prepareArtSkill(uid) {
+  const skill = fs.readFileSync(path.join(DOCS, 'skills', 'arte-em-camadas', 'SKILL.md'));
+  const format = fs.readFileSync(path.join(DOCS, 'arte-em-camadas.md'));
+  for (const base of [claudeDir(uid), codexHome(uid)]) {
+    const d = mk(path.join(base, 'skills', 'arte-em-camadas'));
+    fs.writeFileSync(path.join(d, 'SKILL.md'), skill);
+    fs.writeFileSync(path.join(d, 'formato.md'), format);
+  }
+}
+
+// Imagem que o agente gerou (pasta da marca ou imagens do Codex) -> Mídias, para usar na arte. Caminho fora dessas
+// pastas é recusado. marca/<papel>-<id>.png é o próprio acervo: devolve a mídia original (o logo nunca é copiado).
+const known = new Map(); // uid -> Map(sha1 -> { id, camada }): a mesma imagem não entra duas vezes em Mídias
+const knownOf = (uid) => known.get(uid) || known.set(uid, new Map()).get(uid);
+function workFile(uid, brandId, ref) {
+  const b = brand(uid, brandId);
+  const dir = workDir(uid, b.id);
+  const rel = String(ref || '').replace(/^arquivo:/, '').trim();
+  const asset = rel.replace(/\\/g, '/').match(/^(?:\.\/)?marca\/[a-z]+-(\d+)\.\w+$/);
+  if (asset && assets(uid, b.id).some((m) => m.id === Number(asset[1]))) return media.get(uid, Number(asset[1]));
+  let full;
+  try { full = fs.realpathSync(path.resolve(dir, rel)); } catch { throw new Error(`Arquivo não encontrado: "${rel.slice(0, 120)}"`); }
+  const inside = (root) => { try { const r = fs.realpathSync(root); return full.startsWith(r + path.sep); } catch { return false; } };
+  if (!inside(dir) && !inside(path.join(codexHome(uid), 'generated_images'))) throw new Error('Use arquivos da pasta da marca ou das imagens geradas pelo Codex');
+  if (media.typeOf(full)?.[0] !== 'image') throw new Error(`"${path.basename(full)}" não é imagem (PNG, JPG ou WEBP)`);
+  if (fs.statSync(full).size > 25 * 1024 * 1024) throw new Error(`"${path.basename(full)}" passa de 25 MB`);
+  const buf = fs.readFileSync(full);
+  const h = crypto.createHash('sha1').update(buf).digest('hex');
+  const seen = knownOf(uid).get(h);
+  if (seen && media.get(uid, seen.id)) { seen.camada = true; return media.get(uid, seen.id); }
+  const m = media.addBuffer(uid, path.basename(full).replace(/^(exec-|ig_)/, `${b.name}-`), buf);
+  media.move(uid, [m.id], folderOf(b));
+  knownOf(uid).set(h, { id: m.id, camada: true });
+  return media.get(uid, m.id);
+}
+// Peça feita pelo MCP (ex.: arte em camadas) aparece na conversa que está trabalhando nesta marca.
+function notePiece(uid, brandId, text, mediaIds) {
+  const run = [...running.values()].filter((r) => r.uid === uid && r.c.brand_id === Number(brandId)).pop();
+  if (run) run.msg('assistant', text, mediaIds);
+  return !!run;
+}
+
 // Copia o acervo para marca/ (com nomes legíveis) e escreve os guias. Devolve os caminhos do acervo.
 function prepareWorkspace(uid, b) {
   const dir = workDir(uid, b.id);
   const mdir = mk(path.join(dir, 'marca'));
   mk(path.join(dir, 'saida'));
+  mk(path.join(dir, 'camadas'));
   const list = assets(uid, b.id);
   const files = list.map((m) => `${m.role}-${m.id}${path.extname(m.name).toLowerCase() || '.png'}`);
   for (const f of fs.readdirSync(mdir)) if (!files.includes(f)) fs.rmSync(path.join(mdir, f), { force: true });
@@ -518,6 +568,7 @@ function prepareWorkspace(uid, b) {
   fs.writeFileSync(path.join(dir, 'AGENTS.md'), guide + ENGINE_GUIDE.codex);
   fs.writeFileSync(path.join(dir, 'CLAUDE.md'), guide + ENGINE_GUIDE.claude);
   try { prepareVideoKit(uid, dir); } catch (err) { console.error('[estúdio] kit de vídeo', err.message); }
+  try { prepareArtSkill(uid); } catch (err) { console.error('[estúdio] skill de arte', err.message); }
   return { dir, refs: files.map((f) => path.join(mdir, f)), logos: list.filter((m) => m.role === 'logo' || m.role === 'identidade').map((m) => path.join(mdir, files[list.indexOf(m)])) };
 }
 
@@ -615,10 +666,11 @@ function importOutputs(uid, b, files, seen = new Set()) { // seen: a mesma image
     try {
       const buf = fs.readFileSync(f);
       const h = crypto.createHash('sha1').update(buf).digest('hex');
-      if (seen.has(h)) continue;
+      if (seen.has(h) || knownOf(uid).get(h)?.camada) continue; // já entrou (ou já virou camada de uma arte)
       seen.add(h);
       const m = media.addBuffer(uid, path.basename(f).replace(/^(exec-|ig_)/, `${b.name}-`), buf);
       media.move(uid, [m.id], folderOf(b));
+      knownOf(uid).set(h, { id: m.id, camada: false });
       ids.push(m.id);
     } catch (err) { console.error('[estúdio] não importou', path.basename(f), err.message); }
   }
@@ -748,5 +800,5 @@ module.exports = {
   ROLES, ENGINES, isOwner, credsOut, claudeLoginStart, claudeLoginCode, claudeLogout, codexLogin, codexLoginStatus, codexLogout,
   usage, claudeLimits, codexLimits, models, AGENT_KEY_NAME, voiceOut, setVoice,
   brands, brand, brandOut, saveBrand, removeBrand, addAssets, removeAsset, guideText,
-  chats, createChat, setChatModel, removeChat, messages, sendMessage, stop,
+  chats, createChat, setChatModel, removeChat, messages, sendMessage, stop, workFile, notePiece, prepareArtSkill,
 };

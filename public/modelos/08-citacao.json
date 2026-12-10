@@ -1,0 +1,13 @@
+{
+  "modelo": { "id": "citacao", "nome": "Citação", "tipo": "citacao", "descricao": "Frase de impacto centralizada, com moldura, autor e logo (quadrado)." },
+  "formato": "zapfuse-arte", "versao": 1, "largura": 1080, "altura": 1080,
+  "fundo": { "cor": "$claro" },
+  "camadas": [
+    { "tipo": "retangulo", "nome": "Moldura", "x": 50, "y": 50, "largura": 980, "altura": 980, "cor": "rgba(0,0,0,0)", "borda": { "cor": "$primaria", "espessura": 4 } },
+    { "tipo": "texto", "nome": "Aspas", "texto": "“", "x": 0, "y": 120, "largura": 1080, "fonte": "Playfair Display", "tamanho": 260, "peso": 700, "entrelinhas": 0.8, "alinhamento": "centro", "cor": "$primaria" },
+    { "tipo": "texto", "nome": "Citação", "texto": "A disciplina é a ponte entre metas e conquistas.", "x": 140, "y": 360, "largura": 800, "fonte": "Playfair Display", "tamanho": 72, "peso": 600, "italico": true, "entrelinhas": 1.2, "alinhamento": "centro", "cor": "$escuro" },
+    { "tipo": "linha", "nome": "Divisor", "x": 490, "y": 700, "largura": 100, "altura": 6, "cor": "$primaria" },
+    { "tipo": "texto", "nome": "Autor", "texto": "JIM ROHN", "x": 140, "y": 740, "largura": 800, "fonte": "$fonte_texto", "tamanho": 34, "peso": 700, "espacamento": 200, "alinhamento": "centro", "cor": "$escuro" },
+    { "tipo": "imagem", "nome": "Logo", "src": "$logo", "x": 470, "y": 860, "largura": 140 }
+  ]
+}

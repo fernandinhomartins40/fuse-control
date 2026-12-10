@@ -1,0 +1,20 @@
+{
+  "modelo": { "id": "lancamento", "nome": "Lançamento", "tipo": "lancamento", "descricao": "Novidade com brilho central, selo NOVO, nome grande e botão." },
+  "formato": "zapfuse-arte", "versao": 1, "largura": 1080, "altura": 1350,
+  "fundo": { "cor": "$escuro" },
+  "camadas": [
+    { "tipo": "elipse", "nome": "Brilho", "x": 40, "y": 180, "largura": 1000, "altura": 1000, "cor": { "tipo": "radial", "cores": [ { "pos": 0, "cor": "$primaria@75" }, { "pos": 1, "cor": "$primaria@0" } ] } },
+    { "tipo": "elipse", "nome": "Anel", "x": 160, "y": 300, "largura": 760, "altura": 760, "cor": "rgba(0,0,0,0)", "borda": { "cor": "$secundaria@25", "espessura": 3 } },
+    { "tipo": "imagem", "nome": "Logo", "src": "$logo", "x": 80, "y": 80, "largura": 200 },
+    { "tipo": "grupo", "nome": "Selo novo", "camadas": [
+      { "tipo": "selo", "nome": "Selo forma", "x": 780, "y": 100, "largura": 210, "altura": 210, "pontas": 20, "cor": "$secundaria", "angulo": -12 },
+      { "tipo": "texto", "nome": "Selo texto", "texto": "NOVO", "x": 780, "y": 176, "largura": 210, "fonte": "$fonte_titulo", "tamanho": 50, "peso": 900, "alinhamento": "centro", "cor": "$sobre_secundaria", "angulo": -12 }
+    ] },
+    { "tipo": "texto", "nome": "Chamada", "texto": "CHEGOU", "x": 80, "y": 470, "largura": 920, "fonte": "$fonte_texto", "tamanho": 36, "peso": 700, "espacamento": 400, "alinhamento": "centro", "cor": "$secundaria" },
+    { "tipo": "texto", "nome": "Título", "texto": "Simulados com IA", "x": 60, "y": 530, "largura": 960, "fonte": "$fonte_titulo", "tamanho": 140, "peso": 900, "entrelinhas": 0.95, "alinhamento": "centro", "cor": "#FFFFFF", "sombra": { "cor": "rgba(0,0,0,0.35)", "desfoque": 30, "x": 0, "y": 8 } },
+    { "tipo": "texto", "nome": "Apoio", "texto": "Correção na hora e plano de estudo que se ajusta a você.", "x": 140, "y": 850, "largura": 800, "fonte": "$fonte_texto", "tamanho": 42, "entrelinhas": 1.3, "alinhamento": "centro", "cor": "#FFFFFF", "opacidade": 0.85 },
+    { "tipo": "retangulo", "nome": "Botão", "x": 290, "y": 1060, "largura": 500, "altura": 120, "cantos": 60, "cor": "#FFFFFF" },
+    { "tipo": "texto", "nome": "Texto do botão", "texto": "Conheça agora", "x": 290, "y": 1091, "largura": 500, "fonte": "$fonte_titulo", "tamanho": 50, "peso": 800, "alinhamento": "centro", "cor": "$escuro" },
+    { "tipo": "texto", "nome": "Rodapé", "texto": "Disponível para Android e iPhone", "x": 80, "y": 1230, "largura": 920, "fonte": "$fonte_texto", "tamanho": 30, "alinhamento": "centro", "cor": "#FFFFFF", "opacidade": 0.6 }
+  ]
+}

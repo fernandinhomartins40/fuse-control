@@ -127,13 +127,19 @@ async function checkAllDomains(db, apps) {
   db.transaction(() => results.forEach((r) => up.run(r)))();
 }
 
-// Validade do registro via RDAP público (rdap.org encaminha ao registro.br, Verisign etc.). 404 = não registrado.
+// Validade do registro via RDAP, direto no servidor de cada extensão (lista oficial da IANA).
+// O agregador rdap.org bloqueia IPs de servidor. 404 = não registrado.
 async function checkRegistrations(db, apps) {
+  const boot = await (await fetch('https://data.iana.org/rdap/dns.json', { signal: AbortSignal.timeout(20_000) })).json();
+  const servers = {};
+  for (const [tlds, urls] of boot.services) for (const t of tlds) servers[t] = urls[0].replace(/\/?$/, '/');
   const up = db.prepare(`INSERT INTO registrations (name, at, registered, expires) VALUES (@name, @at, @registered, @expires)
     ON CONFLICT(name) DO UPDATE SET at=@at, registered=@registered, expires=@expires`);
   for (const name of new Set(apps.flatMap((a) => a.domains.map(registrable)))) {
+    const base = servers[name.split('.').at(-1)];
+    if (!base) continue;
     try {
-      const res = await fetch(`https://rdap.org/domain/${name}`, { signal: AbortSignal.timeout(20_000), headers: { Accept: 'application/rdap+json' } });
+      const res = await fetch(`${base}domain/${name}`, { signal: AbortSignal.timeout(20_000), headers: { Accept: 'application/rdap+json' } });
       if (res.status === 404) { up.run({ name, at: Date.now(), registered: 0, expires: null }); continue; }
       if (!res.ok) continue;
       const exp = (await res.json()).events?.find((e) => e.eventAction === 'expiration')?.eventDate;

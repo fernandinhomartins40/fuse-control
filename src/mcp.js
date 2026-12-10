@@ -91,6 +91,7 @@ const TOOLS = [
   { name: 'apagar_marca', description: 'Apaga a marca com as conversas do Estúdio. As imagens continuam em Mídias.', inputSchema: obj({ marca: str('Nome ou id') }, ['marca']) },
   { name: 'estudio_entrar', description: 'Conecta as contas dos agentes do Estúdio (sem chave de API). codex: devolve um link e um código; o usuário abre o link, entra no ChatGPT e digita o código (a conta precisa da "autorização por código de dispositivo" ligada em ChatGPT > Configurações > Segurança); confira com uso_agentes. claude: sem codigo devolve um link; o usuário abre, autoriza e recebe um código; chame de novo com codigo.', inputSchema: obj({ agente: { type: 'string', enum: ['claude', 'codex'] }, codigo: str('Só claude: o código que a página do Claude mostrou') }, ['agente']) },
   { name: 'estudio_sair', description: 'Desconecta a conta do Claude Code ou do Codex do Estúdio.', inputSchema: obj({ agente: { type: 'string', enum: ['claude', 'codex'] } }, ['agente']) },
+  { name: 'estudio_voz', description: 'Voz da narração dos vídeos do Estúdio (feitos pelo Claude Code). Sem argumentos, mostra a configuração. motor: edge (grátis, padrão) ou elevenlabs (voz Matheus, mais natural; gasta créditos da conta ElevenLabs do usuário). chave: a API key da ElevenLabs (o usuário pega em elevenlabs.io > Developers > API Keys; nunca é devolvida). voz: id de outra voz da ElevenLabs ("" = Matheus).', inputSchema: obj({ motor: { type: 'string', enum: ['edge', 'elevenlabs'] }, chave: str('API key da ElevenLabs (opcional)'), apagar_chave: { type: 'boolean' }, voz: str('Id da voz na ElevenLabs ("" = Matheus)') }) },
   { name: 'estudio_modelos', description: 'Modelos que dá para escolher em cada agente do Estúdio ("" = padrão da conta).', inputSchema: obj({}) },
   { name: 'estudio_conversas', description: 'Conversas do Estúdio (de uma marca ou todas), com agente, modelo e se está trabalhando.', inputSchema: obj({ marca: str('Nome ou id (opcional)') }) },
   { name: 'estudio_pedir', description: 'Manda um pedido ao agente do Estúdio na VPS (cria peças, vídeos e campanhas com o acervo da marca). Sem conversa, abre uma nova. O agente trabalha sozinho: acompanhe com estudio_mensagens (as peças prontas vêm com id de mídia).', inputSchema: obj({ texto: str(), marca: str('Nome ou id (obrigatório para conversa nova)'), conversa: int('Id para continuar uma conversa'), agente: { type: 'string', enum: ['claude', 'codex'], description: 'Conversa nova: claude (planeja, escreve, faz vídeo e chama o Codex) ou codex (gera imagens). Padrão claude' }, modelo: str('Opcional; ver estudio_modelos'), midias: arr(str(), 'Imagens anexadas: nomes ou "#id"') }, ['texto']) },
@@ -386,6 +387,11 @@ async function callTool(user, name, a = {}) {
       return { link: r.url, codigo: r.code, proximo_passo: 'Peça ao usuário para abrir o link, entrar no ChatGPT e digitar o código. Se a página não pedir código, a conta precisa da "autorização por código de dispositivo" (ChatGPT > Configurações > Segurança). Depois confira com uso_agentes.' };
     }
     case 'estudio_sair': return a.agente === 'claude' ? studio.claudeLogout(uid) : studio.codexLogout(uid);
+    case 'estudio_voz': {
+      if (a.motor === undefined && a.chave === undefined && a.voz === undefined && !a.apagar_chave) { if (!studio.isOwner(uid)) throw new Error('Só a conta dona do ZapFuse usa o Estúdio'); return studio.voiceOut(uid); }
+      if (a.chave && user.keyName === studio.AGENT_KEY_NAME) throw new Error('A chave da ElevenLabs é cadastrada pelo usuário, não pelos agentes');
+      return studio.setVoice(uid, { motor: a.motor, chave: a.chave, apagarChave: a.apagar_chave, voz: a.voz });
+    }
     case 'estudio_modelos': return studio.models(uid);
     case 'estudio_conversas': return studio.chats(uid, a.marca ? findBrand(uid, a.marca).id : null).map(chatOut);
     case 'estudio_pedir': {

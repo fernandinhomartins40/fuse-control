@@ -1,6 +1,6 @@
 // Modelo de anúncio guiado por dados (props.json). Regras de motion do dono: mola (nunca linear), motion blur no que é rápido,
 // pullback e parallax nas imagens, mask reveal + split text nos títulos, transições variadas, grão e glow no que importa.
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AbsoluteFill, Audio, Img, Sequence, continueRender, delayRender, interpolate, spring, staticFile,
   useCurrentFrame, useVideoConfig,
@@ -12,6 +12,7 @@ import { wipe } from '@remotion/transitions/wipe';
 
 export const FORMATOS: Record<string, [number, number]> = { story: [1080, 1920], feed: [1080, 1350], quadrado: [1080, 1080] };
 
+export type Palavra = { t: string; i: number; f: number }; // palavra e início/fim em segundos (narrar.py)
 export type Cena = {
   titulo?: string;       // *palavra* = destaque (cor de destaque + glow)
   subtitulo?: string;
@@ -21,6 +22,7 @@ export type Cena = {
   fala?: string;         // áudio em public/ (preenchido pelo narrar.py)
   duracao?: number;      // segundos (preenchido pelo narrar.py; padrão 3)
   logoGrande?: boolean;  // cena de marca: logo grande no centro
+  palavras?: Palavra[];  // tempo de cada palavra da fala (preenchido pelo narrar.py): vira a legenda
 };
 export type PropsAnuncio = {
   formato: 'story' | 'feed' | 'quadrado';
@@ -29,6 +31,7 @@ export type PropsAnuncio = {
   logo?: string;         // arquivo ORIGINAL do logo em public/ (nunca redesenhado)
   trilha?: string;       // música em public/ (opcional)
   volumeTrilha?: number; // 0 a 1 (padrão 0.16; abaixa sozinho sob a voz)
+  legendas?: boolean;    // legenda palavra por palavra da narração (padrão: ligada; false desliga)
   cenas: Cena[];
 };
 
@@ -149,6 +152,47 @@ const Botao: React.FC<{ texto: string; cores: PropsAnuncio['cores']; fonte: stri
   );
 };
 
+// Legenda estilo reels: 2 a 4 palavras por vez, a palavra que está sendo falada em destaque.
+const grupos = (ps: Palavra[]) => {
+  const out: Palavra[][] = [];
+  let g: Palavra[] = [];
+  ps.forEach((p, k) => {
+    g.push(p);
+    const prox = ps[k + 1];
+    const cheio = g.length >= 4 || (g.length >= 2 && (/[,;:]$/.test(p.t) || (prox && prox.i - p.f > 0.35) || g.map((x) => x.t).join(' ').length > 14));
+    if (!prox || cheio || /[.!?]$/.test(p.t)) { out.push(g); g = []; }
+  });
+  return out;
+};
+
+const Legenda: React.FC<{ palavras: Palavra[]; cores: PropsAnuncio['cores']; fonte: string; base: number }> = ({ palavras, cores, fonte, base }) => {
+  const frame = useCurrentFrame();
+  const { fps, width } = useVideoConfig();
+  const gs = useMemo(() => grupos(palavras), [palavras]);
+  const t = frame / fps;
+  const k = gs.findIndex((g, j) => t >= g[0].i - 0.05 && t < Math.min(gs[j + 1]?.[0].i ?? Infinity, g[g.length - 1].f + 0.3));
+  if (k < 0) return null;
+  const g = gs[k];
+  const atual = g.filter((w) => w.i <= t + 0.03).pop();
+  const p = spring({ frame: frame - Math.round(g[0].i * fps), fps, config: { damping: 14, stiffness: 200, mass: 0.6 } });
+  const tamanho = Math.round(width * 0.074);
+  return (
+    <div style={{ position: 'absolute', left: 64, right: 64, bottom: base + 24, display: 'flex', flexWrap: 'wrap', justifyContent: 'center', columnGap: tamanho * 0.28, transform: `scale(${interpolate(p, [0, 1], [0.8, 1])})`, opacity: Math.min(1, p * 2) }}>
+      {g.map((w, j) => (
+        <span
+          key={j}
+          style={{
+            fontFamily: fonte, fontWeight: 900, fontSize: tamanho, lineHeight: 1.15, color: w === atual ? cores.destaque : '#ffffff',
+            WebkitTextStroke: `${Math.round(tamanho * 0.1)}px #000`, paintOrder: 'stroke fill', textShadow: '0 6px 18px rgba(0,0,0,.55)',
+          }}
+        >
+          {w.t}
+        </span>
+      ))}
+    </div>
+  );
+};
+
 const CenaView: React.FC<{ cena: Cena; props: PropsAnuncio; dur: number }> = ({ cena, props, dur }) => {
   const { width, height } = useVideoConfig();
   const fonte = props.fonte ? `"${props.fonte}", sans-serif` : 'sans-serif';
@@ -159,11 +203,13 @@ const CenaView: React.FC<{ cena: Cena; props: PropsAnuncio; dur: number }> = ({ 
   const ritmo = Math.max(3, Math.min(9, Math.floor((dur * 0.45) / nPal)));
   const sub = useMola(10 + nPal * ritmo);
   const logo = useMola(4, { damping: 12, stiffness: 150, mass: 0.8 });
+  const legenda = props.legendas !== false && !!cena.palavras?.length;
+  const faixa = legenda ? Math.round(width * 0.25) : 0; // espaço da legenda acima da área livre da base
   const tamanho = Math.round(width * (cena.logoGrande ? 0.075 : (cena.titulo || '').length > 40 ? 0.08 : 0.1));
   return (
     <AbsoluteFill>
       {cena.imagem ? <ImagemCena arquivo={cena.imagem} dur={dur} /> : <Fundo cores={props.cores} />}
-      <AbsoluteFill style={{ paddingTop: seguroTopo, paddingBottom: seguroBase, paddingLeft: 72, paddingRight: 72, alignItems: 'center', justifyContent: cena.imagem && !cena.logoGrande ? 'flex-end' : 'center', textAlign: 'center' }}>
+      <AbsoluteFill style={{ paddingTop: seguroTopo, paddingBottom: seguroBase + faixa, paddingLeft: 72, paddingRight: 72, alignItems: 'center', justifyContent: cena.imagem && !cena.logoGrande ? 'flex-end' : 'center', textAlign: 'center' }}>
         {cena.logoGrande && props.logo ? (
           <Img src={src(props.logo)} style={{ width: width * 0.5, maxHeight: height * 0.22, objectFit: 'contain', marginBottom: 56, transform: `scale(${interpolate(logo, [0, 1], [0.6, 1])})`, opacity: Math.min(1, logo * 2), filter: `drop-shadow(0 0 40px ${props.cores.destaque}55)` }} />
         ) : null}
@@ -178,6 +224,7 @@ const CenaView: React.FC<{ cena: Cena; props: PropsAnuncio; dur: number }> = ({ 
       {!cena.logoGrande && props.logo ? (
         <Img src={src(props.logo)} style={{ position: 'absolute', top: story ? 120 : 48, left: '50%', width: width * 0.2, maxHeight: 90, objectFit: 'contain', transform: `translateX(-50%) translateY(${(1 - logo) * -20}px)`, opacity: logo }} />
       ) : null}
+      {legenda ? <Legenda palavras={cena.palavras!} cores={props.cores} fonte={fonte} base={seguroBase} /> : null}
       {cena.fala ? <Audio src={src(cena.fala)} /> : null}
     </AbsoluteFill>
   );

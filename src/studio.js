@@ -54,6 +54,10 @@ sql.exec(`
 `);
 
 try { sql.exec('ALTER TABLE studio_chats ADD COLUMN model TEXT'); } catch { /* coluna já existe */ }
+// Voz dos vídeos: edge-tts (grátis) ou ElevenLabs com a chave do usuário (guardada como a chave do Velomail).
+for (const col of ['eleven_key', 'eleven_voice', 'voz_motor']) {
+  try { sql.exec(`ALTER TABLE studio_creds ADD COLUMN ${col} TEXT`); } catch { /* coluna já existe */ }
+}
 
 const ROLES = { logo: 'Logo', identidade: 'Identidade visual', produto: 'Produto / tela do app', referencia: 'Referência de estilo', pessoa: 'Pessoa / modelo' };
 const ENGINES = { claude: 'Claude Code', codex: 'Codex' };
@@ -95,7 +99,7 @@ const waitFor = async (fn, ms) => { const t = Date.now(); while (!fn() && Date.n
 
 async function credsOut(uid) {
   const owner = isOwner(uid);
-  const out = { owner, installed: { claude: onPath('claude'), codex: onPath('codex') }, claude: { ok: owner && claudeLogged(uid) }, codex: { ok: false } };
+  const out = { owner, installed: { claude: onPath('claude'), codex: onPath('codex') }, claude: { ok: owner && claudeLogged(uid) }, codex: { ok: false }, voz: owner ? voiceOut(uid) : null };
   if (owner && out.installed.codex) {
     try {
       const a = await (await codexServer(uid)).req('account/read', {});
@@ -336,6 +340,35 @@ function agentKey(uid) {
   return key;
 }
 
+// Voz dos vídeos. A chave nunca volta inteira para a tela nem vai para o guia: só entra no ambiente do Claude Code.
+const VOICE_MOTORS = { edge: 'Grátis (edge-tts)', elevenlabs: 'ElevenLabs' };
+function voiceOut(uid) {
+  const c = creds(uid);
+  return { motor: c.eleven_key && c.voz_motor !== 'edge' ? 'elevenlabs' : 'edge', temChave: !!c.eleven_key, chaveFim: c.eleven_key ? c.eleven_key.slice(-4) : '', vozId: c.eleven_voice || '' };
+}
+// motor: edge | elevenlabs; chave: nova chave ('' ou ausente mantém); apagarChave: true tira; voz: id da voz ('' = Matheus).
+function setVoice(uid, { motor, chave, apagarChave, voz } = {}) {
+  assertOwner(uid);
+  sql.prepare('INSERT OR IGNORE INTO studio_creds (user_id) VALUES (?)').run(uid);
+  const c = creds(uid);
+  const nova = String(chave ?? '').trim();
+  if (nova && !/^[\w-]{16,200}$/.test(nova)) throw new Error('A chave da ElevenLabs parece errada: copie de novo em elevenlabs.io > Developers > API Keys');
+  const key = apagarChave ? null : nova || c.eleven_key || null;
+  if (motor !== undefined && !VOICE_MOTORS[motor]) throw new Error('Voz: edge (grátis) ou elevenlabs');
+  if (motor === 'elevenlabs' && !key) throw new Error('Cadastre a chave da ElevenLabs para usar essa voz');
+  const vozId = voz === undefined ? c.eleven_voice : String(voz).trim().replace(/[^\w]/g, '').slice(0, 60) || null;
+  // Chave nova sem motor escolhido: passa a usar a ElevenLabs.
+  const m = motor ?? (nova ? 'elevenlabs' : c.voz_motor);
+  sql.prepare('UPDATE studio_creds SET eleven_key = ?, eleven_voice = ?, voz_motor = ? WHERE user_id = ?').run(key, vozId, m || null, uid);
+  return voiceOut(uid);
+}
+// Variáveis da voz para o processo do Claude Code (é ele quem faz os vídeos); a chave só vai se a ElevenLabs estiver escolhida.
+function voiceEnv(uid) {
+  const c = creds(uid);
+  if (voiceOut(uid).motor !== 'elevenlabs') return { ESTUDIO_VOZ: 'edge' };
+  return { ESTUDIO_VOZ: 'elevenlabs', ELEVENLABS_API_KEY: c.eleven_key, ...(c.eleven_voice ? { ELEVENLABS_VOICE_ID: c.eleven_voice } : {}) };
+}
+
 // ---- Marcas e acervo ----
 const clip = (s, n) => String(s ?? '').trim().slice(0, n);
 function brand(uid, id) {
@@ -414,12 +447,13 @@ ${list.map(line).join('\n') || '(vazio)'}
 - O LOGO É SAGRADO: nunca invente, redesenhe, recolora ou distorça o logo. Passe o arquivo do logo (marca/) como referência em
   toda geração e confira o resultado: se o logo saiu diferente, gere de novo pedindo fidelidade total ao arquivo.
   Só como último recurso aplique o arquivo original por cima (python3 com Pillow), respeitando margem e proporção.
+- Divisão de papéis: o Codex faz as imagens e artes; o Claude Code faz os vídeos.
 - Imagens: a arte INTEIRA sai da geração de imagens do Codex ($imagegen), com as imagens do acervo como referência (cores, estilo,
   produto, telas reais). Nada de montar arte em HTML. No Claude Code, chame o Codex pelo terminal, com o pedido pela entrada padrão:
   \`echo '$imagegen <pedido detalhado>' | codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -i marca/ARQUIVO.png -\`
   e copie a imagem gerada (em $CODEX_HOME/generated_images/) para saida/. Texto em português dentro da imagem pode sair errado: confira.
 - Antes de criar, veja as peças da marca que já existem em Mídias (pasta "${folderOf(b)}") para manter o padrão.
-- Vídeos: use a skill "video-anuncio" (pasta video/: Remotion, narração e trilha). Renderize em video/out/ e só copie o MP4 pronto para saida/.
+- Vídeos (só no Claude Code): use a skill "video-anuncio" (pasta video/: Remotion, narração, legendas e trilha). Renderize em video/out/ e só copie o MP4 pronto para saida/.
 - Todo vídeo segue as regras de roteiro da skill: começa pelo conflito (não pelo contexto), título forte na tela desde o 1º segundo, gancho amplo e depois exemplos específicos, edição orgânica (sem efeito o tempo todo) e chamada para ação no fim.
 - Formatos: feed 1080x1350 (4:5), quadrado 1080x1080, story/reels 1080x1920 (9:16). Deixe 250 px livres em cima e embaixo nos stories.
 - Salve toda peça final em saida/ (PNG, JPG ou MP4, nome claro, ex.: saida/natal-feed-01.png). Ela aparece na hora no Estúdio
@@ -429,8 +463,24 @@ ${list.map(line).join('\n') || '(vazio)'}
 `;
 }
 
+// O que muda de um agente para o outro (CLAUDE.md x AGENTS.md).
+const ENGINE_GUIDE = {
+  claude: `
+## Você é o Claude Code: você faz os vídeos
+- Vídeo, reels, story animado ou motion: skill "video-anuncio". Antes do roteiro, pesquise na internet (WebSearch e WebFetch)
+  referências e tendências do tema e do formato, e cite as fontes (links) no resumo final.
+- Precisa de imagem para uma cena? Peça ao Codex pelo terminal, como em "Imagens" acima, sem texto na imagem.
+`,
+  codex: `
+## Você é o Codex: você faz as imagens e artes
+- Se pedirem vídeo, reels animado, motion ou narração, não faça: responda curto que os vídeos são feitos pelo Claude Code
+  e que basta trocar para "Claude Code" no topo do painel do agente e mandar o pedido de novo.
+`,
+};
+
 // Kit de vídeo (studio-video/: Remotion já instalado na imagem). Cada marca ganha uma cópia em video/ (uma vez, sem
-// node_modules, que fica ligado ao do kit) e os dois agentes ganham a skill video-anuncio.
+// node_modules, que fica ligado ao do kit) e o Claude Code (quem faz os vídeos) ganha a skill video-anuncio.
+// Quando o kit muda (nova versão do ZapFuse), os arquivos dele em src/ e scripts/ são atualizados na cópia da marca.
 const VIDEO_KIT = process.env.STUDIO_VIDEO_KIT || path.join(__dirname, '..', 'studio-video');
 function prepareVideoKit(uid, dir) {
   if (!fs.existsSync(path.join(VIDEO_KIT, 'package.json'))) return;
@@ -438,10 +488,18 @@ function prepareVideoKit(uid, dir) {
   if (!fs.existsSync(path.join(vdir, 'package.json'))) {
     fs.cpSync(VIDEO_KIT, vdir, { recursive: true, filter: (src) => !['node_modules', 'out'].includes(path.relative(VIDEO_KIT, src).split(path.sep)[0]) });
   }
+  const kitFiles = ['src', 'scripts'].flatMap((d) => fs.readdirSync(path.join(VIDEO_KIT, d), { withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(d, e.name)));
+  const stamp = crypto.createHash('sha1').update(Buffer.concat(kitFiles.map((f) => fs.readFileSync(path.join(VIDEO_KIT, f))))).digest('hex');
+  const mark = path.join(vdir, '.kit');
+  if ((fs.existsSync(mark) && fs.readFileSync(mark, 'utf8')) !== stamp) {
+    for (const f of kitFiles) fs.copyFileSync(path.join(VIDEO_KIT, f), path.join(mk(path.dirname(path.join(vdir, f))), path.basename(f)));
+    fs.writeFileSync(mark, stamp);
+  }
   const mods = path.join(VIDEO_KIT, 'node_modules');
   if (fs.existsSync(mods) && !fs.existsSync(path.join(vdir, 'node_modules'))) fs.symlinkSync(mods, path.join(vdir, 'node_modules'), 'junction');
   const skill = fs.readFileSync(path.join(VIDEO_KIT, 'SKILL.md'));
-  for (const home of [claudeDir(uid), codexHome(uid)]) fs.writeFileSync(path.join(mk(path.join(home, 'skills', 'video-anuncio')), 'SKILL.md'), skill);
+  fs.writeFileSync(path.join(mk(path.join(claudeDir(uid), 'skills', 'video-anuncio')), 'SKILL.md'), skill);
+  fs.rmSync(path.join(codexHome(uid), 'skills', 'video-anuncio'), { recursive: true, force: true }); // o Codex não faz mais vídeo
 }
 
 // Copia o acervo para marca/ (com nomes legíveis) e escreve os guias. Devolve os caminhos do acervo.
@@ -457,8 +515,8 @@ function prepareWorkspace(uid, b) {
     if (!fs.existsSync(dest)) fs.copyFileSync(media.fullPath(uid, m), dest);
   });
   const guide = guideText(uid, b, files);
-  fs.writeFileSync(path.join(dir, 'AGENTS.md'), guide);
-  fs.writeFileSync(path.join(dir, 'CLAUDE.md'), guide);
+  fs.writeFileSync(path.join(dir, 'AGENTS.md'), guide + ENGINE_GUIDE.codex);
+  fs.writeFileSync(path.join(dir, 'CLAUDE.md'), guide + ENGINE_GUIDE.claude);
   try { prepareVideoKit(uid, dir); } catch (err) { console.error('[estúdio] kit de vídeo', err.message); }
   return { dir, refs: files.map((f) => path.join(mdir, f)), logos: list.filter((m) => m.role === 'logo' || m.role === 'identidade').map((m) => path.join(mdir, files[list.indexOf(m)])) };
 }
@@ -572,7 +630,7 @@ function runClaude(run, prompt) {
   const key = agentKey(uid);
   const mcpConfig = { mcpServers: { zapfuse: { type: 'http', url: `http://127.0.0.1:${PORT}/mcp`, headers: { Authorization: `Bearer ${key}` } } } };
   const args = ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions', '--mcp-config', JSON.stringify(mcpConfig), ...(c.model ? ['--model', c.model] : []), ...(c.agent_session ? ['--resume', c.agent_session] : [])];
-  const child = spawn('claude', args, { cwd: ws.dir, env: agentEnv(uid), stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn('claude', args, { cwd: ws.dir, env: { ...agentEnv(uid), ...voiceEnv(uid) }, stdio: ['ignore', 'pipe', 'pipe'] });
   run.kill = () => child.kill('SIGTERM');
   let buf = '', errTail = '';
   child.stdout.on('data', (d) => {
@@ -688,7 +746,7 @@ function stop(uid, chatId) {
 
 module.exports = {
   ROLES, ENGINES, isOwner, credsOut, claudeLoginStart, claudeLoginCode, claudeLogout, codexLogin, codexLoginStatus, codexLogout,
-  usage, claudeLimits, codexLimits, models, AGENT_KEY_NAME,
+  usage, claudeLimits, codexLimits, models, AGENT_KEY_NAME, voiceOut, setVoice,
   brands, brand, brandOut, saveBrand, removeBrand, addAssets, removeAsset, guideText,
   chats, createChat, setChatModel, removeChat, messages, sendMessage, stop,
 };

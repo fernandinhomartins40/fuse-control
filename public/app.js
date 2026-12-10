@@ -3302,6 +3302,15 @@ function renderCreds() {
   $('st-codex-login').innerHTML = `<i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i> ${c.codex.ok ? 'Entrar de novo' : 'Entrar com ChatGPT'}`;
   if (!c.claude.ok) $('st-claude-usage').innerHTML = '';
   if (!c.codex.ok) $('st-codex-usage').innerHTML = '';
+  if (c.voz) {
+    $('st-voice-state').textContent = c.voz.motor === 'elevenlabs' ? 'ElevenLabs' : 'Grátis';
+    $('st-voice-state').className = 'pill ok';
+    $('st-voice-motor').value = c.voz.motor;
+    $('st-voice-key').value = '';
+    $('st-voice-key').placeholder = c.voz.temChave ? `Guardada (termina em ${c.voz.chaveFim})` : 'sk_...';
+    $('st-voice-id').value = c.voz.vozId;
+    $('st-voice-forget').hidden = !c.voz.temChave;
+  }
   const miss = ['claude', 'codex'].filter((k) => !c.installed[k]);
   $('st-install').hidden = !miss.length;
   $('st-install').textContent = miss.length ? 'Os agentes ainda não estão instalados neste servidor; chegam na próxima atualização.' : '';
@@ -3340,6 +3349,17 @@ $('st-claude-off').onclick = async () => {
 $('st-codex-off').onclick = async () => {
   if (!(await confirmBox('Sair da conta ChatGPT', 'O Codex do Estúdio para de funcionar até você entrar de novo.', 'Sair'))) return;
   try { await send('/api/studio/codex-logout', 'POST'); afterLogin(); } catch (err) { toast(err.message, true); }
+};
+async function saveVoice(body, msg) {
+  try { st.data.creds.voz = await send('/api/studio/voice', 'PUT', body); renderCreds(); toast(msg); } catch (err) { toast(err.message, true); }
+}
+$('st-voice-form').onsubmit = (e) => {
+  e.preventDefault();
+  saveVoice({ motor: $('st-voice-motor').value, chave: $('st-voice-key').value || undefined, voz: $('st-voice-id').value }, 'Voz dos vídeos salva');
+};
+$('st-voice-forget').onclick = async () => {
+  if (!(await confirmBox('Apagar a chave da ElevenLabs', 'Os próximos vídeos voltam para a voz grátis.', 'Apagar'))) return;
+  saveVoice({ motor: 'edge', apagarChave: true }, 'Chave apagada: vídeos com a voz grátis');
 };
 let codexPoll;
 function renderDevice(r) {

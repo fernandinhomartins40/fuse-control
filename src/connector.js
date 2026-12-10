@@ -1,0 +1,49 @@
+// Cliente do contrato Fuse Admin v1 (docs/fuse-admin-v1.md): chamadas assinadas do painel para cada app.
+const crypto = require('crypto');
+
+const BASE = '/fuse-admin/v1';
+const keyEnv = (app) => `FUSE_KEY_${app.id.toUpperCase().replace(/-/g, '_')}`;
+const keyOf = (app) => process.env[keyEnv(app)] || '';
+
+const sign = (key, ts, method, pathWithQuery, rawBody) =>
+  crypto.createHmac('sha256', key).update(`${ts}\n${method}\n${pathWithQuery}\n${rawBody}`).digest('hex');
+
+async function call(app, method, path, body) {
+  const key = keyOf(app);
+  const fail = (msg, status) => Object.assign(new Error(msg), { status, appId: app.id });
+  if (!app.connector || !key) throw fail('app sem conector configurado', 0);
+  const pathWithQuery = BASE + path;
+  const rawBody = body === undefined ? '' : JSON.stringify(body);
+  const ts = String(Date.now());
+  let res;
+  try {
+    res = await fetch(app.connector.replace(/\/$/, '') + pathWithQuery, {
+      method,
+      headers: {
+        'X-Fuse-Timestamp': ts,
+        'X-Fuse-Signature': sign(key, ts, method, pathWithQuery, rawBody),
+        ...(rawBody ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: rawBody || undefined,
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (e) {
+    throw fail(`sem resposta (${e.cause?.code || e.name})`, 0);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw fail(data.error || `HTTP ${res.status}`, res.status);
+  return data;
+}
+
+const appsWithConnector = (apps) => apps.filter((a) => a.connector && keyOf(a));
+
+const capCache = new Map();
+async function capabilities(app) {
+  const hit = capCache.get(app.id);
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.value;
+  const value = await call(app, 'GET', '/capabilities');
+  capCache.set(app.id, { at: Date.now(), value });
+  return value;
+}
+
+module.exports = { call, appsWithConnector, capabilities, sign, keyEnv };

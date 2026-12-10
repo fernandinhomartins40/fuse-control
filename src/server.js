@@ -156,6 +156,7 @@ require('./routes/conector')(app, ctx);
 require('./routes/financeiro')(app, ctx);
 require('./routes/esteira')(app, ctx);
 require('./routes/campanhas')(app, ctx);
+require('./routes/mcp')(app, ctx);
 
 app.get('/', requireLogin, (req, res) => res.send(views.overviewPage(loadState())));
 app.get('/apps/:id', requireLogin, (req, res) => {

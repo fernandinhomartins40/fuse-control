@@ -24,7 +24,7 @@
   { "id": "vigiaescolar", "name": "Vigia Escolar", "repo": "vigiaescolar", "tipo": "startup", "vps": "B", "domains": ["vigiaescolar.com.br"], "containers": ["vigiaescolar-"] },
   { "id": "aprenderia", "name": "Aprender IA", "repo": "aprender-ia", "tipo": "startup", "vps": "B", "domains": ["aprenderia.site"], "containers": ["aprenderia-"] },
   { "id": "velomail", "name": "VeloMail", "repo": "velomail", "tipo": "a confirmar", "vps": "B", "domains": ["velomail.com.br"], "containers": ["ultrazend-"] },
-  { "id": "zapfuse", "name": "Zap Fuse", "repo": "zapfuselink", "tipo": "startup", "vps": "B", "domains": ["zap.fuselink.com.br"], "containers": [] },
+  { "id": "zapfuse", "name": "Zap Fuse", "repo": "zapfuselink", "tipo": "startup", "vps": "B", "domains": ["zap.fuselink.com.br"], "containers": ["para2026-whatsapp"] },
   { "id": "fusehotel", "name": "Fuse Hotel (Pérola)", "repo": "fusehotel", "tipo": "a confirmar", "vps": "B", "domains": ["perolahotel.com"], "containers": ["fusehotel-"] },
   { "id": "m2centerauto", "name": "M2 Center Auto", "repo": "m2-auto-hub", "tipo": "cliente", "vps": "B", "domains": ["m2centerauto.com.br"], "containers": ["m2centerauto-"] },
   { "id": "dramarcela", "name": "Dra. Marcela", "repo": "marcela-glow-site", "tipo": "cliente", "vps": "B", "domains": ["dramarceladuch.com.br"], "containers": ["marcela_"] },

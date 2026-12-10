@@ -60,7 +60,8 @@ function startSession(req, res) {
   const expires = Date.now() + SESSION_DAYS * 86_400_000;
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
   db.prepare('INSERT INTO sessions (token_hash, expires_at) VALUES (?, ?)').run(auth.sha256(token), expires);
-  res.cookie('fc_session', token, { httpOnly: true, secure: req.secure, sameSite: 'strict', maxAge: SESSION_DAYS * 86_400_000, path: '/' });
+  // lax (não strict): a volta do OAuth da Meta nas Campanhas é navegação vinda de outro site; POST externo continua sem cookie.
+  res.cookie('fc_session', token, { httpOnly: true, secure: req.secure, sameSite: 'lax', maxAge: SESSION_DAYS * 86_400_000, path: '/' });
 }
 
 function requireLogin(req, res, next) {
@@ -151,6 +152,7 @@ function loadState() {
 // require('./routes/<area>')(app, ctx), sempre protegidas por ctx.requireLogin.
 const ctx = { db, apps, auth, monitor, views, requireLogin, form, loadState, owner: OWNER, audit: require('./audit')(db) };
 // ÁREAS (uma linha por área):
+require('./routes/campanhas')(app, ctx);
 
 app.get('/', requireLogin, (req, res) => res.send(views.overviewPage(loadState())));
 app.get('/apps/:id', requireLogin, (req, res) => {

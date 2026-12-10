@@ -4,22 +4,28 @@ set -euo pipefail
 
 APP_DIR="${APP_DIR:-/root/fuse-control/deploy}"
 : "${FUSE_CONTROL_IMAGE:?imagem não informada}"
-: "${AGENT_TOKEN:?}" "${SETUP_TOKEN:?}"
+: "${CAMPANHAS_IMAGE:?imagem do serviço campanhas não informada}"
+: "${AGENT_TOKEN:?}" "${SETUP_TOKEN:?}" "${CAMPANHAS_SSO_SECRET:?}"
 PORT=3710
 
 cd "$APP_DIR"
 
-case "$FUSE_CONTROL_IMAGE" in
-  *@sha256:*) ;;
-  *) echo "ERRO: imagem sem digest: $FUSE_CONTROL_IMAGE"; exit 1 ;;
-esac
+for img in "$FUSE_CONTROL_IMAGE" "$CAMPANHAS_IMAGE"; do
+  case "$img" in
+    *@sha256:*) ;;
+    *) echo "ERRO: imagem sem digest: $img"; exit 1 ;;
+  esac
+done
 
 umask 077
-printf 'AGENT_TOKEN=%s\nSETUP_TOKEN=%s\nGH_TOKEN=%s\n' "$AGENT_TOKEN" "$SETUP_TOKEN" "${GH_TOKEN:-}" > app.env
+printf 'AGENT_TOKEN=%s\nSETUP_TOKEN=%s\nGH_TOKEN=%s\nCAMPANHAS_URL=http://campanhas:3000\nCAMPANHAS_SSO_SECRET=%s\n' \
+  "$AGENT_TOKEN" "$SETUP_TOKEN" "${GH_TOKEN:-}" "$CAMPANHAS_SSO_SECRET" > app.env
+# O serviço Campanhas recebe só o segredo do SSO (não os tokens do painel).
+printf 'CAMPANHAS_SSO_SECRET=%s\n' "$CAMPANHAS_SSO_SECRET" > campanhas.env
 umask 022
 
 [ -f images.env ] && cp images.env images.env.previous
-printf 'FUSE_CONTROL_IMAGE=%s\n' "$FUSE_CONTROL_IMAGE" > images.env
+printf 'FUSE_CONTROL_IMAGE=%s\nCAMPANHAS_IMAGE=%s\n' "$FUSE_CONTROL_IMAGE" "$CAMPANHAS_IMAGE" > images.env
 
 docker compose --env-file images.env pull
 docker compose --env-file images.env up -d --remove-orphans

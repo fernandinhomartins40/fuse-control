@@ -41,7 +41,7 @@
         <a href="#estudio" data-view="estudio"><i class="fa-solid fa-wand-magic-sparkles nav-ico" aria-hidden="true"></i>Estúdio</a>
         <a href="#midias" data-view="midias"><i class="fa-solid fa-photo-film nav-ico" aria-hidden="true"></i>Mídias</a>
         <a href="#ajustes" data-view="ajustes"><i class="fa-solid fa-gear nav-ico" aria-hidden="true"></i>Ajustes</a>
-        <a href="/guia.html" target="_blank" rel="noopener"><i class="fa-solid fa-book nav-ico" aria-hidden="true"></i>Guia</a>
+        <a href="guia.html" target="_blank" rel="noopener"><i class="fa-solid fa-book nav-ico" aria-hidden="true"></i>Guia</a>
       </div>
     </nav>
     <div class="side-foot">
@@ -187,6 +187,7 @@
             <div class="head-actions">
               <button id="btn-aud-tags" class="soft" type="button">Adicionar por etiqueta</button>
               <button id="btn-aud-paste" class="soft" type="button">Colar números</button>
+              <button id="btn-aud-app" class="soft" type="button" hidden>Usuários de um app</button>
             </div>
           </div>
           <p id="camp-counts" class="counts-line"></p>
@@ -231,7 +232,7 @@
         <section class="card" aria-labelledby="h-posts">
           <div class="section-head">
             <h2 id="h-posts">Programados por data</h2>
-            <a class="link" href="/guia.html" target="_blank" rel="noopener">Como montar um lote</a>
+            <a class="link" href="guia.html" target="_blank" rel="noopener">Como montar um lote</a>
           </div>
           <p class="note">Tudo o que está programado no WhatsApp, no Instagram (posts, Reels e Stories) e no Facebook. Os próximos podem ser editados.</p>
           <div class="tabs net-tabs" id="post-nets" role="tablist" aria-label="Canal">
@@ -843,7 +844,7 @@
           </div>
           <div class="pane" data-pane="redes" hidden>
             <section class="card social-card" aria-labelledby="h-social">
-              <div class="section-head"><h2 id="h-social">Instagram e Facebook</h2><a id="btn-social-connect" class="btn primary" href="/api/social/connect">Conectar com Facebook</a></div>
+              <div class="section-head"><h2 id="h-social">Instagram e Facebook</h2><a id="btn-social-connect" class="btn primary" href="api/social/connect">Conectar com Facebook</a></div>
               <p class="note">Publica no Instagram (feed, Reels, carrossel e story) e nas Páginas do Facebook, e traz as métricas dos posts e dos anúncios.</p>
               <ul id="social-accounts" class="plain-list"></ul>
               <p id="social-ads" class="ads-line"></p>
@@ -906,7 +907,7 @@
           <div class="pane" data-pane="ia" hidden>
             <section class="card">
               <div class="section-head"><h2>Chaves de API</h2><button id="btn-new-key" class="soft" type="button">Gerar chave</button></div>
-              <p class="note">Com uma chave, uma IA (pelo MCP) ou um script agenda posts e mensagens, cria campanhas, cuida dos contatos, sobe mídias e lê as métricas, sem você abrir a tela. Veja o <a class="link" href="/guia.html#mcp" target="_blank" rel="noopener">Guia</a>.</p>
+              <p class="note">Com uma chave, uma IA (pelo MCP) ou um script agenda posts e mensagens, cria campanhas, cuida dos contatos, sobe mídias e lê as métricas, sem você abrir a tela. Veja o <a class="link" href="guia.html#mcp" target="_blank" rel="noopener">Guia</a>.</p>
               <ul id="keys" class="plain-list"></ul>
             </section>
           </div>
@@ -1073,7 +1074,7 @@
         <h2 id="h-import">Importar lote</h2>
         <button type="button" class="close" data-close aria-label="Fechar">✕</button>
       </div>
-      <p class="note">Escolha o arquivo do lote (.json) e, junto, os vídeos e fotos que ele cita. As mídias vão para a biblioteca. <a class="link" href="/exemplo-lote.json" download>Baixar exemplo</a> · <a class="link" href="/guia.html#lote" target="_blank" rel="noopener">Ver o formato</a></p>
+      <p class="note">Escolha o arquivo do lote (.json) e, junto, os vídeos e fotos que ele cita. As mídias vão para a biblioteca. <a class="link" href="exemplo-lote.json" download>Baixar exemplo</a> · <a class="link" href="guia.html#lote" target="_blank" rel="noopener">Ver o formato</a></p>
       <label for="imp-json">Arquivo do lote (.json)</label>
       <input id="imp-json" name="lote" type="file" accept=".json,application/json" required>
       <label for="imp-files">Vídeos, fotos, áudios e documentos <span class="opt">opcional, pode marcar vários</span></label>
@@ -1095,7 +1096,7 @@
     <div class="copy-row"><code id="key-value"></code><button id="btn-copy-key" class="soft" type="button">Copiar</button></div>
     <h3 class="sub">Conectar no Claude Code (MCP)</h3>
     <div class="copy-row"><code id="key-mcp"></code><button id="btn-copy-mcp" class="soft" type="button">Copiar</button></div>
-    <p class="note">Outros clientes MCP: endereço <b id="key-url"></b>, cabeçalho <b>Authorization: Bearer</b> + a chave. Detalhes no <a class="link" href="/guia.html#mcp" target="_blank" rel="noopener">Guia</a>.</p>
+    <p class="note">Outros clientes MCP: endereço <b id="key-url"></b>, cabeçalho <b>Authorization: Bearer</b> + a chave. Detalhes no <a class="link" href="guia.html#mcp" target="_blank" rel="noopener">Guia</a>.</p>
   </dialog>
 
   <dialog id="dlg-password" aria-labelledby="h-pw">
@@ -1114,8 +1115,8 @@
 
   <datalist id="tag-list"></datalist>
   <div id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="/vendor/fabric.min.js"></script>
-  <script src="/vendor/fabric-extensions.min.js"></script>
+  <script src="vendor/fabric.min.js"></script>
+  <script src="vendor/fabric-extensions.min.js"></script>
   <script src="arte.js"></script>
   <script src="app.js"></script>
 </body>

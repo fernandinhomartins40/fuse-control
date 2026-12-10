@@ -43,7 +43,7 @@ function walk(list, fn, depth = 0) {
 // "midia:12", "#12", "12", "/api/media/12/file" ou o nome do arquivo em Mídias. Só imagens do próprio usuário.
 function findImage(uid, src) {
   const s = String(src || '').trim();
-  const url = s.match(/^\/api\/media\/(\d+)\/file$/) || s.match(/^midia:(\d+)$/);
+  const url = s.match(/^\/?api\/media\/(\d+)\/file$/) || s.match(/^midia:(\d+)$/);
   const m = media.findByRef(uid, url ? url[1] : s);
   if (!m || m.kind !== 'image') throw new Error(`Imagem não encontrada em Mídias: "${s.slice(0, 80)}"`);
   return m;
@@ -91,7 +91,7 @@ const FONT_EXT = { '.ttf': 'font/ttf', '.otf': 'font/otf', '.woff': 'font/woff',
 const fontDir = (uid) => { const d = path.join(media.userDir(uid), 'fontes'); fs.mkdirSync(d, { recursive: true }); return d; };
 const familyOf = (file) => path.basename(file, path.extname(file)).replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
 const fonts = (uid) => fs.readdirSync(fontDir(uid)).filter((f) => FONT_EXT[path.extname(f).toLowerCase()])
-  .map((f) => ({ family: familyOf(f), file: f, url: `/api/studio/fonts/${encodeURIComponent(f)}` }));
+  .map((f) => ({ family: familyOf(f), file: f, url: `api/studio/fonts/${encodeURIComponent(f)}` }));
 function fontFile(uid, file) {
   const f = path.basename(String(file || ''));
   const full = path.join(fontDir(uid), f);
@@ -207,7 +207,7 @@ function pdfFromJpeg(jpgs, w, h) {
 const row = (uid, id) => sql.prepare('SELECT * FROM studio_artes WHERE id = ? AND user_id = ?').get(Number(id), uid);
 const out = (a, withDoc = false) => {
   const m = a.media_id ? media.get(a.user_id, a.media_id) : null;
-  return { id: a.id, marca: a.brand_id, nome: a.name, midia: m ? { ...media.out(m), url: `/api/media/${m.id}/file?v=${encodeURIComponent(a.updated_at)}` } : null, atualizada: a.updated_at, ...(withDoc ? { arte: JSON.parse(a.doc) } : {}) };
+  return { id: a.id, marca: a.brand_id, nome: a.name, midia: m ? { ...media.out(m), url: `api/media/${m.id}/file?v=${encodeURIComponent(a.updated_at)}` } : null, atualizada: a.updated_at, ...(withDoc ? { arte: JSON.parse(a.doc) } : {}) };
 };
 const list = (uid, brandId) => sql.prepare('SELECT * FROM studio_artes WHERE user_id = ? AND (? IS NULL OR brand_id = ?) ORDER BY updated_at DESC, id DESC LIMIT 200')
   .all(uid, brandId ? Number(brandId) : null, brandId ? Number(brandId) : null).map((a) => out(a));

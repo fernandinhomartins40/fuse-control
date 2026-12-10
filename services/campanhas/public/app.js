@@ -31,7 +31,7 @@ async function api(url, opts = {}) {
     headers: opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : undefined,
   });
   if (res.status === 401) {
-    location.href = '/login.html';
+    location.href = 'login.html';
     throw new Error('Sessão expirada');
   }
   const data = await res.json().catch(() => ({}));
@@ -116,7 +116,7 @@ window.onhashchange = route;
 // ---- Conexão ----
 async function refreshStatus() {
   try {
-    const s = await api('/api/status');
+    const s = await api('api/status');
     waState = s.state;
     const badge = $('badge');
     // Conectado: o chip mostra o número, para ver de relance qual WhatsApp está ligado.
@@ -173,13 +173,13 @@ function renderChecker(c) {
     : c.state === 'ready' ? '' : c.state === 'error' ? (c.error || 'Erro ao abrir') + '. Toque em Reconectar.' : STATE_LABEL[c.state] || c.state;
 }
 $('btn-check-connect').onclick = async () => {
-  try { await send('/api/checker/connect', 'POST'); refreshStatus(); } catch (err) { toast(err.message, true); }
+  try { await send('api/checker/connect', 'POST'); refreshStatus(); } catch (err) { toast(err.message, true); }
 };
-$('btn-check-restart').onclick = () => { api('/api/checker/restart', { method: 'POST' }).catch((e) => toast(e.message, true)); setTimeout(refreshStatus, 500); };
+$('btn-check-restart').onclick = () => { api('api/checker/restart', { method: 'POST' }).catch((e) => toast(e.message, true)); setTimeout(refreshStatus, 500); };
 $('btn-check-disconnect').onclick = async () => {
   if (!(await confirmBox('Desconectar verificador', 'Desconectar o WhatsApp verificador? Os números já conferidos continuam marcados.', 'Desconectar'))) return;
   $('dlg-conn').showModal();
-  await send('/api/checker/disconnect', 'POST');
+  await send('api/checker/disconnect', 'POST');
   refreshStatus();
 };
 
@@ -217,7 +217,7 @@ function renderVerifyRun() {
       : pending ? `${pending} número(s) esperando. Leva uns 4 s por número.` : 'Ponha números na fila para começar.';
 }
 async function loadVerify(full = true) {
-  const r = await api('/api/verify');
+  const r = await api('api/verify');
   verifyItems = r.items;
   verifyJob = r.job;
   const by = { pending: [], valid: [], invalid: [] };
@@ -249,20 +249,20 @@ async function loadVerify(full = true) {
 $('btn-v-conn').onclick = () => { connAutoOpened = false; $('dlg-conn').showModal(); };
 $('btn-v-start').onclick = async () => {
   try {
-    verifyJob = await send(verifyJob?.state === 'running' ? '/api/verify/stop' : '/api/verify/start', 'POST');
+    verifyJob = await send(verifyJob?.state === 'running' ? 'api/verify/stop' : 'api/verify/start', 'POST');
     loadVerify();
   } catch (err) { toast(err.message, true); }
 };
 $('btn-v-add').onclick = async () => {
   const text = $('v-text').value;
   if (!text.trim()) return;
-  const r = await send('/api/verify/add', 'POST', { text });
+  const r = await send('api/verify/add', 'POST', { text });
   $('v-add-result').textContent = `${r.added} na fila${r.existing ? `, ${r.existing} já estava(m) na lista` : ''}${r.invalid.length ? `, ${r.invalid.length} linha(s) sem número válido` : ''}.`;
   $('v-text').value = r.invalid.join('\n');
   loadVerify();
 };
 $('btn-v-contacts').onclick = async () => {
-  const r = await send('/api/verify/add', 'POST', { fromContacts: true });
+  const r = await send('api/verify/add', 'POST', { fromContacts: true });
   $('v-add-result').textContent = r.total ? `${r.added} contato(s) entraram na fila.` : 'Todos os seus contatos já foram verificados.';
   loadVerify();
 };
@@ -288,7 +288,7 @@ $('vc-valid').addEventListener('change', async (e) => {
   if (!input) return;
   const li = input.closest('li');
   try {
-    await send('/api/verify/' + input.dataset.vEdit, 'PUT', { name: input.value });
+    await send('api/verify/' + input.dataset.vEdit, 'PUT', { name: input.value });
     const item = verifyItems.find((i) => i.id === Number(input.dataset.vEdit));
     if (item) item.name = input.value.trim() || null;
     li.classList.remove('saved');
@@ -315,7 +315,7 @@ $('btn-v-save').onclick = async () => {
   const r = await ask('Salvar como contatos', `<p>${ids.length ? `Salvar os ${ids.length} marcado(s)` : `Salvar todos os ${n}`} como contatos. Sem nome? Use o do WhatsApp quando houver; dá para pôr depois.</p>
     <label for="ask-vtags">Etiquetas <span class="opt">opcional</span></label><input id="ask-vtags" name="tags" type="text" list="tag-list" placeholder="verificados">`, 'Salvar');
   if (!r) return;
-  const res = await send('/api/verify/save', 'POST', { ids, tags: r.tags });
+  const res = await send('api/verify/save', 'POST', { ids, tags: r.tags });
   toast(`${res.added} novo(s) contato(s)${res.existing ? `, ${res.existing} já existia(m)` : ''}`);
   loadVerify();
 };
@@ -323,7 +323,7 @@ $('btn-v-names').onclick = async () => {
   const b = $('btn-v-names');
   b.disabled = true;
   try {
-    const r = await send('/api/verify/retry-names', 'POST');
+    const r = await send('api/verify/retry-names', 'POST');
     toast(!r.found && !r.requeued ? 'Todos já têm nome'
       : `${r.found} nome(s) encontrado(s) agora${r.requeued ? `; ${r.requeued} voltaram para a fila para tentar de novo` : ''}`);
   } catch (err) { toast(err.message, true); }
@@ -339,7 +339,7 @@ $('btn-find-names').onclick = async () => {
   b.disabled = true;
   b.textContent = 'Buscando...';
   try {
-    const r = await send('/api/contacts/find-names', 'POST', { ids });
+    const r = await send('api/contacts/find-names', 'POST', { ids });
     const left = r.total - r.found;
     toast(`${r.found} de ${r.total} contato(s) sem nome ganharam nome.${left ? ` ${left} continuam sem: o WhatsApp só mostra o nome de quem já falou com você, está num grupo em comum ou é conta comercial.` : ''}`, false);
     loadContacts();
@@ -358,19 +358,19 @@ $('view-verificar').addEventListener('click', async (e) => {
   if (clear) {
     const label = { pending: 'a fila "A verificar"', valid: 'a coluna "Têm WhatsApp"', invalid: 'a coluna "Sem WhatsApp"' }[clear.dataset.vClear];
     if (!(await confirmBox('Limpar', `Limpar ${label}? Os contatos já salvos não mudam.`, 'Limpar'))) return;
-    try { await send('/api/verify/clear', 'POST', { status: clear.dataset.vClear }); } catch (err) { toast(err.message, true); }
+    try { await send('api/verify/clear', 'POST', { status: clear.dataset.vClear }); } catch (err) { toast(err.message, true); }
     loadVerify();
   }
-  if (del) { await send('/api/verify/' + del.dataset.vDel, 'DELETE'); loadVerify(); }
+  if (del) { await send('api/verify/' + del.dataset.vDel, 'DELETE'); loadVerify(); }
   if (name) {
     const r = await ask('Pôr nome', '<label for="ask-vname">Nome</label><input id="ask-vname" name="name" type="text" maxlength="80" required>', 'Salvar');
     if (!r) return;
-    await send('/api/verify/' + name.dataset.vName, 'PUT', { name: r.name });
+    await send('api/verify/' + name.dataset.vName, 'PUT', { name: r.name });
     loadVerify();
   }
 });
 $('btn-verify').onclick = async () => {
-  const r = await send('/api/verify/add', 'POST', { fromContacts: true });
+  const r = await send('api/verify/add', 'POST', { fromContacts: true });
   toast(r.total ? `${r.added} contato(s) na fila de verificação` : 'Todos os contatos já foram verificados');
   location.hash = '#verificar';
 };
@@ -378,20 +378,20 @@ $('btn-verify').onclick = async () => {
 $('badge').onclick = () => { connAutoOpened = false; $('dlg-conn').showModal(); };
 $('btn-restart').onclick = () => {
   toast('Reiniciando o WhatsApp...');
-  api('/api/whatsapp/restart', { method: 'POST' }).catch((e) => toast(e.message, true));
+  api('api/whatsapp/restart', { method: 'POST' }).catch((e) => toast(e.message, true));
   setTimeout(refreshStatus, 500);
 };
 $('btn-logout').onclick = async () => {
   if (!(await confirmBox('Trocar número', 'Desconectar o WhatsApp atual? Você vai ler um QR Code novo com o outro celular.', 'Desconectar'))) return;
   $('dlg-conn').showModal();
-  api('/api/whatsapp/logout', { method: 'POST' }).catch((e) => toast(e.message, true));
+  api('api/whatsapp/logout', { method: 'POST' }).catch((e) => toast(e.message, true));
   setTimeout(refreshStatus, 500);
 };
 
 // ---- Hoje ----
 async function loadDashboard() {
   try {
-    dash = await api('/api/dashboard');
+    dash = await api('api/dashboard');
   } catch { return; }
   const d = dash;
   $('today-hero').dataset.health = d.health;
@@ -423,7 +423,7 @@ async function loadDashboard() {
     ? d.events.map((e) => `<li class="ev ${esc(e.level)}"><time>${esc(shortDate(e.created_at))}</time><span>${esc(e.message)}</span></li>`).join('')
     : '<li class="empty-line">Nada por enquanto.</li>';
   try {
-    const { campaigns: list } = await api('/api/campaigns');
+    const { campaigns: list } = await api('api/campaigns');
     const active = list.filter((c) => c.status === 'active');
     $('today-campaigns').innerHTML = active.length
       ? active.map((c) => `<li><span><b>${esc(c.name)}</b><small>${c.sent} de ${c.total} enviados · ${c.pending} na fila${c.replied ? ` · ${c.replied} resposta(s)` : ''}</small></span><a class="link" href="#campanhas" data-open-campaign="${c.id}">Abrir</a></li>`).join('')
@@ -457,11 +457,11 @@ $('today-schedules').addEventListener('click', async (e) => {
       if (!(await confirmBox('Enviar agora', kind === 'rec' ? 'Mandar agora o conteúdo de hoje? Ele não sai de novo no horário marcado.' : 'Mandar este envio agora, antes do horário?', 'Enviar agora'))) return;
       btn.disabled = true;
       btn.textContent = 'Enviando...';
-      await send(kind === 'rec' ? `/api/schedules/${id}/run` : `/api/posts/${id}/send-now`, 'POST', kind === 'rec' ? { adiantar: true } : {});
+      await send(kind === 'rec' ? `api/schedules/${id}/run` : `api/posts/${id}/send-now`, 'POST', kind === 'rec' ? { adiantar: true } : {});
       toast('✅ Enviado');
     } else {
       if (!(await confirmBox(kind === 'rec' ? 'Pular hoje' : 'Cancelar envio', kind === 'rec' ? 'Não mandar este recorrente hoje? Amanhã ele volta normalmente.' : 'Cancelar este envio programado?', kind === 'rec' ? 'Pular hoje' : 'Cancelar envio'))) return;
-      await send(kind === 'rec' ? `/api/schedules/${id}/skip-today` : '/api/posts/cancel', 'POST', kind === 'rec' ? {} : { ids: [Number(id)] });
+      await send(kind === 'rec' ? `api/schedules/${id}/skip-today` : 'api/posts/cancel', 'POST', kind === 'rec' ? {} : { ids: [Number(id)] });
       toast(kind === 'rec' ? 'Pulado hoje' : 'Envio cancelado');
     }
   } catch (err) { toast(err.message, true); }
@@ -472,14 +472,14 @@ $('btn-auto').onclick = async () => {
   const on = !dash?.autoOn;
   if (on && waState !== 'ready') toast('Atenção: o WhatsApp não está conectado. Os envios começam quando conectar.', true);
   try {
-    dash = await send('/api/auto', 'POST', { on });
+    dash = await send('api/auto', 'POST', { on });
     loadDashboard();
     toast(on ? 'Envio automático ligado. Pode fechar a página: ele continua.' : 'Envio automático desligado.');
   } catch (err) { toast(err.message, true); }
 };
 $('btn-resume').onclick = async () => {
   if (!(await confirmBox('Retomar agora', 'O WhatsApp barrou ou houve falhas há pouco. Retomar antes da hora aumenta o risco de bloqueio. Retomar mesmo assim?', 'Retomar'))) return;
-  await send('/api/settings', 'PUT', { clearPause: true });
+  await send('api/settings', 'PUT', { clearPause: true });
   loadDashboard();
 };
 document.addEventListener('click', (e) => {
@@ -489,7 +489,7 @@ document.addEventListener('click', (e) => {
 
 // ---- Campanhas ----
 async function loadCampaigns() {
-  ({ campaigns } = await api('/api/campaigns'));
+  ({ campaigns } = await api('api/campaigns'));
   loadRitmoLine();
   $('campaigns').innerHTML = campaigns.length ? campaigns.map((c) => {
     const pct = c.total ? Math.round((c.sent / c.total) * 100) : 0;
@@ -512,12 +512,12 @@ $('campaigns').onclick = (e) => {
 $('btn-new-campaign').onclick = async () => {
   const r = await ask('Nova campanha', '<label for="ask-name">Nome</label><input id="ask-name" name="name" type="text" maxlength="80" required placeholder="Lançamento de dezembro">', 'Criar');
   if (!r) return;
-  const c = await send('/api/campaigns', 'POST', { name: r.name });
+  const c = await send('api/campaigns', 'POST', { name: r.name });
   openCampaign(c.id);
 };
 
 async function openCampaign(id) {
-  currentCampaign = await api('/api/campaigns/' + id);
+  currentCampaign = await api('api/campaigns/' + id);
   $('campaign-list-view').hidden = true;
   $('campaign-editor').hidden = false;
   const c = currentCampaign;
@@ -582,21 +582,21 @@ async function refreshCampProgress() {
   clearTimeout(progTimer);
   const c = currentCampaign;
   if (!c || $('campaign-editor').hidden) return;
-  try { renderProgress($('camp-progress'), await api(`/api/campaigns/${c.id}/progress`)); } catch { return; }
+  try { renderProgress($('camp-progress'), await api(`api/campaigns/${c.id}/progress`)); } catch { return; }
   if (c.status === 'active') progTimer = setTimeout(refreshCampProgress, 15000);
 }
 async function refreshCampDiag() {
   const c = currentCampaign;
   if (!c || c.status !== 'active') { $('camp-diag').hidden = true; return; }
-  try { renderSendDiag($('camp-diag'), await api('/api/send-diagnosis')); } catch { /* só informativo */ }
+  try { renderSendDiag($('camp-diag'), await api('api/send-diagnosis')); } catch { /* só informativo */ }
 }
 $('btn-camp-start').onclick = async () => {
   const b = $('btn-camp-start');
   b.disabled = true;
   try {
     await saveCampaign();
-    const d = await send(`/api/campaigns/${currentCampaign.id}/start`, 'POST');
-    currentCampaign = await api('/api/campaigns/' + currentCampaign.id);
+    const d = await send(`api/campaigns/${currentCampaign.id}/start`, 'POST');
+    currentCampaign = await api('api/campaigns/' + currentCampaign.id);
     renderCampaignHead();
     renderSendDiag($('camp-diag'), d, true);
     refreshCampProgress();
@@ -630,14 +630,14 @@ function showCampaignImage() {
 const c0 = (list) => (list[0]?.id === 'old' ? 1 : 0);
 const campMediaIds = () => (currentCampaign.media || []).map((m) => m.id);
 async function setCampaignMedia(ids) {
-  currentCampaign = await send('/api/campaigns/' + currentCampaign.id, 'PUT', { mediaIds: ids });
+  currentCampaign = await send('api/campaigns/' + currentCampaign.id, 'PUT', { mediaIds: ids });
   showCampaignImage();
 }
 $('camp-media').onclick = async (e) => {
   const rm = e.target.closest('[data-cm-remove]');
   const up = e.target.closest('[data-cm-up]');
   if (rm) {
-    if (rm.dataset.cmRemove === 'old') { currentCampaign = await send(`/api/campaigns/${currentCampaign.id}/image`, 'DELETE'); showCampaignImage(); return; }
+    if (rm.dataset.cmRemove === 'old') { currentCampaign = await send(`api/campaigns/${currentCampaign.id}/image`, 'DELETE'); showCampaignImage(); return; }
     await setCampaignMedia(campMediaIds().filter((id) => id !== Number(rm.dataset.cmRemove)));
   }
   if (up) {
@@ -658,7 +658,7 @@ $('camp-image-input').onchange = async (e) => {
     const fd = new FormData();
     fd.append('files', f);
     try {
-      const r = await fetch('/api/media', { method: 'POST', body: fd }).then((x) => x.json());
+      const r = await fetch('api/media', { method: 'POST', body: fd }).then((x) => x.json());
       if (r.media?.[0]) ids.push(r.media[0].id);
       else toast(r.errors?.[0] || r.error || 'Não deu para enviar ' + f.name, true);
     } catch (err) { toast(err.message, true); }
@@ -668,7 +668,7 @@ $('camp-image-input').onchange = async (e) => {
 };
 // Escolher da biblioteca: marcar várias e incluir no fim da lista.
 $('btn-camp-library').onclick = async () => {
-  const { media: all } = await api('/api/media');
+  const { media: all } = await api('api/media');
   const have = new Set(campMediaIds());
   const options = all.filter((m) => !have.has(m.id));
   if (!options.length) return toast(all.length ? 'Todas as mídias da biblioteca já estão nesta campanha' : 'A biblioteca está vazia: use "Enviar arquivo"', true);
@@ -690,7 +690,7 @@ async function saveCampaign() {
   clearTimeout(campSaveTimer);
   campSaveTimer = null;
   try {
-    currentCampaign = await send('/api/campaigns/' + currentCampaign.id, 'PUT', { name: $('camp-name').value, text: $('camp-text').value });
+    currentCampaign = await send('api/campaigns/' + currentCampaign.id, 'PUT', { name: $('camp-name').value, text: $('camp-text').value });
     $('camp-saved').textContent = 'Salvo ✓';
     renderPhone();
   } catch (err) {
@@ -715,7 +715,7 @@ $('var-chips').onclick = (e) => {
   queueSave();
 };
 $('camp-order').onchange = async () => {
-  currentCampaign = await send('/api/campaigns/' + currentCampaign.id, 'PUT', { imageFirst: $('camp-order').value === '1' });
+  currentCampaign = await send('api/campaigns/' + currentCampaign.id, 'PUT', { imageFirst: $('camp-order').value === '1' });
   renderPhone();
 };
 $('btn-camp-toggle').onclick = async () => {
@@ -724,16 +724,16 @@ $('btn-camp-toggle').onclick = async () => {
   const status = c.status === 'active' ? 'paused' : 'active';
   if (status === 'active' && !c.text.trim() && !c.image && !c.media_ids) return toast('Escreva a mensagem ou ponha uma mídia antes de ativar', true);
   if (status === 'active' && !c.pending) return toast('Coloque pessoas na fila antes de ativar', true);
-  currentCampaign = await send('/api/campaigns/' + c.id, 'PUT', { status });
+  currentCampaign = await send('api/campaigns/' + c.id, 'PUT', { status });
   renderCampaignHead();
   refreshCampDiag();
   refreshCampProgress();
-  const d = await api('/api/dashboard');
+  const d = await api('api/dashboard');
   toast(status === 'active' ? (d.autoOn ? 'Campanha ativa. Ela entra no ritmo do envio automático.' : 'Campanha ativa. Ligue o envio automático na aba Hoje para começar.') : 'Campanha pausada.');
 };
 $('btn-camp-delete').onclick = async () => {
   if (!(await confirmBox('Apagar campanha', `Apagar "${currentCampaign.name}"? Os contatos continuam salvos; só a campanha some.`, 'Apagar'))) return;
-  await send('/api/campaigns/' + currentCampaign.id, 'DELETE');
+  await send('api/campaigns/' + currentCampaign.id, 'DELETE');
   closeCampaign();
   loadCampaigns();
 };
@@ -782,10 +782,10 @@ $('item-tabs').onclick = (e) => {
 };
 async function loadItems() {
   const c = currentCampaign;
-  const [{ items }, fresh] = await Promise.all([api(`/api/campaigns/${c.id}/items?status=${itemFilter}`), api('/api/campaigns/' + c.id)]);
+  const [{ items }, fresh] = await Promise.all([api(`api/campaigns/${c.id}/items?status=${itemFilter}`), api('api/campaigns/' + c.id)]);
   currentCampaign = { ...fresh };
   renderCampaignHead();
-  const pending = itemFilter === 'pending' ? items : (await api(`/api/campaigns/${c.id}/items?status=pending`)).items;
+  const pending = itemFilter === 'pending' ? items : (await api(`api/campaigns/${c.id}/items?status=pending`)).items;
   previewContact = pending[0] || null;
   renderPhone();
   $('item-rows').innerHTML = items.map((i) => {
@@ -821,14 +821,14 @@ $('items-all').onchange = (e) => {
 $('item-search').oninput = () => filterTable('item-rows', 'item-search', 'items-empty');
 const selectedItems = () => [...document.querySelectorAll('#item-rows tr:not([hidden]) .item-select:checked')].map((b) => Number(b.value));
 $('btn-items-reset').onclick = async () => {
-  const r = await send(`/api/campaigns/${currentCampaign.id}/items/reset`, 'POST', { ids: selectedItems() });
+  const r = await send(`api/campaigns/${currentCampaign.id}/items/reset`, 'POST', { ids: selectedItems() });
   toast(`${r.changed} voltaram para a fila`);
   loadItems();
 };
 $('btn-items-remove').onclick = async () => {
   const ids = selectedItems();
   if (!(await confirmBox('Tirar da campanha', `Tirar ${ids.length} pessoa(s) desta campanha? Elas continuam nos seus contatos.`, 'Tirar'))) return;
-  const r = await send(`/api/campaigns/${currentCampaign.id}/items/remove`, 'POST', { ids });
+  const r = await send(`api/campaigns/${currentCampaign.id}/items/remove`, 'POST', { ids });
   toast(`${r.removed} tirado(s) da campanha`);
   loadItems();
 };
@@ -840,7 +840,7 @@ $('item-rows').onclick = async (e) => {
   b.textContent = 'Enviando...';
   try {
     await saveCampaign();
-    await send(`/api/campaign-items/${b.dataset.sendItem}/send`, 'POST');
+    await send(`api/campaign-items/${b.dataset.sendItem}/send`, 'POST');
     toast('✅ Enviado');
   } catch (err) { toast(err.message, true); }
   loadItems();
@@ -857,21 +857,34 @@ $('btn-aud-tags').onclick = async () => {
       <div class="tag-pick">${tagOptions()}</div>
       <label class="check"><input type="checkbox" name="requeue" value="1"> Quem já recebeu esta campanha volta para a fila</label>`, 'Adicionar');
   if (!r) return;
-  const res = await send(`/api/campaigns/${currentCampaign.id}/audience`, 'POST', { tags: r.all('tag'), requeue: r.requeue === '1' });
+  const res = await send(`api/campaigns/${currentCampaign.id}/audience`, 'POST', { tags: r.all('tag'), requeue: r.requeue === '1' });
   toast(`${res.added} entraram${res.requeued ? `, ${res.requeued} voltaram para a fila` : ''}${res.skipped ? `, ${res.skipped} ficaram de fora (saíram da lista ou sem WhatsApp)` : ''}`);
+  loadItems();
+};
+// Dentro do Fuse Control: usuários ativos de um app integrado (o painel busca pelo conector).
+fetch('api/config').then((r) => r.json()).then((cfg) => { $('btn-aud-app').hidden = !cfg.fuseApps; }).catch(() => {});
+$('btn-aud-app').onclick = async () => {
+  const { apps } = await api('api/fuse/apps');
+  if (!apps.length) return toast('Nenhum app com conector Fuse Admin ainda.', true);
+  const r = await ask('Usuários de um app', `<label for="ask-app">App</label><select id="ask-app" name="appId">${apps.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select>
+      <p class="note">Entram os usuários ativos com telefone. Eles também entram nos seus contatos. Quem pediu para sair ou não tem WhatsApp fica de fora.</p>
+      <label class="check"><input type="checkbox" name="requeue" value="1"> Quem já recebeu esta campanha volta para a fila</label>`, 'Adicionar');
+  if (!r) return;
+  const res = await send(`api/campaigns/${currentCampaign.id}/audience`, 'POST', { appId: r.appId, requeue: r.requeue === '1' });
+  toast(`${res.added} entraram${res.requeued ? `, ${res.requeued} voltaram para a fila` : ''}${res.skipped ? `, ${res.skipped} ficaram de fora (saíram da lista ou sem WhatsApp)` : ''}${res.invalid.length ? `, ${res.invalid.length} sem telefone válido` : ''}`);
   loadItems();
 };
 $('btn-aud-paste').onclick = async () => {
   const r = await ask('Colar números', '<label for="ask-text">Um por linha, nome e número em qualquer ordem. Eles também entram nos seus contatos.</label><textarea id="ask-text" name="text" rows="8" placeholder="Maria Silva 11999998888"></textarea><label class="check"><input type="checkbox" name="requeue" value="1" checked> Quem já recebeu esta campanha volta para a fila</label>', 'Adicionar');
   if (!r?.text?.trim()) return;
-  const res = await send(`/api/campaigns/${currentCampaign.id}/audience`, 'POST', { text: r.text, requeue: r.requeue === '1' });
+  const res = await send(`api/campaigns/${currentCampaign.id}/audience`, 'POST', { text: r.text, requeue: r.requeue === '1' });
   toast(`${res.added} entraram${res.requeued ? `, ${res.requeued} voltaram para a fila` : ''}${res.invalid.length ? `, ${res.invalid.length} linha(s) sem número válido` : ''}`, res.invalid.length > 0);
   loadItems();
 };
 
 // ---- Agendamentos ----
 async function loadSchedules() {
-  const { schedules } = await api('/api/schedules');
+  const { schedules } = await api('api/schedules');
   $('schedules').innerHTML = schedules.length ? schedules.map((s) => {
     const days = s.days.length === 7 ? 'Todos os dias' : s.days.split('').map((d) => DAY_NAMES[d]).join(', ');
     const low = s.mode === 'sequence' && s.unused <= 2;
@@ -897,7 +910,7 @@ function renderDays(containerId, value) {
 const readDays = (containerId) => [...$(containerId).querySelectorAll('input:checked')].map((i) => i.value).join('');
 
 async function openSchedule(id) {
-  currentSchedule = id ? await api('/api/schedules/' + id) : null;
+  currentSchedule = id ? await api('api/schedules/' + id) : null;
   const s = currentSchedule;
   $('schedule-list-view').hidden = true;
   $('schedule-editor').hidden = false;
@@ -934,7 +947,7 @@ async function loadGroups() {
   btn.disabled = true;
   btn.textContent = 'Carregando...';
   try {
-    groupsCache = (await api('/api/whatsapp/groups')).groups;
+    groupsCache = (await api('api/whatsapp/groups')).groups;
     const cur = $('s-group').value;
     $('s-group').innerHTML = '<option value="">Escolha o grupo</option>' + groupsCache.map((g) => `<option value="${esc(g.id)}" ${g.id === cur ? 'selected' : ''}>${esc(g.name)}${g.size ? ` (${g.size})` : ''}</option>`).join('');
     if (cur && !groupsCache.some((g) => g.id === cur)) $('s-group').insertAdjacentHTML('beforeend', `<option value="${esc(cur)}" selected>${esc(currentSchedule?.target_name || cur)}</option>`);
@@ -963,8 +976,8 @@ $('form-schedule').onsubmit = async (e) => {
     active: $('s-active').checked,
   };
   try {
-    const saved = currentSchedule ? await send('/api/schedules/' + currentSchedule.id, 'PUT', body) : await send('/api/schedules', 'POST', body);
-    currentSchedule = await api('/api/schedules/' + saved.id);
+    const saved = currentSchedule ? await send('api/schedules/' + currentSchedule.id, 'PUT', body) : await send('api/schedules', 'POST', body);
+    currentSchedule = await api('api/schedules/' + saved.id);
     $('btn-sched-run').hidden = $('btn-sched-delete').hidden = false;
     $('s-saved').textContent = 'Salvo ✓';
     renderContents();
@@ -1004,10 +1017,10 @@ $('form-content').onsubmit = async (e) => {
       const fd = new FormData();
       fd.append('text', part);
       if (file) fd.append('image', file);
-      await send(`/api/schedules/${currentSchedule.id}/contents`, 'POST', fd);
+      await send(`api/schedules/${currentSchedule.id}/contents`, 'POST', fd);
     }
     $('form-content').reset();
-    currentSchedule = await api('/api/schedules/' + currentSchedule.id);
+    currentSchedule = await api('api/schedules/' + currentSchedule.id);
     renderContents();
     toast(parts.length > 1 ? `${parts.length} conteúdos adicionados` : 'Conteúdo adicionado');
   } catch (err) { toast(err.message, true); }
@@ -1018,8 +1031,8 @@ $('s-contents').onclick = async (e) => {
   const edit = e.target.closest('[data-edit-content]');
   if (del) {
     if (!(await confirmBox('Apagar conteúdo', 'Apagar este conteúdo?', 'Apagar'))) return;
-    await send('/api/schedule-contents/' + del.dataset.delContent, 'DELETE');
-    currentSchedule = await api('/api/schedules/' + currentSchedule.id);
+    await send('api/schedule-contents/' + del.dataset.delContent, 'DELETE');
+    currentSchedule = await api('api/schedules/' + currentSchedule.id);
     renderContents();
   }
   if (edit) {
@@ -1041,9 +1054,9 @@ $('form-edit-content').onsubmit = async (e) => {
   if ($('ec-image').files[0]) fd.append('image', $('ec-image').files[0]);
   if ($('ec-remove-image').checked) fd.append('removeImage', '1');
   try {
-    await send('/api/schedule-contents/' + editingContent.id, 'PUT', fd);
+    await send('api/schedule-contents/' + editingContent.id, 'PUT', fd);
     $('dlg-content').close();
-    currentSchedule = await api('/api/schedules/' + currentSchedule.id);
+    currentSchedule = await api('api/schedules/' + currentSchedule.id);
     renderContents();
   } catch (err) { toast(err.message, true); }
 };
@@ -1052,16 +1065,16 @@ $('btn-sched-run').onclick = async () => {
   const b = $('btn-sched-run');
   b.disabled = true;
   try {
-    await send(`/api/schedules/${currentSchedule.id}/run`, 'POST');
+    await send(`api/schedules/${currentSchedule.id}/run`, 'POST');
     toast('✅ Enviado');
-    currentSchedule = await api('/api/schedules/' + currentSchedule.id);
+    currentSchedule = await api('api/schedules/' + currentSchedule.id);
     renderContents();
   } catch (err) { toast(err.message, true); }
   b.disabled = false;
 };
 $('btn-sched-delete').onclick = async () => {
   if (!(await confirmBox('Apagar agendamento', `Apagar "${currentSchedule.name}" e todos os conteúdos dele?`, 'Apagar'))) return;
-  await send('/api/schedules/' + currentSchedule.id, 'DELETE');
+  await send('api/schedules/' + currentSchedule.id, 'DELETE');
   closeSchedule();
   loadSchedules();
 };
@@ -1152,8 +1165,8 @@ function socialCard(p, net) {
 async function loadPosts() {
   const batch = $('post-batch').value;
   let [{ posts }, { batches }] = await Promise.all([
-    api(`/api/posts?status=${postFilter}${postNet ? '&rede=' + postNet : ''}${batch ? '&lote=' + encodeURIComponent(batch) : ''}`),
-    api('/api/posts/batches'),
+    api(`api/posts?status=${postFilter}${postNet ? '&rede=' + postNet : ''}${batch ? '&lote=' + encodeURIComponent(batch) : ''}`),
+    api('api/posts/batches'),
   ]);
   $('post-batch').innerHTML = '<option value="">Todos os lotes</option>' + batches.map((b) => `<option value="${esc(b.batch)}">${esc(b.batch)} (${b.pending} próximos, ${b.sent} enviados${b.failed ? `, ${b.failed} falhas` : ''})</option>`).join('');
   $('post-batch').value = batches.some((b) => b.batch === batch) ? batch : '';
@@ -1202,14 +1215,14 @@ async function onPostClick(e, reload) {
     if (!(await confirmBox(label, 'Fazer agora, antes do horário? Vídeo nas redes pode levar alguns minutos.', label))) return;
     sendNow.disabled = true;
     sendNow.textContent = 'Enviando...';
-    try { await send(`/api/posts/${sendNow.dataset.sendPost}/send-now`, 'POST'); toast(label === 'Publicar agora' ? '✅ Publicado' : '✅ Enviado'); } catch (err) { toast(err.message, true); }
+    try { await send(`api/posts/${sendNow.dataset.sendPost}/send-now`, 'POST'); toast(label === 'Publicar agora' ? '✅ Publicado' : '✅ Enviado'); } catch (err) { toast(err.message, true); }
     return reload();
   }
   const c = e.target.closest('[data-cancel-post]');
   const r = e.target.closest('[data-retry-post]');
   if (c) {
     if (!(await confirmBox('Cancelar envio', 'Cancelar este envio programado?', 'Cancelar envio'))) return;
-    await send('/api/posts/cancel', 'POST', { ids: [Number(c.dataset.cancelPost)] });
+    await send('api/posts/cancel', 'POST', { ids: [Number(c.dataset.cancelPost)] });
     reload();
   }
   if (r) {
@@ -1217,14 +1230,14 @@ async function onPostClick(e, reload) {
     const def = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     const a = await ask('Programar de novo', `<label for="ask-when">Quando</label><input id="ask-when" name="when" type="datetime-local" value="${def}" required>`, 'Programar');
     if (!a) return;
-    await send(`/api/posts/${r.dataset.retryPost}/retry`, 'POST', { quando: a.when.replace('T', ' ') });
+    await send(`api/posts/${r.dataset.retryPost}/retry`, 'POST', { quando: a.when.replace('T', ' ') });
     toast('Programado de novo');
     reload();
   }
 }
 // Escolher da biblioteca (busca por nome ou pasta). Devolve as mídias marcadas.
 async function pickLibrary(keep = () => true, skip = []) {
-  const { media: all } = await api('/api/media');
+  const { media: all } = await api('api/media');
   const opts = all.filter((m) => keep(m) && !skip.includes(m.id));
   if (!opts.length) { toast(all.length ? 'Não há outras mídias que sirvam aqui na biblioteca' : 'A biblioteca está vazia', true); return []; }
   const pending = ask('Escolher da biblioteca', `<input type="search" id="pick-search" placeholder="Buscar pelo nome ou pasta" autocomplete="off">
@@ -1240,7 +1253,7 @@ async function pickLibrary(keep = () => true, skip = []) {
 // Editar um programado (qualquer canal): dia e hora, mídias e texto. O servidor confere as regras da rede.
 const editState = { post: null, media: [], reload: null };
 async function editPost(id, reload) {
-  const { posts: all } = await api('/api/posts?status=pending');
+  const { posts: all } = await api('api/posts?status=pending');
   const p = all.find((x) => x.id === id);
   if (!p) { toast('Este programado já saiu ou foi cancelado', true); return reload(); }
   const net = (String(p.target).match(/^(ig|fb):/) || [])[1];
@@ -1283,7 +1296,7 @@ $('form-edit-post').onsubmit = async (e) => {
   const why = net && netWhy(net, editState.media, post.format, text);
   if (why) return toast(why, true);
   try {
-    await send('/api/posts/' + post.id, 'PATCH', { texto: text, quando: $('ep-when').value.replace('T', ' '), midias: editState.media.map((m) => '#' + m.id) });
+    await send('api/posts/' + post.id, 'PATCH', { texto: text, quando: $('ep-when').value.replace('T', ' '), midias: editState.media.map((m) => '#' + m.id) });
     $('dlg-edit-post').close();
     toast('Alterações salvas');
     editState.reload();
@@ -1293,7 +1306,7 @@ $('form-edit-post').onsubmit = async (e) => {
 $('btn-cancel-batch').onclick = async () => {
   const batch = $('post-batch').value;
   if (!(await confirmBox('Cancelar lote', `Cancelar todos os próximos envios do lote "${batch}"? Os já enviados ficam no histórico.`, 'Cancelar lote'))) return;
-  const r = await send('/api/posts/cancel', 'POST', { lote: batch });
+  const r = await send('api/posts/cancel', 'POST', { lote: batch });
   toast(`${r.canceled} envio(s) cancelado(s)`);
   loadPosts();
 };
@@ -1313,7 +1326,7 @@ $('form-import').onsubmit = async (e) => {
   box.textContent = $('imp-files').files.length ? 'Enviando os arquivos e conferindo o lote...' : 'Conferindo o lote...';
   e.submitter && (e.submitter.disabled = true);
   try {
-    const res = await fetch('/api/posts/import', { method: 'POST', body: fd });
+    const res = await fetch('api/posts/import', { method: 'POST', body: fd });
     const r = await res.json();
     const warn = r.warnings?.length ? `<p>Avisos:</p><ul>${r.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : '';
     if (r.ok) {
@@ -1361,7 +1374,7 @@ function useBadge(m) {
   return '<span class="use none">Sem uso</span>';
 }
 async function loadMediaPage(selectId) {
-  const r = await api('/api/media');
+  const r = await api('api/media');
   mediaAll = r.media;
   mediaFolders = r.folders;
   for (const f of mediaFolders) newFolders.delete(f.name);
@@ -1469,7 +1482,7 @@ $('btn-media-del-sel').onclick = async () => {
   const ids = [...mediaChecked];
   const busy = ids.filter((id) => mediaAll.find((m) => m.id === id)?.pending);
   if (!(await confirmBox('Apagar mídias', `Apagar ${ids.length - busy.length} arquivo(s)?${busy.length ? ` ${busy.length} ficam, porque estão em envios programados.` : ''}`, 'Apagar'))) return;
-  for (const id of ids.filter((x) => !busy.includes(x))) await send('/api/media/' + id, 'DELETE').catch(() => {});
+  for (const id of ids.filter((x) => !busy.includes(x))) await send('api/media/' + id, 'DELETE').catch(() => {});
   mediaChecked.clear();
   if (!mediaAll.some((m) => m.id === mediaSel && !busy.includes(m.id))) mediaSel = busy.includes(mediaSel) ? mediaSel : null;
   loadMediaPage();
@@ -1483,13 +1496,13 @@ $('media-detail').addEventListener('click', async (e) => {
   const del = e.target.closest('[data-del-media]');
   if (del) {
     if (!(await confirmBox('Apagar mídia', 'Apagar este arquivo da biblioteca?', 'Apagar'))) return;
-    try { await send('/api/media/' + del.dataset.delMedia, 'DELETE'); mediaSel = null; history.replaceState(null, '', '#midias'); loadMediaPage(); } catch (err) { toast(err.message, true); }
+    try { await send('api/media/' + del.dataset.delMedia, 'DELETE'); mediaSel = null; history.replaceState(null, '', '#midias'); loadMediaPage(); } catch (err) { toast(err.message, true); }
   }
 });
 $('media-detail').addEventListener('change', async (e) => {
   if (e.target.id === 'md-folder') {
     try {
-      const m = await send('/api/media/' + mediaSel, 'PATCH', { folder: e.target.value });
+      const m = await send('api/media/' + mediaSel, 'PATCH', { folder: e.target.value });
       toast(m.folder ? `Movida para "${m.folder}"` : 'Tirada da pasta');
       loadMediaPage();
     } catch (err) { toast(err.message, true); }
@@ -1497,7 +1510,7 @@ $('media-detail').addEventListener('change', async (e) => {
   }
   if (e.target.id !== 'md-name') return;
   try {
-    const m = await send('/api/media/' + mediaSel, 'PATCH', { name: e.target.value });
+    const m = await send('api/media/' + mediaSel, 'PATCH', { name: e.target.value });
     toast('Nome salvo: ' + m.name);
     loadMediaPage();
   } catch (err) { toast(err.message, true); }
@@ -1510,7 +1523,7 @@ function uploadOne(file, li) {
     if (mediaFolder) fd.append('folder', mediaFolder);
     fd.append('files', file);
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/media');
+    xhr.open('POST', 'api/media');
     xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) li.querySelector('.bar span').style.width = `${Math.round((ev.loaded / ev.total) * 100)}%`; };
     xhr.onload = () => {
       let r = {};
@@ -1566,7 +1579,7 @@ async function askFolder(title, okText, value = '') {
   return r && r.folder.replace(/\s+/g, ' ').trim();
 }
 async function moveMedia(ids, folder) {
-  const r = await send('/api/media/move', 'POST', { ids, folder });
+  const r = await send('api/media/move', 'POST', { ids, folder });
   toast(`${r.movidas} mídia(s) ${r.pasta ? `em "${r.pasta}"` : 'sem pasta'}`);
   mediaChecked.clear();
   loadMediaPage();
@@ -1626,19 +1639,19 @@ $('btn-folder-rename').onclick = async () => {
   const to = await askFolder(`Renomear "${from}"`, 'Renomear', from);
   if (!to || to === from) return;
   if (newFolders.delete(from)) { newFolders.add(to); mediaFolder = to; return renderFolders(); }
-  try { await send('/api/media/folders/rename', 'POST', { from, to }); mediaFolder = to; toast('Pasta renomeada'); loadMediaPage(); } catch (err) { toast(err.message, true); }
+  try { await send('api/media/folders/rename', 'POST', { from, to }); mediaFolder = to; toast('Pasta renomeada'); loadMediaPage(); } catch (err) { toast(err.message, true); }
 };
 $('btn-folder-undo').onclick = async () => {
   const from = mediaFolder;
   if (newFolders.delete(from)) { mediaFolder = null; return loadMediaPage(); }
   if (!(await confirmBox('Desfazer pasta', `Desfazer a pasta "${from}"? Os arquivos dela não são apagados: ficam em "Sem pasta".`, 'Desfazer pasta'))) return;
-  try { await send('/api/media/folders/rename', 'POST', { from, to: '' }); mediaFolder = ''; loadMediaPage(); } catch (err) { toast(err.message, true); }
+  try { await send('api/media/folders/rename', 'POST', { from, to: '' }); mediaFolder = ''; loadMediaPage(); } catch (err) { toast(err.message, true); }
 };
 
 // ---- Instagram e Facebook ----
 let socialAccounts = [];
 async function loadSocial() {
-  const r = await api('/api/social');
+  const r = await api('api/social');
   socialAccounts = r.accounts;
   $('social-redirect').textContent = r.redirectUri;
   $('social-domain').textContent = new URL(r.siteUrl).hostname;
@@ -1657,7 +1670,7 @@ async function loadSocial() {
 $('form-social').onsubmit = async (e) => {
   e.preventDefault();
   try {
-    await send('/api/social/app', 'PUT', { appId: $('soc-app-id').value, appSecret: $('soc-secret').value, configId: $('soc-config').value });
+    await send('api/social/app', 'PUT', { appId: $('soc-app-id').value, appSecret: $('soc-secret').value, configId: $('soc-config').value });
     toast('App da Meta salvo. Agora toque em "Conectar com Facebook".');
     loadSocial();
   } catch (err) { toast(err.message, true); }
@@ -1665,7 +1678,7 @@ $('form-social').onsubmit = async (e) => {
 $('form-social-token').onsubmit = async (e) => {
   e.preventDefault();
   try {
-    const r = await send('/api/social/token', 'POST', { token: $('soc-token').value });
+    const r = await send('api/social/token', 'POST', { token: $('soc-token').value });
     $('soc-token').value = '';
     toast(`${r.pages} Página(s) e ${r.instagram} Instagram conectados`);
     loadSocial();
@@ -1676,7 +1689,7 @@ async function refreshSocial(btn) {
   const old = btn.textContent;
   btn.textContent = 'Buscando na Meta...';
   try {
-    const r = await send('/api/social/refresh', 'POST');
+    const r = await send('api/social/refresh', 'POST');
     toast(`${r.pages} Página(s) e ${r.instagram} Instagram${r.failed ? ` · ${r.failed} Página(s) sem resposta` : ''}`);
   } catch (err) { toast(err.message, true); }
   btn.disabled = false;
@@ -1688,7 +1701,7 @@ $('social-accounts').onclick = async (e) => {
   const b = e.target.closest('[data-unlink]');
   if (!b) return;
   if (!(await confirmBox('Desconectar conta', 'Desconectar esta conta? Os posts programados para ela vão falhar até você conectar de novo.', 'Desconectar'))) return;
-  await send('/api/social/accounts/' + b.dataset.unlink, 'DELETE');
+  await send('api/social/accounts/' + b.dataset.unlink, 'DELETE');
   loadSocial();
 };
 // Volta do login do Facebook: /?social_ok=... ou /?social_erro=...
@@ -1721,7 +1734,7 @@ function netSummary(n, o) {
 }
 async function loadOverview() {
   let o;
-  try { o = await api('/api/overview'); } catch { return; }
+  try { o = await api('api/overview'); } catch { return; }
   $('home-date').textContent = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
   const w = o.whatsapp;
   const waState = w.state === 'ready' ? (w.health === 'red' ? 'Pausado' : 'Conectado') : w.state === 'qr' ? 'Desconectado' : 'Abrindo';
@@ -1847,7 +1860,7 @@ function buildNet(n) {
       li.innerHTML = '<small></small><span class="bar"><span></span></span>';
       const id = await uploadOne(f, li);
       if (!id) { toast(`${f.name}: ${li.querySelector('small').textContent}`, true); continue; }
-      const { media: all } = await api('/api/media');
+      const { media: all } = await api('api/media');
       const m = all.find((x) => x.id === id);
       if (m) st.media.push(m);
     }
@@ -1933,7 +1946,7 @@ function renderNetPreview(n) {
 async function loadNet(n) {
   const v = netView(n);
   if (!v.childElementCount) buildNet(n);
-  const r = await api('/api/social');
+  const r = await api('api/social');
   socialAccounts = r.accounts;
   const N = NETS[n];
   const accs = r.accounts.filter((a) => a.network === N.network);
@@ -1958,8 +1971,8 @@ async function loadNetPosts(n) {
   const v = netView(n);
   const st = netState[n];
   const [{ posts: list }, { posts: all }] = await Promise.all([
-    api(`/api/posts?rede=${n}&status=${st.tab}`),
-    api(`/api/posts?rede=${n}&status=all&de=${nowStamp().slice(0, 10)}`),
+    api(`api/posts?rede=${n}&status=${st.tab}`),
+    api(`api/posts?rede=${n}&status=all&de=${nowStamp().slice(0, 10)}`),
   ]);
   const today = nowStamp().slice(0, 10);
   const t = all.filter((p) => p.send_at.startsWith(today));
@@ -1990,14 +2003,14 @@ async function submitNet(n) {
   const busy = v.querySelector('[data-busy]');
   btn.disabled = true;
   try {
-    const r = await send('/api/posts/batch', 'POST', { lote: N.name, envios: accs.map((a) => ({ quando: when, rede: N.network, conta: a.ext_id, texto: text, midias: st.media.map((m) => '#' + m.id), formato: st.format || undefined })) });
+    const r = await send('api/posts/batch', 'POST', { lote: N.name, envios: accs.map((a) => ({ quando: when, rede: N.network, conta: a.ext_id, texto: text, midias: st.media.map((m) => '#' + m.id), formato: st.format || undefined })) });
     if (later) toast(`${r.created} post(s) programado(s)`);
     else {
       let ok = 0;
       for (const id of r.ids) {
         busy.textContent = `Publicando ${ok + 1} de ${r.ids.length}...${st.media.some((m) => m.kind === 'video') ? ' Vídeo pode levar alguns minutos.' : ''}`;
-        try { await send(`/api/posts/${id}/send-now`, 'POST'); ok++; } catch (err) {
-          await send('/api/posts/cancel', 'POST', { ids: [id] }).catch(() => {});
+        try { await send(`api/posts/${id}/send-now`, 'POST'); ok++; } catch (err) {
+          await send('api/posts/cancel', 'POST', { ids: [id] }).catch(() => {});
           toast(`Não publicou: ${err.message}`, true);
         }
       }
@@ -2018,7 +2031,7 @@ async function loadPageLook() {
   if (!id) return;
   look.innerHTML = '<p class="note">Carregando...</p>';
   try {
-    const p = await api('/api/social/page/' + encodeURIComponent(id));
+    const p = await api('api/social/page/' + encodeURIComponent(id));
     look.innerHTML = `<div class="look-cover">${p.capa ? `<img src="${esc(p.capa)}" alt="Capa atual">` : '<span>Sem capa</span>'}</div>
       <div class="look-row"><span class="look-pic">${p.foto ? `<img src="${esc(p.foto)}" alt="Foto atual">` : ''}</span>
       <span><b>${esc(p.nome)}</b><small>${p.seguidores ?? p.curtidas ?? 0} seguidores${p.categoria ? ' · ' + esc(p.categoria) : ''}</small>${p.link ? `<a class="link" href="${esc(p.link)}" target="_blank" rel="noopener">Abrir no Facebook</a>` : ''}</span></div>`;
@@ -2027,14 +2040,14 @@ async function loadPageLook() {
 async function setPageImage(kind) {
   const v = netView('fb');
   const page = v.querySelector('[data-page]').value;
-  const { media: all } = await api('/api/media');
+  const { media: all } = await api('api/media');
   const imgs = all.filter((m) => m.kind === 'image');
   if (!imgs.length) return toast('Suba a imagem em Mídias primeiro', true);
   const r = await ask(kind === 'capa' ? 'Escolher a capa' : 'Escolher a foto de perfil', `<div class="pick-grid">${imgs.map((m, i) => `<label class="pick"><input type="radio" name="media" value="${m.id}" ${i ? '' : 'checked'}><span class="cm-thumb image">${mediaThumb(m)}</span><small>${esc(m.name)}</small></label>`).join('')}</div>`, kind === 'capa' ? 'Usar como capa' : 'Usar como foto');
   if (!r) return;
   try {
     toast('Enviando para o Facebook...');
-    await send('/api/social/page-image', 'POST', { page, mediaId: Number(r.media), kind });
+    await send('api/social/page-image', 'POST', { page, mediaId: Number(r.media), kind });
     toast(kind === 'capa' ? '✅ Capa trocada' : '✅ Foto de perfil trocada');
     setTimeout(loadPageLook, 1500);
   } catch (err) { toast(err.message, true); }
@@ -2042,15 +2055,15 @@ async function setPageImage(kind) {
 
 // ---- Chaves de API ----
 async function loadKeys() {
-  const { keys } = await api('/api/keys');
+  const { keys } = await api('api/keys');
   $('keys').innerHTML = keys.length ? keys.map((k) => `<li><span><b>${esc(k.name)}</b><small>${esc(k.prefix)}… · criada ${esc(shortDate(k.created_at))}${k.last_used_at ? ` · usada ${esc(shortDate(k.last_used_at))}` : ' · nunca usada'}</small></span><button class="quiet danger" data-revoke="${k.id}">Revogar</button></li>`).join('')
     : '<li class="empty-line">Nenhuma chave.</li>';
 }
 $('btn-new-key').onclick = async () => {
   const r = await ask('Gerar chave de API', '<label for="ask-kname">Nome (para saber onde ela é usada)</label><input id="ask-kname" name="name" type="text" maxlength="60" placeholder="Claude no meu computador" required>', 'Gerar');
   if (!r) return;
-  const k = await send('/api/keys', 'POST', { name: r.name });
-  const url = location.origin + '/mcp';
+  const k = await send('api/keys', 'POST', { name: r.name });
+  const url = new URL('mcp', location.href).href;
   $('key-value').textContent = k.key;
   $('key-url').textContent = url;
   $('key-mcp').textContent = `claude mcp add --transport http zapfuse ${url} --header "Authorization: Bearer ${k.key}"`;
@@ -2063,13 +2076,13 @@ $('keys').onclick = async (e) => {
   const b = e.target.closest('[data-revoke]');
   if (!b) return;
   if (!(await confirmBox('Revogar chave', 'Revogar esta chave? O que usa ela para de funcionar na hora.', 'Revogar'))) return;
-  await send('/api/keys/' + b.dataset.revoke, 'DELETE');
+  await send('api/keys/' + b.dataset.revoke, 'DELETE');
   loadKeys();
 };
 
 // ---- Contatos ----
 async function loadTags() {
-  const r = await api('/api/contacts');
+  const r = await api('api/contacts');
   contacts = r.contacts;
   tags = r.tags;
   $('tag-list').innerHTML = tags.map((t) => `<option value="${esc(t.tag)}">`).join('');
@@ -2078,7 +2091,7 @@ async function loadTags() {
 // Filtro por campanha: ids dos contatos da campanha escolhida (com a situação de cada um).
 let campFilterItems = null;
 async function loadCampFilter() {
-  const { campaigns: list } = await api('/api/campaigns');
+  const { campaigns: list } = await api('api/campaigns');
   const cur = $('camp-filter').value;
   $('camp-filter').innerHTML = '<option value="">Todas as campanhas</option>' + list.map((c) => `<option value="${c.id}">Campanha: ${esc(c.name)}</option>`).join('');
   $('camp-filter').value = list.some((c) => String(c.id) === cur) ? cur : '';
@@ -2087,7 +2100,7 @@ async function loadCampFilter() {
 async function refreshCampFilter() {
   const id = $('camp-filter').value;
   $('camp-status-filter').hidden = !id;
-  campFilterItems = id ? (await api(`/api/campaigns/${id}/items`)).items : null;
+  campFilterItems = id ? (await api(`api/campaigns/${id}/items`)).items : null;
 }
 async function loadContacts() {
   await Promise.all([loadTags(), loadCampFilter()]);
@@ -2155,11 +2168,11 @@ document.addEventListener('click', async (e) => {
   if (show) { $('tag-filter').value = show.dataset.tagShow; return renderContacts(); }
   if (ren) {
     const r = await ask('Renomear etiqueta', `<label for="ask-tagname">Novo nome para "${esc(ren.dataset.tagRename)}"</label><input id="ask-tagname" name="name" type="text" list="tag-list" required value="${esc(ren.dataset.tagRename)}">`, 'Renomear');
-    if (r) { const x = await send('/api/tags/rename', 'POST', { from: ren.dataset.tagRename, to: r.name }); toast(`${x.changed} contato(s) atualizados`); await loadContacts(); }
+    if (r) { const x = await send('api/tags/rename', 'POST', { from: ren.dataset.tagRename, to: r.name }); toast(`${x.changed} contato(s) atualizados`); await loadContacts(); }
     return openTags();
   }
   if (await confirmBox('Apagar etiqueta', `Tirar a etiqueta "${del.dataset.tagDel}" de todos os contatos? Os contatos ficam.`, 'Apagar etiqueta')) {
-    const x = await send('/api/tags/rename', 'POST', { from: del.dataset.tagDel, to: '' });
+    const x = await send('api/tags/rename', 'POST', { from: del.dataset.tagDel, to: '' });
     toast(`Etiqueta tirada de ${x.changed} contato(s)`);
     await loadContacts();
   }
@@ -2184,7 +2197,7 @@ $('btn-c-tag').onclick = async () => {
   const ids = selectedContacts();
   const r = await ask('Pôr etiqueta', `<label for="ask-tag">Etiqueta(s) para ${ids.length} contato(s), separadas por vírgula</label><input id="ask-tag" name="tag" type="text" list="tag-list" required>`, 'Pôr');
   if (!r) return;
-  const res = await send('/api/contacts/bulk', 'POST', { ids, action: 'tag', add: r.tag });
+  const res = await send('api/contacts/bulk', 'POST', { ids, action: 'tag', add: r.tag });
   toast(`Etiqueta posta em ${res.changed} contato(s)`);
   loadContacts();
 };
@@ -2192,29 +2205,29 @@ $('btn-c-untag').onclick = async () => {
   const ids = selectedContacts();
   const r = await ask('Tirar etiqueta', `<label for="ask-tag">Etiqueta a tirar de ${ids.length} contato(s)</label><input id="ask-tag" name="tag" type="text" list="tag-list" required>`, 'Tirar');
   if (!r) return;
-  await send('/api/contacts/bulk', 'POST', { ids, action: 'tag', remove: r.tag });
+  await send('api/contacts/bulk', 'POST', { ids, action: 'tag', remove: r.tag });
   loadContacts();
 };
 $('btn-c-campaign').onclick = async () => {
   const ids = selectedContacts();
-  const { campaigns: list } = await api('/api/campaigns');
+  const { campaigns: list } = await api('api/campaigns');
   if (!list.length) return toast('Crie uma campanha primeiro', true);
   const r = await ask('Colocar numa campanha', `<label for="ask-camp">Campanha para ${ids.length} contato(s)</label>
     <select id="ask-camp" name="campaignId">${list.map((c) => `<option value="${c.id}">${esc(c.name)} (${CAMP_LABEL[c.status]})</option>`).join('')}</select>
     <label class="check"><input type="checkbox" name="requeue" value="1"> Quem já recebeu esta campanha volta para a fila</label>`, 'Colocar');
   if (!r) return;
-  const res = await send('/api/contacts/bulk', 'POST', { ids, action: 'campaign', campaignId: Number(r.campaignId), requeue: r.requeue === '1' });
+  const res = await send('api/contacts/bulk', 'POST', { ids, action: 'campaign', campaignId: Number(r.campaignId), requeue: r.requeue === '1' });
   toast(`${res.added} entraram na campanha${res.requeued ? `, ${res.requeued} voltaram para a fila` : ''}${res.skipped ? `, ${res.skipped} ficaram de fora` : ''}`);
 };
 $('btn-c-verify').onclick = async () => {
-  const r = await send('/api/verify/add', 'POST', { fromContacts: true, ids: selectedContacts() });
+  const r = await send('api/verify/add', 'POST', { fromContacts: true, ids: selectedContacts() });
   toast(`${r.total} contato(s) na fila de verificação`);
   location.hash = '#verificar';
 };
 $('btn-c-delete').onclick = async () => {
   const ids = selectedContacts();
   if (!(await confirmBox('Apagar contatos', `Apagar ${ids.length} contato(s)? Eles saem também das campanhas. O histórico de envios fica.`, 'Apagar'))) return;
-  const res = await send('/api/contacts/bulk', 'POST', { ids, action: 'delete' });
+  const res = await send('api/contacts/bulk', 'POST', { ids, action: 'delete' });
   toast(`${res.removed} apagado(s)`);
   loadContacts();
 };
@@ -2232,7 +2245,7 @@ $('contact-rows').onclick = (e) => {
 $('form-contact').onsubmit = async (e) => {
   e.preventDefault();
   try {
-    await send('/api/contacts/' + editingContact.id, 'PUT', { name: $('ct-name').value, tags: $('ct-tags').value, optedOut: $('ct-optout').checked });
+    await send('api/contacts/' + editingContact.id, 'PUT', { name: $('ct-name').value, tags: $('ct-tags').value, optedOut: $('ct-optout').checked });
     $('dlg-contact').close();
     loadContacts();
   } catch (err) { toast(err.message, true); }
@@ -2258,7 +2271,7 @@ $('btn-add').onclick = async () => {
   const text = $('numbers').value;
   if (!text.trim()) return;
   try {
-    const r = await send('/api/contacts', 'POST', { text, tags: $('add-tags').value });
+    const r = await send('api/contacts', 'POST', { text, tags: $('add-tags').value });
     let msg = `${r.added} novo(s)`;
     if (r.existing) msg += `, ${r.existing} já existia(m)`;
     if (r.invalid.length) msg += `, ${r.invalid.length} linha(s) sem número válido: ${r.invalid.join(' | ')}`;
@@ -2270,7 +2283,7 @@ $('btn-add').onclick = async () => {
 async function importSent(body, button) {
   button.disabled = true;
   try {
-    const r = await send('/api/contacts/import-sent', 'POST', { ...body, tags: $('add-tags').value });
+    const r = await send('api/contacts/import-sent', 'POST', { ...body, tags: $('add-tags').value });
     $('import-result').textContent = `${r.total} já tinham recebido: ${r.added} novo(s) nos contatos.`;
     loadContacts();
     return true;
@@ -2292,10 +2305,10 @@ async function extractContacts(source, groupIds = []) {
   buttons.forEach((b) => (b.disabled = true));
   showExtractFeedback('busy', 'Lendo os contatos do seu WhatsApp...');
   try {
-    let job = await send('/api/contacts/extract', 'POST', { source, groupIds, tags: $('add-tags').value });
+    let job = await send('api/contacts/extract', 'POST', { source, groupIds, tags: $('add-tags').value });
     while (job?.state === 'running') {
       await new Promise((r) => setTimeout(r, 1000));
-      job = await api('/api/contacts/extract');
+      job = await api('api/contacts/extract');
       if (job?.total) showExtractFeedback('busy', `Lendo os contatos do seu WhatsApp: ${job.done} de ${job.total}...`);
     }
     if (!job || job.state === 'error') throw new Error(job?.error || 'A leitura foi interrompida');
@@ -2323,7 +2336,7 @@ $('btn-load-groups').onclick = async () => {
   $('btn-load-groups').disabled = true;
   showExtractFeedback('busy', 'Procurando seus grupos...');
   try {
-    const { groups } = await api('/api/whatsapp/groups');
+    const { groups } = await api('api/whatsapp/groups');
     $('group-options').innerHTML = groups.map((g) => `<label><input type="checkbox" value="${esc(g.id)}"> <span>${esc(g.name)}</span>${g.size ? `<small>${g.size} pessoas</small>` : ''}</label>`).join('');
     $('group-picker').hidden = false;
     showExtractFeedback(groups.length ? 'success' : 'warning', groups.length ? `${groups.length} grupo(s). Marque os que quiser e toque em Buscar.` : 'Nenhum grupo encontrado neste WhatsApp.');
@@ -2344,7 +2357,7 @@ $('btn-extract-groups').onclick = () => {
 // ---- Ajustes ----
 let windowsDraft = [];
 async function loadSettings() {
-  const c = await api('/api/settings');
+  const c = await api('api/settings');
   $('cfg-limit').value = c.dailyLimit;
   $('cfg-gap').value = c.minGap;
   $('cfg-cooldown').value = c.cooldownDays;
@@ -2380,7 +2393,7 @@ $('btn-add-window').onclick = () => { windowsDraft.push({ start: '18:00', end: '
 $('form-settings').onsubmit = async (e) => {
   e.preventDefault();
   try {
-    await send('/api/settings', 'PUT', {
+    await send('api/settings', 'PUT', {
       dailyLimit: Number($('cfg-limit').value),
       minGap: Number($('cfg-gap').value),
       cooldownDays: Number($('cfg-cooldown').value),
@@ -2401,7 +2414,7 @@ $('form-settings').onsubmit = async (e) => {
 // ---- Ritmo Inteligente ----
 let ritmoData = null;
 async function loadRitmo() {
-  try { ritmoData = await api('/api/ritmo'); } catch { return; }
+  try { ritmoData = await api('api/ritmo'); } catch { return; }
   const r = ritmoData;
   $('ritmo-days').innerHTML = [{ dia: 'Hoje', limite: r.hoje.limite, origem: r.hoje.origem, extra: `${r.hoje.enviados} ${r.hoje.enviados === 1 ? 'enviado' : 'enviados'}` }, ...r.proximos_dias]
     .map((d) => `<div class="ritmo-day${d.extra ? ' today' : ''}"><small>${esc(d.dia)}</small><b>${num(d.limite)}</b><span>${esc(d.extra || d.origem)}</span></div>`).join('');
@@ -2422,7 +2435,7 @@ async function loadRitmo() {
 }
 async function saveRitmo(body, ok) {
   try {
-    const r = await send('/api/ritmo', 'PUT', body);
+    const r = await send('api/ritmo', 'PUT', body);
     toast(r.ajustes_de_seguranca ? `Plano aplicado com ajustes de segurança: ${r.ajustes_de_seguranca.join('; ')}` : ok);
     loadRitmo();
   } catch (err) { toast(err.message, true); }
@@ -2445,7 +2458,7 @@ $('ritmo-camps').onchange = (e) => {
 // Linha do ritmo na lista de campanhas
 async function loadRitmoLine() {
   try {
-    const r = await api('/api/ritmo');
+    const r = await api('api/ritmo');
     $('ritmo-line').hidden = false;
     $('ritmo-line').innerHTML = `<i class="fa-solid fa-gauge-high" aria-hidden="true"></i> Ritmo de hoje: <b>${num(r.hoje.enviados)} de ${num(r.hoje.limite)}</b> (${esc(r.hoje.origem)}) · próximos dias: ${r.proximos_dias.slice(0, 4).map((d) => num(d.limite)).join(', ')} · <a class="link" href="#ajustes/whatsapp">ajustar o ritmo</a>`;
   } catch { /* só informativo */ }
@@ -2453,8 +2466,8 @@ async function loadRitmoLine() {
 
 // ---- Conta ----
 $('btn-logout-app').onclick = async () => {
-  await fetch('/auth/logout', { method: 'POST' });
-  location.href = '/login.html';
+  await fetch('auth/logout', { method: 'POST' });
+  location.href = 'login.html';
 };
 $('btn-password').onclick = () => {
   $('form-password').reset();
@@ -2467,7 +2480,7 @@ $('form-password').onsubmit = async (e) => {
   const f = new FormData($('form-password'));
   if (f.get('password') !== f.get('password2')) return ($('pw-error').textContent = 'As senhas não conferem.');
   try {
-    await send('/api/password', 'POST', { current: f.get('current'), password: f.get('password') });
+    await send('api/password', 'POST', { current: f.get('current'), password: f.get('password') });
     $('dlg-password').close();
     toast('Senha alterada');
   } catch (err) {
@@ -2477,7 +2490,7 @@ $('form-password').onsubmit = async (e) => {
 document.querySelectorAll('[data-close]').forEach((b) => (b.onclick = () => b.closest('dialog').close()));
 
 (async () => {
-  const me = await api('/api/me');
+  const me = await api('api/me');
   $('pw-current').hidden = !me.hasPassword;
   $('user-name').textContent = me.name || me.email;
   $('user').title = me.email;
@@ -2533,7 +2546,7 @@ async function loadMetrics() {
   const sel = $('mt-account');
   try {
     if (mt.src === 'ads') {
-      if (!mt.adAccounts) mt.adAccounts = await api('/api/ads/accounts');
+      if (!mt.adAccounts) mt.adAccounts = await api('api/ads/accounts');
       const cur = sel.value;
       sel.innerHTML = mt.adAccounts.map((a) => `<option value="${esc(a.id)}">${esc(a.nome)}${a.situacao !== 'ativa' ? ` (${esc(a.situacao)})` : ''}</option>`).join('');
       if (mt.adAccounts.some((a) => a.id === cur)) sel.value = cur;
@@ -2541,11 +2554,11 @@ async function loadMetrics() {
       if (!mt.adAccounts.length) { body.innerHTML = '<p class="empty">Nenhuma conta de anúncio liberada. Gere um token novo marcando as contas de anúncio e cole em Ajustes.</p>'; return; }
       body.innerHTML = '<p class="note">Buscando os anúncios na Meta...</p>';
       const q = new URLSearchParams({ conta_anuncio: sel.value, periodo: $('mt-period').value, nivel: $('mt-level').value });
-      const r = await api('/api/ads/insights?' + q);
+      const r = await api('api/ads/insights?' + q);
       if (seq !== mt.seq) return;
       return renderAds(r);
     }
-    if (!socialAccounts.length) socialAccounts = (await api('/api/social')).accounts;
+    if (!socialAccounts.length) socialAccounts = (await api('api/social')).accounts;
     const net = mt.src === 'ig' ? 'instagram' : 'facebook';
     const accs = socialAccounts.filter((a) => a.network === net);
     sel.hidden = !accs.length;
@@ -2556,8 +2569,8 @@ async function loadMetrics() {
     body.innerHTML = '<p class="note">Buscando as métricas na Meta... a primeira vez pode levar alguns segundos.</p>';
     const q = new URLSearchParams({ rede: net, conta: sel.value });
     const [acc, best] = await Promise.all([
-      api(`/api/insights/account?${q}&dias=${$('mt-period').value}`),
-      api(`/api/insights/best?${q}&limite=50`),
+      api(`api/insights/account?${q}&dias=${$('mt-period').value}`),
+      api(`api/insights/best?${q}&limite=50`),
     ]);
     if (seq !== mt.seq) return;
     renderSocialMetrics(net, acc, best);
@@ -2623,7 +2636,7 @@ $('mt-reload').onclick = () => { mt.adAccounts = null; loadMetrics(); };
 
 // ---- Ajustes: e-mail (Velomail) ----
 async function loadEmailSettings() {
-  const e = await api('/api/email/settings');
+  const e = await api('api/email/settings');
   $('em-key').value = '';
   $('em-key').placeholder = e.hasKey ? `Guardada (termina em ${e.keyEnd}); deixe vazio para manter` : 're_...';
   $('em-from').value = e.fromEmail;
@@ -2637,7 +2650,7 @@ async function loadEmailSettings() {
 $('form-email').onsubmit = async (e) => {
   e.preventDefault();
   try {
-    await send('/api/email/settings', 'PUT', { apiKey: $('em-key').value || undefined, fromEmail: $('em-from').value, fromName: $('em-from-name').value, replyTo: $('em-reply').value, footer: $('em-footer').value, perMinute: $('em-per-minute').value });
+    await send('api/email/settings', 'PUT', { apiKey: $('em-key').value || undefined, fromEmail: $('em-from').value, fromName: $('em-from-name').value, replyTo: $('em-reply').value, footer: $('em-footer').value, perMinute: $('em-per-minute').value });
     toast('Ajustes de e-mail salvos');
     loadEmailSettings();
   } catch (err) { toast(err.message, true); }
@@ -2646,7 +2659,7 @@ $('form-email-test').onsubmit = async (e) => {
   e.preventDefault();
   const b = e.submitter;
   b.disabled = true;
-  try { await send('/api/email/test', 'POST', { to: $('em-test-to').value }); toast('Teste enviado. Confira a caixa de entrada (e o spam).'); } catch (err) { toast(err.message, true); }
+  try { await send('api/email/test', 'POST', { to: $('em-test-to').value }); toast('Teste enviado. Confira a caixa de entrada (e o spam).'); } catch (err) { toast(err.message, true); }
   b.disabled = false;
 };
 document.addEventListener('click', (e) => {
@@ -2682,12 +2695,12 @@ async function loadChannel() {
   const ch = chState.ch;
   const C = OUTCH[ch];
   const box = $('ch-camps');
-  if (!socialAccounts.length && ch !== 'email') socialAccounts = (await api('/api/social')).accounts;
+  if (!socialAccounts.length && ch !== 'email') socialAccounts = (await api('api/social')).accounts;
   const accs = ch === 'email' ? [] : socialAccounts.filter((a) => a.network === C.net);
   const [camps, ppl, em] = await Promise.all([
-    api('/api/outreach/campaigns?canal=' + ch),
-    api('/api/outreach/people?limite=60&canal=' + ch),
-    ch === 'email' ? api('/api/email/settings') : null,
+    api('api/outreach/campaigns?canal=' + ch),
+    api('api/outreach/people?limite=60&canal=' + ch),
+    ch === 'email' ? api('api/email/settings') : null,
   ]);
   if (chState.ch !== ch) return;
   const ready = ch === 'email' ? em.hasKey && em.fromEmail : accs.length;
@@ -2730,7 +2743,7 @@ $('ch-camps').addEventListener('click', async (e) => {
     const msg = $('ch-camps').querySelector('[data-sync-msg]');
     msg.textContent = 'Buscando na Meta...';
     try {
-      const r = await send('/api/outreach/sync', 'POST', { canal: chState.ch });
+      const r = await send('api/outreach/sync', 'POST', { canal: chState.ch });
       toast(`${r.pessoas} conversa(s) encontrada(s)`);
       await loadChannel();
       if (r.erros.length) $('ch-camps').querySelector('[data-sync-msg]').textContent = r.erros.join(' · ');
@@ -2741,7 +2754,7 @@ $('ch-camps').addEventListener('submit', async (e) => {
   if (!e.target.matches('[data-add-emails]')) return;
   e.preventDefault();
   try {
-    const r = await send('/api/outreach/people', 'POST', { text: $('ch-emails').value, tags: $('ch-tags').value });
+    const r = await send('api/outreach/people', 'POST', { text: $('ch-emails').value, tags: $('ch-tags').value });
     toast(`${r.adicionados} adicionado(s)${r.atualizados ? `, ${r.atualizados} atualizado(s)` : ''}${r.invalidos ? `, ${r.invalidos} inválido(s)` : ''}`);
     loadChannel();
   } catch (err) { toast(err.message, true); }
@@ -2749,7 +2762,7 @@ $('ch-camps').addEventListener('submit', async (e) => {
 async function openChannelCampaign(id) {
   const ch = chState.ch;
   const C = OUTCH[ch];
-  const c = id ? await api('/api/outreach/campaigns/' + id) : null;
+  const c = id ? await api('api/outreach/campaigns/' + id) : null;
   chState.camp = c;
   chState.media = c?.midia || null;
   const accs = ch === 'email' ? [] : socialAccounts.filter((a) => a.network === C.net);
@@ -2791,14 +2804,14 @@ async function openChannelCampaign(id) {
     </div>`;
   renderChMedia();
   if (c) refreshChProgress(c.id);
-  if (c?.status === 'active') api(`/api/outreach/campaigns/${c.id}/diagnosis`).then((d) => { if (chState.camp?.id === c.id) renderSendDiag(ed.querySelector('[data-ch-diag]'), d); }).catch(() => {});
+  if (c?.status === 'active') api(`api/outreach/campaigns/${c.id}/diagnosis`).then((d) => { if (chState.camp?.id === c.id) renderSendDiag(ed.querySelector('[data-ch-diag]'), d); }).catch(() => {});
 }
 async function refreshChProgress(id) {
   clearTimeout(progTimer);
   const el = $('ch-editor').querySelector('[data-ch-prog]');
   if (!el || chState.camp?.id !== id || $('ch-editor').hidden) return;
   let p;
-  try { p = await api(`/api/outreach/campaigns/${id}/progress`); } catch { return; }
+  try { p = await api(`api/outreach/campaigns/${id}/progress`); } catch { return; }
   if (chState.camp?.id !== id) return;
   renderProgress(el, p);
   if (p.status === 'active') progTimer = setTimeout(() => refreshChProgress(id), 15000);
@@ -2819,25 +2832,25 @@ $('ch-editor').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-ch-start]');
     b.disabled = true;
     try {
-      const d = await send(`/api/outreach/campaigns/${c.id}/start`, 'POST');
+      const d = await send(`api/outreach/campaigns/${c.id}/start`, 'POST');
       await openChannelCampaign(c.id);
       renderSendDiag($('ch-editor').querySelector('[data-ch-diag]'), d, d.iniciada);
     } catch (err) { toast(err.message, true); b.disabled = false; }
     return;
   }
   if (e.target.closest('[data-ch-toggle]')) {
-    try { await send(`/api/outreach/campaigns/${c.id}/status`, 'POST', { status: c.status === 'active' ? 'paused' : 'active' }); openChannelCampaign(c.id); } catch (err) { toast(err.message, true); }
+    try { await send(`api/outreach/campaigns/${c.id}/status`, 'POST', { status: c.status === 'active' ? 'paused' : 'active' }); openChannelCampaign(c.id); } catch (err) { toast(err.message, true); }
     return;
   }
   if (e.target.closest('[data-ch-del]')) {
     if (!(await confirmBox('Apagar campanha', `Apagar "${c.nome}"? O público continua.`, 'Apagar'))) return;
-    await send('/api/outreach/campaigns/' + c.id, 'DELETE');
+    await send('api/outreach/campaigns/' + c.id, 'DELETE');
     $('ch-editor').hidden = true; $('campaign-list-view').hidden = false; return loadChannel();
   }
   if (e.target.closest('[data-ch-test]')) {
     const r = await ask('Enviar teste', '<label for="ask-test-to">Para qual e-mail?</label><input id="ask-test-to" name="to" type="email" required>', 'Enviar');
     if (!r) return;
-    try { await send('/api/email/test', 'POST', { to: r.to, campaignId: c.id }); toast('Teste enviado'); } catch (err) { toast(err.message, true); }
+    try { await send('api/email/test', 'POST', { to: r.to, campaignId: c.id }); toast('Teste enviado'); } catch (err) { toast(err.message, true); }
   }
 });
 $('ch-editor').addEventListener('submit', async (e) => {
@@ -2847,7 +2860,7 @@ $('ch-editor').addEventListener('submit', async (e) => {
   const ed = $('ch-editor');
   if (e.target.matches('[data-ch-aud]')) {
     try {
-      const r = await send(`/api/outreach/campaigns/${c.id}/audience`, 'POST', { tags: ed.querySelector('#ce-aud-tags').value, all: ed.querySelector('#ce-aud-all').checked });
+      const r = await send(`api/outreach/campaigns/${c.id}/audience`, 'POST', { tags: ed.querySelector('#ce-aud-tags').value, all: ed.querySelector('#ce-aud-all').checked });
       toast(`${r.adicionados} pessoa(s) na fila`);
       openChannelCampaign(c.id);
     } catch (err) { toast(err.message, true); }
@@ -2855,7 +2868,7 @@ $('ch-editor').addEventListener('submit', async (e) => {
   }
   const body = { name: ed.querySelector('#ce-name').value, body: ed.querySelector('#ce-body').value, perDay: ed.querySelector('#ce-perday').value, subject: ed.querySelector('#ce-subject')?.value, account: ed.querySelector('#ce-acc')?.value, mediaId: chState.media?.id || null };
   try {
-    const r = c ? await send('/api/outreach/campaigns/' + c.id, 'PUT', body) : await send('/api/outreach/campaigns', 'POST', { ...body, channel: ch });
+    const r = c ? await send('api/outreach/campaigns/' + c.id, 'PUT', body) : await send('api/outreach/campaigns', 'POST', { ...body, channel: ch });
     toast(c ? 'Campanha salva' : 'Campanha criada. Agora ponha o público na fila e ative.');
     openChannelCampaign(r.id);
   } catch (err) { toast(err.message, true); }
@@ -2872,7 +2885,7 @@ const mdLite = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([
   .split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
 
 async function reloadStudio() {
-  st.data = await api('/api/studio');
+  st.data = await api('api/studio');
   if (!curBrand()) st.brandId = st.data.brands[0]?.id || null;
   const none = !st.data.brands.length;
   $('st-brand').innerHTML = none ? '<option>Nenhuma marca</option>' : st.data.brands.map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join('');
@@ -2888,7 +2901,7 @@ async function reloadStudio() {
 }
 async function loadStudio(arg) {
   try { await reloadStudio(); } catch (err) { return toast(err.message, true); }
-  if (!st.models) api('/api/studio/models').then((m) => { st.models = m; renderModel(); }).catch(() => {});
+  if (!st.models) api('api/studio/models').then((m) => { st.models = m; renderModel(); }).catch(() => {});
   setEngine(st.engine, false);
   showSettings(arg === 'contas' || !st.data.creds.owner);
   if (st.brandId) await loadChats();
@@ -2900,7 +2913,7 @@ async function loadStudio(arg) {
   edRefresh();
   const want = /^arte-(\d+)$/.exec(arg || '')?.[1]; // link do MCP: /#estudio/arte-12
   if (want) {
-    const a = await api('/api/studio/artes/' + want).catch((err) => toast(err.message, true));
+    const a = await api('api/studio/artes/' + want).catch((err) => toast(err.message, true));
     if (a && a.marca !== st.brandId) { $('st-brand').value = a.marca; $('st-brand').onchange(); }
     if (a) openArte(a.id);
   }
@@ -2918,7 +2931,7 @@ async function newBrand() {
   const r = await ask('Nova marca', '<label for="ask-brand">Nome do app ou produto</label><input id="ask-brand" name="name" type="text" maxlength="80" required>', 'Criar');
   if (!r) return;
   try {
-    const b = await send('/api/studio/brands', 'POST', { name: r.name });
+    const b = await send('api/studio/brands', 'POST', { name: r.name });
     st.brandId = b.id;
     localStorage.setItem('st-brand', b.id);
     await loadStudio();
@@ -2947,13 +2960,13 @@ $('st-kit').onclick = (e) => {
 // Conversas: uma por vez no painel; as abertas ficam no botão de conversas.
 async function loadChats(openId) {
   if (!st.brandId) return;
-  const { chats } = await api('/api/studio/chats?brand=' + st.brandId).catch((err) => (toast(err.message, true), { chats: [] }));
+  const { chats } = await api('api/studio/chats?brand=' + st.brandId).catch((err) => (toast(err.message, true), { chats: [] }));
   st.chats = chats;
   const keep = openId || (chats.some((c) => c.id === st.chatId) ? st.chatId : chats.find((c) => c.engine === st.engine)?.id || null);
   await openChat(keep);
 }
 async function refreshChats() {
-  const { chats } = await api('/api/studio/chats?brand=' + st.brandId).catch(() => ({ chats: st.chats }));
+  const { chats } = await api('api/studio/chats?brand=' + st.brandId).catch(() => ({ chats: st.chats }));
   st.chats = chats;
   renderSessions();
 }
@@ -2977,7 +2990,7 @@ $('st-chat-list').onclick = async (e) => {
     e.stopPropagation();
     if (!(await confirmBox('Apagar conversa', 'A conversa some. As peças já salvas continuam em Mídias.', 'Apagar'))) return;
     try {
-      await send('/api/studio/chats/' + del.dataset.delChat, 'DELETE');
+      await send('api/studio/chats/' + del.dataset.delChat, 'DELETE');
       if (Number(del.dataset.delChat) === st.chatId) st.chatId = null;
       loadChats();
     } catch (err) { toast(err.message, true); }
@@ -3011,7 +3024,7 @@ $('st-model').onchange = async () => {
   const model = $('st-model').value;
   localStorage.setItem('st-model-' + st.engine, model);
   if (!st.chatId) return;
-  try { await send('/api/studio/chats/' + st.chatId, 'PUT', { model }); st.chat.model = model; toast('Modelo trocado: vale a partir do próximo pedido'); } catch (err) { toast(err.message, true); }
+  try { await send('api/studio/chats/' + st.chatId, 'PUT', { model }); st.chat.model = model; toast('Modelo trocado: vale a partir do próximo pedido'); } catch (err) { toast(err.message, true); }
 };
 
 async function openChat(id) {
@@ -3025,7 +3038,7 @@ async function openChat(id) {
 }
 async function pollChat(first = false) {
   const id = st.chatId;
-  const r = await api(`/api/studio/chats/${id}?after=${st.lastId}`).catch((err) => (toast(err.message, true), null));
+  const r = await api(`api/studio/chats/${id}?after=${st.lastId}`).catch((err) => (toast(err.message, true), null));
   if (!r || id !== st.chatId) return;
   st.msgs.push(...r.messages);
   if (r.messages.length) st.lastId = r.messages[r.messages.length - 1].id;
@@ -3151,11 +3164,11 @@ $('st-form').onsubmit = async (e) => {
   $('st-send').disabled = true;
   try {
     if (!st.chatId) {
-      const c = await send('/api/studio/chats', 'POST', { brand: st.brandId, engine: st.engine, model: $('st-model').value });
+      const c = await send('api/studio/chats', 'POST', { brand: st.brandId, engine: st.engine, model: $('st-model').value });
       st.chats.unshift(c);
       Object.assign(st, { chatId: c.id, chat: c, msgs: [], lastId: 0 });
     }
-    await send(`/api/studio/chats/${st.chatId}/send`, 'POST', { text, media: st.att.map((m) => m.id) });
+    await send(`api/studio/chats/${st.chatId}/send`, 'POST', { text, media: st.att.map((m) => m.id) });
     $('st-input').value = '';
     st.att = [];
     renderAtt();
@@ -3164,7 +3177,7 @@ $('st-form').onsubmit = async (e) => {
     refreshChats();
   } catch (err) { toast(err.message, true); $('st-send').disabled = false; }
 };
-$('st-stop').onclick = async () => { try { await send(`/api/studio/chats/${st.chatId}/stop`, 'POST'); } catch (err) { toast(err.message, true); } };
+$('st-stop').onclick = async () => { try { await send(`api/studio/chats/${st.chatId}/stop`, 'POST'); } catch (err) { toast(err.message, true); } };
 
 // Ditado: o navegador transforma a fala em texto no campo (Chrome e Edge).
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -3221,7 +3234,7 @@ async function afterBrandChange() {
 async function addAssets(ids, role = $('st-asset-role').value) {
   if (!ids.length) return;
   try {
-    await send(`/api/studio/brands/${st.brandId}/assets`, 'POST', { ids, role });
+    await send(`api/studio/brands/${st.brandId}/assets`, 'POST', { ids, role });
     toast(`${ids.length} imagem(ns) no acervo`);
     await afterBrandChange();
   } catch (err) { toast(err.message, true); }
@@ -3234,7 +3247,7 @@ $('st-asset-file').onchange = async (e) => {
   fd.append('folder', `Acervo - ${curBrand().name}`);
   e.target.value = '';
   try {
-    const r = await send('/api/media', 'POST', fd);
+    const r = await send('api/media', 'POST', fd);
     if (r.errors?.length) toast(r.errors[0], true);
     addAssets(r.media.map((m) => m.id));
   } catch (err) { toast(err.message, true); }
@@ -3243,19 +3256,19 @@ $('st-assets').onchange = (e) => { const s = e.target.closest('[data-asset-role]
 $('st-assets').onclick = async (e) => {
   const b = e.target.closest('[data-rm-asset]');
   if (!b) return;
-  try { await send(`/api/studio/brands/${st.brandId}/assets/${b.dataset.rmAsset}`, 'DELETE'); await afterBrandChange(); } catch (err) { toast(err.message, true); }
+  try { await send(`api/studio/brands/${st.brandId}/assets/${b.dataset.rmAsset}`, 'DELETE'); await afterBrandChange(); } catch (err) { toast(err.message, true); }
 };
 $('st-brand-form').onsubmit = async (e) => {
   e.preventDefault();
   try {
-    await send('/api/studio/brands', 'POST', { id: st.brandId, name: $('sb-name').value, about: $('sb-about').value, voice: $('sb-voice').value, colors: $('sb-colors').value, rules: $('sb-rules').value });
+    await send('api/studio/brands', 'POST', { id: st.brandId, name: $('sb-name').value, about: $('sb-about').value, voice: $('sb-voice').value, colors: $('sb-colors').value, rules: $('sb-rules').value });
     await afterBrandChange();
     $('sb-saved').textContent = 'Guia salvo. Os agentes leem esta versão no próximo pedido.';
   } catch (err) { toast(err.message, true); }
 };
 $('sb-delete').onclick = async () => {
   if (!(await confirmBox('Apagar marca', `Apagar "${curBrand().name}" com as conversas? As imagens continuam em Mídias.`, 'Apagar'))) return;
-  try { await send('/api/studio/brands/' + st.brandId, 'DELETE'); $('dlg-brand').close(); st.brandId = null; st.chatId = null; loadStudio(); } catch (err) { toast(err.message, true); }
+  try { await send('api/studio/brands/' + st.brandId, 'DELETE'); $('dlg-brand').close(); st.brandId = null; st.chatId = null; loadStudio(); } catch (err) { toast(err.message, true); }
 };
 
 // Contas e limites (engrenagem do painel do agente)
@@ -3295,7 +3308,7 @@ async function loadUsage(fresh = false) {
   if (!st.data?.creds.owner) return;
   $('st-usage-refresh').disabled = true;
   try {
-    const u = await api('/api/studio/usage' + (fresh ? '?fresh=1' : ''));
+    const u = await api('api/studio/usage' + (fresh ? '?fresh=1' : ''));
     $('st-claude-usage').innerHTML = usageHtml(u.claude);
     $('st-codex-usage').innerHTML = usageHtml(u.codex);
   } catch (err) { toast(err.message, true); } finally { $('st-usage-refresh').disabled = false; }
@@ -3328,13 +3341,13 @@ function renderCreds() {
 async function afterLogin() {
   await reloadStudio();
   loadUsage(true);
-  api('/api/studio/models').then((m) => { st.models = m; renderModel(); }).catch(() => {});
+  api('api/studio/models').then((m) => { st.models = m; renderModel(); }).catch(() => {});
 }
 $('st-claude-login').onclick = async () => {
   const b = $('st-claude-login');
   b.disabled = true;
   try {
-    const r = await send('/api/studio/claude-login', 'POST');
+    const r = await send('api/studio/claude-login', 'POST');
     $('st-claude-url').href = r.url;
     $('st-claude-flow').hidden = false;
     $('st-claude-code').value = '';
@@ -3346,7 +3359,7 @@ $('st-claude-code-form').onsubmit = async (e) => {
   const b = e.submitter;
   b.disabled = true;
   try {
-    await send('/api/studio/claude-login/code', 'POST', { code: $('st-claude-code').value });
+    await send('api/studio/claude-login/code', 'POST', { code: $('st-claude-code').value });
     $('st-claude-flow').hidden = true;
     toast('Claude Code conectado');
     afterLogin();
@@ -3354,14 +3367,14 @@ $('st-claude-code-form').onsubmit = async (e) => {
 };
 $('st-claude-off').onclick = async () => {
   if (!(await confirmBox('Sair da conta Claude', 'O Claude Code do Estúdio para de funcionar até você entrar de novo.', 'Sair'))) return;
-  try { await send('/api/studio/claude-logout', 'POST'); afterLogin(); } catch (err) { toast(err.message, true); }
+  try { await send('api/studio/claude-logout', 'POST'); afterLogin(); } catch (err) { toast(err.message, true); }
 };
 $('st-codex-off').onclick = async () => {
   if (!(await confirmBox('Sair da conta ChatGPT', 'O Codex do Estúdio para de funcionar até você entrar de novo.', 'Sair'))) return;
-  try { await send('/api/studio/codex-logout', 'POST'); afterLogin(); } catch (err) { toast(err.message, true); }
+  try { await send('api/studio/codex-logout', 'POST'); afterLogin(); } catch (err) { toast(err.message, true); }
 };
 async function saveVoice(body, msg) {
-  try { st.data.creds.voz = await send('/api/studio/voice', 'PUT', body); renderCreds(); toast(msg); } catch (err) { toast(err.message, true); }
+  try { st.data.creds.voz = await send('api/studio/voice', 'PUT', body); renderCreds(); toast(msg); } catch (err) { toast(err.message, true); }
 }
 $('st-voice-form').onsubmit = (e) => {
   e.preventDefault();
@@ -3381,12 +3394,12 @@ function renderDevice(r) {
     return afterLogin();
   }
   box.innerHTML = `<ol class="steps"><li>Abra <a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a> (pode ser no celular).</li><li>Entre na sua conta do ChatGPT.</li><li>Digite este código:<div class="st-code">${esc(r.code)}</div></li><li>Esta tela confirma sozinha quando terminar.</li></ol><p class="note">A página não pediu código? A sua conta precisa da <b>autorização por código de dispositivo</b> ligada (ChatGPT &gt; Configurações &gt; Segurança).</p>`;
-  codexPoll = setTimeout(async () => renderDevice(await api('/api/studio/codex-login').catch(() => ({ done: true, text: 'falha ao consultar' }))), 3000);
+  codexPoll = setTimeout(async () => renderDevice(await api('api/studio/codex-login').catch(() => ({ done: true, text: 'falha ao consultar' }))), 3000);
 }
 $('st-codex-login').onclick = async () => {
   clearTimeout(codexPoll);
   $('st-codex-login').disabled = true;
-  try { renderDevice(await send('/api/studio/codex-login', 'POST')); } catch (err) { toast(err.message, true); } finally { $('st-codex-login').disabled = false; }
+  try { renderDevice(await send('api/studio/codex-login', 'POST')); } catch (err) { toast(err.message, true); } finally { $('st-codex-login').disabled = false; }
 };
 
 // Editor de artes (Fabric.js). O formato das artes está em docs/arte-em-camadas.md e a conversão em public/arte.js,
@@ -3920,7 +3933,7 @@ async function edRemoveBg(o, b) {
   b.disabled = true;
   b.innerHTML = '<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Removendo o fundo…';
   try {
-    const m = await send('/api/studio/remove-bg', 'POST', { midia: Number(id) });
+    const m = await send('api/studio/remove-bg', 'POST', { midia: Number(id) });
     await edReplace(o, { ...Arte.toLayer(o), src: `midia:${m.id}`, nome: m.name });
     toast('Fundo removido. A imagem sem fundo também ficou em Mídias.');
   } catch (err) { toast(err.message, true); edPanel(); }
@@ -3929,8 +3942,8 @@ async function edRemoveBg(o, b) {
 // ---- Fontes: catálogo do Google (public/fonts-google.json), as da marca no topo e as enviadas pelo usuário ----
 const GOOGLE_CSS = 'https://fonts.googleapis.com/css2?family=';
 async function loadFontLists() {
-  if (!ed.google) ed.google = await api('/fonts-google.json').catch(() => []);
-  ed.fonts = (await api('/api/studio/fonts').catch(() => ({ fontes: [] }))).fontes;
+  if (!ed.google) ed.google = await api('fonts-google.json').catch(() => []);
+  ed.fonts = (await api('api/studio/fonts').catch(() => ({ fontes: [] }))).fontes;
 }
 function brandFonts() {
   const b = curBrand();
@@ -3986,7 +3999,7 @@ $('font-file').onchange = async (e) => {
   const fd = new FormData();
   fd.append('file', e.target.files[0]);
   e.target.value = '';
-  try { const f = await send('/api/studio/fonts', 'POST', fd); await loadFontLists(); renderFonts(); toast(`Fonte "${f.family}" enviada`); } catch (err) { toast(err.message, true); }
+  try { const f = await send('api/studio/fonts', 'POST', fd); await loadFontLists(); renderFonts(); toast(`Fonte "${f.family}" enviada`); } catch (err) { toast(err.message, true); }
 };
 async function edSetFont(f) {
   const objs = cv.getActiveObjects().filter(isText);
@@ -4042,7 +4055,7 @@ $('ed-file').onchange = async (e) => {
   fd.append('folder', curBrand()?.folder || 'Estúdio');
   e.target.value = '';
   try {
-    const r = await send('/api/media', 'POST', fd);
+    const r = await send('api/media', 'POST', fd);
     if (r.errors?.length) toast(r.errors[0], true);
     for (const m of r.media) await edAddImage(m, 'img');
   } catch (err) { toast(err.message, true); }
@@ -4070,7 +4083,7 @@ async function openModels() {
   $('models-list').innerHTML = '<li class="empty-line">Carregando…</li>';
   $('dlg-models').showModal();
   let list;
-  try { list = (await api('/api/studio/modelos?marca=' + st.brandId)).modelos; } catch (err) { $('dlg-models').close(); return toast(err.message, true); }
+  try { list = (await api('api/studio/modelos?marca=' + st.brandId)).modelos; } catch (err) { $('dlg-models').close(); return toast(err.message, true); }
   st.modelos = list;
   $('models-list').innerHTML = list.map((m, i) => `<li><button type="button" data-model="${i}"><span class="thumb" data-thumb="${i}"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i></span><b>${esc(m.nome)}</b><small>${esc(m.descricao)}${m.paginas > 1 ? ` (${m.paginas} páginas)` : ''}</small></button></li>`).join('');
   $('models-list').querySelector('button')?.focus();
@@ -4147,7 +4160,7 @@ $('ed-save').onclick = async () => {
     clearTimeout(edTimer);
     edCommit();
     const body = { nome, arte: edDoc() };
-    const a = ed.arteId ? await send('/api/studio/artes/' + ed.arteId, 'PUT', body) : await send('/api/studio/artes', 'POST', { ...body, marca: st.brandId });
+    const a = ed.arteId ? await send('api/studio/artes/' + ed.arteId, 'PUT', body) : await send('api/studio/artes', 'POST', { ...body, marca: st.brandId });
     Object.assign(ed, { arteId: a.id, nome: a.nome });
     toast(`Arte salva em Mídias, pasta "${curBrand().folder}". Para editar de novo, clique nela na faixa embaixo da arte.`);
     loadArtes();
@@ -4159,7 +4172,7 @@ async function edDownload(fmt, btn) {
     const doc = edDoc();
     const get = (blob, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
     if (fmt === 'pdf') { // o PDF leva todas as páginas
-      const r = await fetch('/api/studio/render', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ arte: doc, formato: 'pdf' }) });
+      const r = await fetch('api/studio/render', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ arte: doc, formato: 'pdf' }) });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Não consegui gerar o PDF');
       return get(await r.blob(), `${fileName()}.pdf`);
     }
@@ -4179,13 +4192,13 @@ $('ed-clear').onclick = async () => {
 
 // ---- Artes salvas da marca (na faixa de peças) ----
 async function loadArtes() {
-  st.artes = st.brandId ? (await api('/api/studio/artes?marca=' + st.brandId).catch(() => ({ artes: [] }))).artes : [];
+  st.artes = st.brandId ? (await api('api/studio/artes?marca=' + st.brandId).catch(() => ({ artes: [] }))).artes : [];
   renderPieces();
 }
 async function openArte(id) {
   closePlayer();
   try {
-    const a = await api('/api/studio/artes/' + id);
+    const a = await api('api/studio/artes/' + id);
     if (await edLoad(a.arte)) { Object.assign(ed, { arteId: a.id, nome: a.nome }); st.piece = null; renderPieces(); toast(`Editando "${a.nome}"`); }
   } catch (err) { toast(err.message, true); }
 }

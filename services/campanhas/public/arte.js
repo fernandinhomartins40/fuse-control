@@ -280,7 +280,7 @@
   }
 
   // Referência de mídia no navegador: "midia:12" ou "#12" vira o endereço do arquivo na biblioteca.
-  const mediaUrl = (src) => { const m = String(src).match(/^(?:midia:|#)(\d+)$/); return m ? `/api/media/${m[1]}/file` : src; };
+  const mediaUrl = (src) => { const m = String(src).match(/^(?:midia:|#)(\d+)$/); return m ? `api/media/${m[1]}/file` : src; };
 
   window.Arte = { load, save, render, make, toLayer, setFill, setFundo, gradient, points, applyMask, applyFilters, lock, loadFont, check, pages, page, join, mediaUrl, place, SYSTEM, POLY, MASKS };
 })();

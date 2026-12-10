@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { OAuth2Client } = require('google-auth-library');
 const db = require('./db');
+const sso = require('./sso');
 
 // Login principal: cadastro próprio com e-mail e senha (hash scrypt do Node, sem serviço externo).
 // Login com Google é opcional: só aparece se GOOGLE_CLIENT_ID estiver definido.
@@ -110,7 +111,21 @@ function setSessionCookie(req, res, userId) {
   res.cookie(COOKIE, token, { httpOnly: true, sameSite: 'lax', secure: req.secure, maxAge, path: '/' });
 }
 
+// Modo Fuse Control: com CAMPANHAS_SSO_SECRET, quem entra é o painel (header X-Fuse-Auth assinado);
+// não há cadastro nem login próprios e todos usam o mesmo usuário "admin" (o banco segue multiusuário).
+const SSO_SECRET = process.env.CAMPANHAS_SSO_SECRET || '';
+const SSO_EMAIL = 'admin@fuse-control.local';
+
+function ssoUser() {
+  return db.userByEmail(SSO_EMAIL)
+    || db.createLocalUser({ email: SSO_EMAIL, name: 'Admin', passwordHash: hashPassword(crypto.randomBytes(32).toString('hex')) }).user;
+}
+
 function loadUser(req, res, next) {
+  if (SSO_SECRET) {
+    req.user = sso.verify(SSO_SECRET, req.get('x-fuse-auth')) ? ssoUser() : null;
+    return next();
+  }
   req.user = db.userBySession(req.cookies[COOKIE]);
   next();
 }
@@ -127,7 +142,7 @@ function logout(req, res) {
 }
 
 module.exports = {
-  GOOGLE_CLIENT_ID, ALLOW_REGISTRATION, MIN_PASSWORD,
+  GOOGLE_CLIENT_ID, ALLOW_REGISTRATION, MIN_PASSWORD, SSO_SECRET,
   register, login, changePassword, verifyGoogleCredential,
   setSessionCookie, loadUser, requireUser, logout,
 };

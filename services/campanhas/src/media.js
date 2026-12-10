@@ -186,6 +186,6 @@ function renameFolder(userId, from, to) {
   return { movidas: r.changes, pasta: cleanFolder(to) };
 }
 
-const out = (m) => m && { id: m.id, name: m.name, folder: m.folder || '', kind: m.kind, mime: m.mime, size: m.size, created_at: m.created_at, url: `/api/media/${m.id}/file` };
+const out = (m) => m && { id: m.id, name: m.name, folder: m.folder || '', kind: m.kind, mime: m.mime, size: m.size, created_at: m.created_at, url: `api/media/${m.id}/file` }; // relativo: funciona em / e sob /campanhas/
 
 module.exports = { cleanName, cleanFolder, move, folders, renameFolder, usage, rename, MAX_BYTES, ACCEPT, typeOf, addUploaded, addBuffer, addFromUrl, get, list, fullPath, findByRef, remove, out, userDir };

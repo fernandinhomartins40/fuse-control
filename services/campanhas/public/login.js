@@ -13,7 +13,7 @@ async function submit(url, body, button) {
   button.disabled = true;
   try {
     await post(url, body);
-    location.href = '/';
+    location.href = './';
   } catch (err) {
     errorEl.textContent = err.message;
     button.disabled = false;
@@ -35,7 +35,7 @@ document.getElementById('login-tabs').onclick = (e) => {
 forms.login.onsubmit = (e) => {
   e.preventDefault();
   const f = new FormData(forms.login);
-  submit('/auth/login', { email: f.get('email'), password: f.get('password') }, forms.login.querySelector('button'));
+  submit('auth/login', { email: f.get('email'), password: f.get('password') }, forms.login.querySelector('button'));
 };
 
 forms.register.onsubmit = (e) => {
@@ -45,7 +45,7 @@ forms.register.onsubmit = (e) => {
     errorEl.textContent = 'As senhas não conferem.';
     return;
   }
-  submit('/auth/register', { name: f.get('name'), email: f.get('email'), password: f.get('password') }, forms.register.querySelector('button'));
+  submit('auth/register', { name: f.get('name'), email: f.get('email'), password: f.get('password') }, forms.register.querySelector('button'));
 };
 
 function loadGoogle(clientId) {
@@ -54,7 +54,7 @@ function loadGoogle(clientId) {
   s.onload = () => {
     google.accounts.id.initialize({
       client_id: clientId,
-      callback: (resp) => submit('/auth/google', { credential: resp.credential }, document.createElement('button')),
+      callback: (resp) => submit('auth/google', { credential: resp.credential }, document.createElement('button')),
     });
     google.accounts.id.renderButton(document.getElementById('google-btn'), {
       theme: 'outline', size: 'large', text: 'signin_with', shape: 'pill', locale: 'pt-BR',
@@ -66,8 +66,8 @@ function loadGoogle(clientId) {
 
 (async () => {
   // Já logado? vai direto para o painel.
-  if ((await fetch('/api/me')).ok) return (location.href = '/');
-  const cfg = await (await fetch('/api/config')).json();
+  if ((await fetch('api/me')).ok) return (location.href = './');
+  const cfg = await (await fetch('api/config')).json();
   if (!cfg.allowRegistration) document.getElementById('tab-register').hidden = true;
   if (location.hash === '#cadastro' && cfg.allowRegistration) showTab('register');
   if (cfg.googleClientId) loadGoogle(cfg.googleClientId);

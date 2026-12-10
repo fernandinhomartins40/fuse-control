@@ -6,7 +6,8 @@ const multer = require('multer');
 const db = require('./db');
 const wa = require('./whatsapp');
 const auth = require('./auth');
-const { parseList } = require('./phone');
+const { parseList, normalizePhone } = require('./phone');
+const sso = require('./sso');
 const { renderText } = require('./template');
 const store = require('./store');
 const engine = require('./engine');
@@ -21,7 +22,10 @@ const insights = require('./insights');
 const outreach = require('./outreach');
 const studio = require('./studio');
 const arte = require('./arte');
-const baseUrl = (req) => `${req.protocol}://${req.get('host')}`;
+// BASE_PATH: prefixo quando roda dentro do Fuse Control (ex.: /campanhas); vazio quando roda sozinho.
+const BASE_PATH = (process.env.BASE_PATH || '').replace(/\/$/, '');
+const PANEL_URL = (process.env.PANEL_URL || '').replace(/\/$/, '');
+const baseUrl = (req) => `${req.protocol}://${req.get('host')}${BASE_PATH}`;
 outreach.start();
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -67,6 +71,17 @@ app.use('/mcp', express.json({ limit: '12mb' }));
 app.use(express.json({ limit: '2mb' }));
 app.use(cookieParser());
 app.use(auth.loadUser);
+// Modo Fuse Control: o usuário "admin" nasce no formato de campanhas (o login original faz isso a cada entrada).
+let ssoReady = false;
+app.use((req, res, next) => {
+  if (auth.SSO_SECRET && req.user && !ssoReady) { store.migrateUser(req.user.id); ssoReady = true; }
+  next();
+});
+// Sem tela de login nem cadastro próprios dentro do painel.
+if (auth.SSO_SECRET) {
+  app.get('/login.html', (req, res) => res.redirect('./'));
+  app.post(['/auth/register', '/auth/login', '/auth/google'], (req, res) => res.status(403).json({ error: 'Entre pelo Fuse Control.' }));
+}
 app.use(apikeys.fromHeader); // "Authorization: Bearer zf_..." vale como login (automação/IA)
 
 // ---- MCP para IA (só com chave de API) ----
@@ -83,7 +98,7 @@ const wrap = (fn) => (req, res) =>
   Promise.resolve(fn(req, res)).catch((err) => res.status(400).json({ error: err.message }));
 
 // ---- Login ----
-app.get('/api/config', (req, res) => res.json({ googleClientId: auth.GOOGLE_CLIENT_ID, allowRegistration: auth.ALLOW_REGISTRATION }));
+app.get('/api/config', (req, res) => res.json({ googleClientId: auth.GOOGLE_CLIENT_ID, allowRegistration: auth.ALLOW_REGISTRATION, fuseApps: Boolean(auth.SSO_SECRET && PANEL_URL) }));
 
 // Arquivos da versão de usuário único (antes do login) vão para o primeiro usuário.
 function claimLegacyFiles(userId) {
@@ -355,14 +370,34 @@ app.get('/api/campaigns/:id/preview', (req, res) => {
   const next = store.listItems(req.user.id, c.id, 'pending')[0] || null;
   res.json({ contact: next && { name: next.name, phone: next.phone }, text: renderText(c.text, next?.name) });
 });
-// Público: por etiquetas (vazio = todos os contatos), por ids ou colando números (que também entram nos contatos).
-app.post('/api/campaigns/:id/audience', (req, res) => {
+// Usuários dos apps integrados ao Fuse Control (o painel busca pelo conector Fuse Admin v1).
+async function panel(path) {
+  if (!auth.SSO_SECRET || !PANEL_URL) throw new Error('Disponível só dentro do Fuse Control.');
+  const r = await fetch(PANEL_URL + path, { headers: { 'X-Fuse-Auth': sso.sign(auth.SSO_SECRET) }, signal: AbortSignal.timeout(120_000) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `Painel respondeu ${r.status}`);
+  return data;
+}
+app.get('/api/fuse/apps', wrap(async (req, res) => res.json(await panel('/internal/audiences'))));
+
+// Público: por etiquetas (vazio = todos os contatos), por ids, colando números (que também entram nos contatos)
+// ou pelos usuários de um app do Fuse Control. Quem pediu para sair fica de fora em addToCampaign.
+app.post('/api/campaigns/:id/audience', wrap(async (req, res) => {
   try {
     const uid = req.user.id;
     const body = req.body || {};
     let contactIds = [];
     let invalid = [];
-    if (typeof body.text === 'string' && body.text.trim()) {
+    if (typeof body.appId === 'string' && body.appId) {
+      const { people } = await panel(`/internal/audiences/${encodeURIComponent(body.appId)}`);
+      const valid = [];
+      for (const p of people || []) {
+        const phone = normalizePhone(p.phone);
+        if (phone) valid.push({ phone, name: p.name || null }); else invalid.push(p.phone);
+      }
+      db.addContacts(uid, valid);
+      contactIds = valid.map((c) => store.contactByPhone(uid, c.phone)?.id).filter(Boolean);
+    } else if (typeof body.text === 'string' && body.text.trim()) {
       const parsed = parseList(body.text);
       invalid = parsed.invalid;
       db.addContacts(uid, parsed.valid);
@@ -374,7 +409,7 @@ app.post('/api/campaigns/:id/audience', (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
-});
+}));
 // Iniciar envios (botão nas campanhas): ativa, liga o automático, reconecta o WhatsApp e diz o que ainda impede.
 app.post('/api/campaigns/:id/start', wrap(async (req, res) => res.json(await engine.startSending(req.user.id, [Number(req.params.id)]))));
 app.get('/api/campaigns/:id/progress', (req, res) => { try { res.json(engine.progress(req.user.id, req.params.id)); } catch (err) { res.status(400).json({ error: err.message }); } });

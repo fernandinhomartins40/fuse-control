@@ -151,6 +151,8 @@ function loadState() {
 // require('./routes/<area>')(app, ctx), sempre protegidas por ctx.requireLogin.
 const ctx = { db, apps, auth, monitor, views, requireLogin, form, loadState, owner: OWNER, audit: require('./audit')(db) };
 // ÁREAS (uma linha por área):
+require('./routes/financeiro')(app, ctx);
+require('./routes/esteira')(app, ctx);
 
 app.get('/', requireLogin, (req, res) => res.send(views.overviewPage(loadState())));
 app.get('/apps/:id', requireLogin, (req, res) => {

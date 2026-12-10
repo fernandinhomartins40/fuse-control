@@ -65,6 +65,25 @@ db.exec(`
     detail TEXT
   );
   CREATE INDEX IF NOT EXISTS alerts_open ON alerts (closed_at, key);
+  -- área financeiro/esteira
+  CREATE TABLE IF NOT EXISTS costs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    app_id TEXT NOT NULL,
+    description TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    period TEXT NOT NULL CHECK (period IN ('mensal', 'anual')),
+    category TEXT NOT NULL CHECK (category IN ('vps', 'domínio', 'api', 'outro'))
+  );
+  CREATE TABLE IF NOT EXISTS pipeline (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    repo TEXT NOT NULL UNIQUE,
+    nome TEXT NOT NULL,
+    tipo TEXT NOT NULL DEFAULT 'startup',
+    etapa TEXT NOT NULL,
+    proxima_acao TEXT,
+    notas TEXT,
+    atualizado_em INTEGER NOT NULL
+  );
 `);
 
 module.exports = db;

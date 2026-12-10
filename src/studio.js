@@ -420,6 +420,7 @@ ${list.map(line).join('\n') || '(vazio)'}
   e copie a imagem gerada (em $CODEX_HOME/generated_images/) para saida/. Texto em português dentro da imagem pode sair errado: confira.
 - Antes de criar, veja as peças da marca que já existem em Mídias (pasta "${folderOf(b)}") para manter o padrão.
 - Vídeos: use a skill "video-anuncio" (pasta video/: Remotion, narração e trilha). Renderize em video/out/ e só copie o MP4 pronto para saida/.
+- Todo vídeo segue as regras de roteiro da skill: começa pelo conflito (não pelo contexto), título forte na tela desde o 1º segundo, gancho amplo e depois exemplos específicos, edição orgânica (sem efeito o tempo todo) e chamada para ação no fim.
 - Formatos: feed 1080x1350 (4:5), quadrado 1080x1080, story/reels 1080x1920 (9:16). Deixe 250 px livres em cima e embaixo nos stories.
 - Salve toda peça final em saida/ (PNG, JPG ou MP4, nome claro, ex.: saida/natal-feed-01.png). Ela aparece na hora no Estúdio
   e vai para Mídias, pasta "${folderOf(b)}". Anexos que o usuário mandou ficam em anexos/.

@@ -209,8 +209,8 @@ function codexServer(uid) {
 // em ChatGPT > Configurações > Segurança) ou pelo navegador: no fim o ChatGPT manda para 127.0.0.1:1455 (o servidor do
 // Codex aqui na VPS); no seu computador essa página não abre, então você cola o endereço e o ZapFuse entrega a ele.
 // OAuth do ChatGPT igual ao da extensão do VS Code (mesmo cliente, PKCE). Aqui o ZapFuse troca o código pelos tokens
-// sozinho, sem depender do servidor local do Codex; só o último endereço (localhost:1455) precisa ser colado.
-const OAUTH = { issuer: process.env.CODEX_OAUTH_ISSUER || 'https://auth.openai.com', client: 'app_EMoamEEZ73f0CkXaXp7hrann', redirect: 'http://localhost:1455/auth/callback' };
+// sozinho, sem depender do servidor local do Codex; só o último endereço (127.0.0.1:1455) precisa ser colado.
+const OAUTH = { issuer: process.env.CODEX_OAUTH_ISSUER || 'https://auth.openai.com', client: 'app_EMoamEEZ73f0CkXaXp7hrann', redirect: 'http://127.0.0.1:1455/auth/callback' };
 const oauthPending = new Map();
 const b64url = (b) => b.toString('base64url');
 function codexOAuthStart(uid) {
@@ -219,7 +219,7 @@ function codexOAuthStart(uid) {
   oauthPending.set(uid, { verifier, state, at: Date.now() });
   const q = new URLSearchParams({
     response_type: 'code', client_id: OAUTH.client, redirect_uri: OAUTH.redirect,
-    scope: 'openid profile email offline_access', code_challenge: b64url(crypto.createHash('sha256').update(verifier).digest()),
+    scope: 'openid profile email offline_access api.connectors.read api.connectors.invoke', code_challenge: b64url(crypto.createHash('sha256').update(verifier).digest()),
     code_challenge_method: 'S256', id_token_add_organizations: 'true', codex_cli_simplified_flow: 'true', state, originator: 'codex_cli_rs',
   });
   return { mode: 'navegador', url: `${OAUTH.issuer}/oauth/authorize?${q}`, done: false, ok: false };
@@ -253,7 +253,7 @@ async function codexLoginCallback(uid, pasted) {
   const p = oauthPending.get(uid);
   if (!p || Date.now() - p.at > 15 * 60000) throw new Error('O pedido de login expirou. Clique em "Entrar com ChatGPT" de novo.');
   let u;
-  try { u = new URL(String(pasted || '').trim()); } catch { throw new Error('Cole o endereço inteiro da barra do navegador (começa com http://localhost:1455)'); }
+  try { u = new URL(String(pasted || '').trim()); } catch { throw new Error('Cole o endereço inteiro da barra do navegador (começa com http://127.0.0.1:1455)'); }
   const code = u.searchParams.get('code');
   if (u.searchParams.get('error')) throw new Error(`O ChatGPT não autorizou: ${u.searchParams.get('error_description') || u.searchParams.get('error')}`);
   if (!code) throw new Error('Esse endereço não tem o código do login. Copie o endereço da página que abriu depois de entrar no ChatGPT.');

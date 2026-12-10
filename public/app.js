@@ -2903,6 +2903,7 @@ $('st-brand').onchange = () => {
   st.brandId = Number($('st-brand').value);
   localStorage.setItem('st-brand', st.brandId);
   st.chatId = null;
+  Object.assign(ed, { arteId: null, nome: '' }); // salvar agora cria a arte na marca nova
   renderKit();
   loadArtes();
   loadChats();

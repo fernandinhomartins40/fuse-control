@@ -733,6 +733,8 @@ app.get('/api/studio/codex-login', wrap(async (req, res) => res.json(await studi
 app.post('/api/studio/codex-logout', noKey, wrap(async (req, res) => res.json(await studio.codexLogout(req.user.id))));
 app.get('/api/studio/usage', wrap(async (req, res) => res.json(await studio.usage(req.user.id, req.query.fresh === '1'))));
 const studioRoute = (fn) => (req, res) => { try { res.json(fn(req)); } catch (err) { res.status(400).json({ error: err.message }); } };
+// Voz dos vídeos (edge-tts grátis ou ElevenLabs com a chave do usuário): só pela tela, a chave nunca volta inteira.
+app.put('/api/studio/voice', noKey, studioRoute((req) => studio.setVoice(req.user.id, req.body || {})));
 app.post('/api/studio/brands', studioRoute((req) => studio.saveBrand(req.user.id, req.body || {})));
 app.delete('/api/studio/brands/:id', studioRoute((req) => studio.removeBrand(req.user.id, req.params.id)));
 app.post('/api/studio/brands/:id/assets', studioRoute((req) => studio.addAssets(req.user.id, req.params.id, ids(req.body?.ids), req.body?.role, req.body?.note)));

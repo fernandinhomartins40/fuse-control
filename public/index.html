@@ -431,8 +431,8 @@
         <aside class="sx-agent" aria-label="Agente">
           <div class="sx-agent-head">
             <div class="sx-engine" role="radiogroup" aria-label="Agente">
-              <button type="button" role="radio" data-engine="claude" aria-checked="true"><i class="fa-solid fa-asterisk" aria-hidden="true"></i> Claude Code</button>
-              <button type="button" role="radio" data-engine="codex" aria-checked="false"><i class="fa-solid fa-terminal" aria-hidden="true"></i> Codex</button>
+              <button type="button" role="radio" data-engine="claude" aria-checked="true" title="Faz os vídeos"><i class="fa-solid fa-asterisk" aria-hidden="true"></i> Claude Code</button>
+              <button type="button" role="radio" data-engine="codex" aria-checked="false" title="Faz as imagens e artes"><i class="fa-solid fa-terminal" aria-hidden="true"></i> Codex</button>
             </div>
             <div class="sx-head-actions">
               <button id="st-sessions-btn" class="sx-icon" type="button" aria-haspopup="true" aria-expanded="false" title="Conversas abertas"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i><span id="st-sessions-count" class="sx-count"></span><span class="sr-only">Conversas abertas</span></button>
@@ -487,6 +487,16 @@
               <div id="st-codex-usage" class="sx-usage"></div>
               <div class="row"><button id="st-codex-login" class="primary" type="button"><i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i> Entrar com ChatGPT</button><button id="st-codex-off" class="quiet danger" type="button">Sair da conta</button></div>
               <div id="st-codex-device" class="st-device" hidden></div>
+            </section>
+            <section class="sx-acc">
+              <h3><i class="fa-solid fa-microphone-lines" aria-hidden="true"></i> Voz dos vídeos <span id="st-voice-state" class="pill"></span></h3>
+              <p class="note">Os vídeos são feitos pelo Claude Code; as imagens e artes, pelo Codex. A narração é grátis (edge-tts). Com uma chave da ElevenLabs, os vídeos usam a voz Matheus, mais natural (gasta créditos da sua conta ElevenLabs).</p>
+              <form id="st-voice-form" class="row">
+                <div><label for="st-voice-motor">Voz</label><select id="st-voice-motor"><option value="edge">Grátis (edge-tts)</option><option value="elevenlabs">ElevenLabs</option></select></div>
+                <div><label for="st-voice-key">Chave da ElevenLabs</label><input id="st-voice-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk_..."></div>
+                <div><label for="st-voice-id">Id da voz <span class="opt">vazio = Matheus</span></label><input id="st-voice-id" type="text" maxlength="60" autocomplete="off" spellcheck="false"></div>
+                <div class="dlg-actions full"><button class="primary" type="submit">Salvar voz</button><button id="st-voice-forget" class="quiet danger" type="button">Apagar chave</button></div>
+              </form>
             </section>
             <p id="st-install" class="note" hidden></p>
           </div>

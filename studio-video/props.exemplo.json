@@ -4,6 +4,8 @@
   "cores": { "fundo": "#101436", "fundo2": "#3b2fb0", "texto": "#ffffff", "destaque": "#ffc93c" },
   "logo": "",
   "trilha": "",
+  "legendas": true,
+  "pronuncia": {},
   "cenas": [
     { "titulo": "Seu anúncio *começa* aqui", "subtitulo": "Troque os textos, as cenas e o logo no props.json", "duracao": 3 },
     { "titulo": "Cada palavra entra *no tempo* da voz", "narracao": "", "duracao": 3 },

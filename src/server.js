@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const path = require('path');
 const express = require('express');
 const QRCode = require('qrcode');
 const db = require('./db');
@@ -6,6 +7,7 @@ const apps = require('../apps.json');
 const auth = require('./auth');
 const monitor = require('./monitor');
 const views = require('./views');
+const applogo = require('./applogo');
 
 const PORT = Number(process.env.PORT || 3000);
 const AGENT_TOKEN = process.env.AGENT_TOKEN || '';
@@ -26,11 +28,12 @@ app.use((req, res, next) => {
     'X-Frame-Options': 'DENY',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'same-origin',
-    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'",
+    'Content-Security-Policy': "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'",
   });
   next();
 });
 
+app.use('/static', express.static(path.join(__dirname, 'public'), { maxAge: '30d', index: false }));
 app.get('/healthz', (req, res) => res.type('text').send('ok'));
 
 // ---------- Agente das VPS ----------
@@ -85,7 +88,7 @@ const fail = (ip) => {
 
 const form = express.urlencoded({ extended: false, limit: '10kb' });
 
-app.get('/setup-pendente', (req, res) => res.send(views.page('Fuse Control', '<form class="box"><h1>Fuse Control</h1><p class="muted">Use o link de primeiro acesso para criar o administrador.</p></form>')));
+app.get('/setup-pendente', (req, res) => res.send(views.pendingSetupPage()));
 
 app.get('/setup', async (req, res) => {
   if (admin() || !SETUP_TOKEN || !auth.safeEqual(req.query.token || '', SETUP_TOKEN)) return res.status(404).send('Não encontrado');
@@ -142,6 +145,7 @@ function loadState() {
   const registrations = Object.fromEntries(db.prepare('SELECT * FROM registrations').all().map((r) => [r.name, r]));
   return {
     apps, reports, checks, deploys, registrations, now: Date.now(), vpsList: VPS_LIST, vpsInfo: VPS_INFO, owner: OWNER, hasGithub: Boolean(GH_TOKEN),
+    icons: new Set(db.prepare('SELECT app_id FROM icons').all().map((r) => r.app_id)),
     isCatalogued: (name, vps) => monitor.isCatalogued(name, vps, apps),
     openAlerts: db.prepare("SELECT * FROM alerts WHERE closed_at IS NULL ORDER BY level = 'critical' DESC, opened_at").all(),
     closedAlerts: db.prepare('SELECT * FROM alerts WHERE closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT 200').all(),
@@ -166,6 +170,13 @@ app.get('/apps/:id', requireLogin, (req, res) => {
   res.send(views.appPage(a, loadState()));
 });
 
+app.get('/icones/:id', requireLogin, (req, res) => {
+  const i = db.prepare('SELECT type, body FROM icons WHERE app_id = ?').get(req.params.id);
+  if (!i) return res.status(404).end();
+  // sandbox: um SVG aberto direto no navegador não roda script no domínio do painel.
+  res.set({ 'Content-Type': i.type, 'Cache-Control': 'private, max-age=86400', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" }).send(i.body);
+});
+
 // ---------- Ciclos de coleta ----------
 function evaluate() {
   const s = loadState();
@@ -182,5 +193,6 @@ app.listen(PORT, () => {
   every(5 * 60_000, () => monitor.checkAllDomains(db, apps));
   every(10 * 60_000, () => monitor.checkDeploys(db, apps, GH_TOKEN, OWNER));
   every(12 * 60 * 60_000, () => monitor.checkRegistrations(db, apps));
+  every(24 * 60 * 60_000, () => applogo.refresh(db, apps));
   every(60_000, evaluate);
 });

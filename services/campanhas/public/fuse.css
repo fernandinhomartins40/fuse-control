@@ -1,0 +1,33 @@
+/* Campanhas dentro do Fuse Control: marca Fuse por cima do style.css original. */
+@font-face { font-family: Sora; src: url(/static/sora.woff2) format("woff2"); font-weight: 100 800; font-display: swap; }
+@font-face { font-family: Figtree; src: url(/static/figtree.woff2) format("woff2"); font-weight: 300 900; font-display: swap; }
+:root {
+  --paper: #f3f4fb; --ink: #0b1030; --ink-2: #585f85; --line: #e0e3f2;
+  --lilac: #4b2bff; --lilac-soft: #ebe8ff; --sun: #8fb4ff; --sun-deep: #4f8cff;
+  --display: Sora, system-ui, sans-serif; --body: Figtree, system-ui, sans-serif;
+  --r-lg: 16px; --side: 248px;
+}
+body { font-size: 15px; }
+h1, h2, h3 { letter-spacing: -.02em; }
+.view-head h1 { font-size: 28px; }
+.primary { background: var(--lilac); border-radius: 11px; }
+.primary:hover:not(:disabled) { background: #3a1fd8; }
+.soft, .btn.soft { border-radius: 11px; }
+
+.sidebar { background: #070b1a; border: 0; color: #f3f4fb; }
+.side-top { padding: 22px 22px 14px; }
+.fuse-brand { display: flex; align-items: center; gap: 11px; color: #f3f4fb; text-decoration: none; font: 700 18px/1 var(--display); letter-spacing: -.02em; }
+.fuse-brand img { height: 32px; width: auto; }
+.side-nav { padding: 6px 14px 14px; scrollbar-width: thin; scrollbar-color: #2a3266 transparent; }
+.side-nav a { color: #aab0d6; font-weight: 500; border-radius: 10px; min-height: 0; padding: 8px 12px; }
+.side-nav a:hover { background: #111838; color: #fff; }
+.side-nav a[aria-current="page"] { background: linear-gradient(100deg, #5a2bff, #1f7dff); color: #fff; font-weight: 600; }
+.side-nav a[aria-current="page"] .brand { background: none; -webkit-text-fill-color: currentColor; color: #fff; }
+.side-nav a.fuse-back { background: #111838; color: #f3f4fb; margin-bottom: 8px; }
+.nav-title { color: #f3f4fb; font-size: 14px; font-weight: 600; }
+.sidebar .status-chip { background: #111838; border-color: #2a3266; color: #f3f4fb; }
+.sidebar .menu-btn { background: #111838; color: #f3f4fb; }
+@media (max-width: 900px) {
+  .side-top { padding: 12px 16px; }
+  body.menu-open .side-foot { display: none; }
+}

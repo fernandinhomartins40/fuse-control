@@ -1,88 +1,88 @@
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const { containersOf, registrable, DAY } = require('./monitor');
-const { groupOf, prefix } = require('./groups');
+const { groupOf, prefix, ownsAlert } = require('./groups');
+const connector = require('./connector');
+const icon = require('./icons');
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const gb = (b) => (b / 1024 ** 3).toFixed(1);
+const gb = (b) => (b / 1024 ** 3).toFixed(1).replace('.', ',');
 const ago = (ms) => {
   const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
+  if (s < 60) return `${s} s`;
   if (s < 3600) return `${Math.round(s / 60)} min`;
   if (s < 86400) return `${Math.round(s / 3600)} h`;
-  return `${Math.round(s / 86400)} d`;
+  return plural(Math.round(s / 86400), 'dia', 'dias');
 };
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const fmtDate = (ms) => new Date(ms).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
 
-const CSS = `
-:root{--bg:#f6f7f9;--card:#fff;--ink:#14171c;--quiet:#5d6573;--line:#e3e6ea;--ok:#127a3e;--warn:#a15c00;--crit:#b3261e;--accent:#ff5a1f}
-@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#171a20;--ink:#e8eaee;--quiet:#9aa3b2;--line:#2a2f38;--ok:#4cc27a;--warn:#e0a040;--crit:#ff6b60}}
-*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
-a{color:inherit}header{display:flex;flex-wrap:wrap;align-items:center;gap:16px;padding:14px 24px;border-bottom:1px solid var(--line);background:var(--card)}
-header h1{font-size:17px;margin:0}header h1 span{color:var(--accent)}header .sp{flex:1}header small{color:var(--quiet)}
-main{max-width:1200px;margin:0 auto;padding:20px 24px 48px}h2{font-size:15px;margin:28px 0 10px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
-.card h3{margin:0 0 8px;font-size:14px}.kv{display:flex;justify-content:space-between;color:var(--quiet)}.kv b{color:var(--ink);font-weight:600}
-table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
-th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:12px;color:var(--quiet);font-weight:600}
-tr:last-child td{border-bottom:0}.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--quiet)}
-.ok{color:var(--ok)}.ok .dot,.dot.ok{background:var(--ok)}.warning{color:var(--warn)}.dot.warning{background:var(--warn)}.critical{color:var(--crit)}.dot.critical{background:var(--crit)}
-.alerts{list-style:none;padding:0;margin:0}.alerts li{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:8px;padding:8px 12px;margin-bottom:6px}
-.alerts li.critical{border-left-color:var(--crit)}.alerts small{color:var(--quiet);margin-left:8px}
-.muted{color:var(--quiet)}.tag{font-size:11px;padding:1px 6px;border:1px solid var(--line);border-radius:10px;color:var(--quiet)}
-form.box{max-width:380px;margin:60px auto;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:24px}
-form.box h1{font-size:18px;margin:0 0 16px}label{display:block;margin:12px 0 4px;font-weight:600}
-input{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
-button{margin-top:16px;padding:9px 14px;border:0;border-radius:8px;background:var(--accent);color:#fff;font:inherit;font-weight:600;cursor:pointer}
-header button{margin:0;background:none;border:1px solid var(--line);color:var(--ink)}.err{color:var(--crit);margin-top:10px}
-nav{display:flex;gap:4px;flex-wrap:wrap}nav a{text-decoration:none;padding:6px 10px;border-radius:8px;color:var(--quiet)}nav a[aria-current]{background:var(--bg);color:var(--ink);font-weight:600}
-nav.switch{border:1px solid var(--line);border-radius:10px;padding:2px}nav.switch a[aria-current]{background:var(--accent);color:#fff}
-details summary{cursor:pointer;color:var(--quiet);margin:8px 0}code{font-size:12px}
-`;
+// O endereço do CSS muda quando o arquivo muda: o navegador nunca fica com a versão velha.
+const CSS_HREF = `/static/painel.css?v=${crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname, 'public', 'painel.css'))).digest('hex').slice(0, 10)}`;
 
-function page(title, body, { refresh = false } = {}) {
+function page(title, body, { refresh = false, app = true } = {}) {
   return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-${refresh ? '<meta http-equiv="refresh" content="60">' : ''}<title>${esc(title)}</title><meta name="robots" content="noindex"><style>${CSS}</style></head><body>${body}</body></html>`;
+${refresh ? '<meta http-equiv="refresh" content="60">' : ''}<title>${esc(title)}</title><meta name="robots" content="noindex"><meta name="theme-color" content="#070b1a">
+<link rel="icon" href="/static/favicon-32.png"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png"><link rel="stylesheet" href="${CSS_HREF}"></head><body${app ? ' class="app"' : ''}>${body}</body></html>`;
 }
 
 // Menu único do painel. Cada área nova acrescenta seu item aqui.
 const NAV = [
-  ['/', 'Visão geral'], ['/usuarios', 'Usuários'], ['/metricas', 'Métricas'], ['/financeiro', 'Financeiro'],
-  ['/campanhas/', 'Campanhas'], ['/esteira', 'Esteira'], ['/auditoria', 'Auditoria'],
+  ['/', 'Visão geral', 'house'], ['/usuarios', 'Usuários', 'users'], ['/campanhas/', 'Campanhas', 'megaphone'], ['/metricas', 'Métricas', 'chart-no-axes-column'],
+  ['/financeiro', 'Financeiro', 'wallet'], ['/esteira', 'Esteira', 'square-kanban'], ['/auditoria', 'Auditoria', 'scroll-text'],
 ];
+const BRAND = '<img src="/static/emblema.webp" alt="" width="26" height="32">Fuse Control';
 
 function header(active = '/', group = 'startups') {
   const base = prefix(group);
   // Campanhas só usa públicos de startups; Auditoria é uma tela só, com filtro de grupo.
   const link = (href) => (href === '/campanhas/' ? href : href === '/auditoria' ? `/auditoria?grupo=${group}` : href === '/' ? base || '/' : base + href);
   const nav = NAV.filter(([href]) => group === 'startups' || href !== '/campanhas/')
-    .map(([href, label]) => `<a href="${link(href)}"${href === active ? ' aria-current="page"' : ''}>${label}</a>`).join('');
+    .map(([href, label, ico]) => `<a href="${link(href)}"${href === active ? ' aria-current="page"' : ''}>${icon(ico)}${label}</a>`).join('');
   const panel = (g, href, label) => `<a href="${href}"${g === group ? ' aria-current="true"' : ''}>${label}</a>`;
-  return `<header><h1><a href="${base || '/'}" style="text-decoration:none">Fuse <span>Control</span></a></h1>
-<nav class="switch" aria-label="Painel">${panel('startups', '/', 'Startups')}${panel('clientes', '/clientes', 'Clientes')}</nav><nav aria-label="Áreas">${nav}</nav><div class="sp"></div>
-<small>atualiza a cada 60s</small><form method="post" action="/logout" style="margin:0"><button>Sair</button></form></header>`;
+  return `<header class="side"><a class="brand" href="${base || '/'}">${BRAND}</a>
+<input type="checkbox" id="menu" class="vh"><label for="menu">${icon('menu')}Menu</label>
+<div class="drawer"><nav class="switch" aria-label="Painel">${panel('startups', '/', 'Startups')}${panel('clientes', '/clientes', 'Clientes')}</nav>
+<nav class="menu" aria-label="Áreas">${nav}</nav>
+<form class="side-out" method="post" action="/logout"><button>${icon('log-out')}Sair</button></form></div></header>`;
 }
 
+// Ícone do app: o favicon do site, ou a inicial numa cor fixa dentro da faixa azul–violeta–rosa da marca.
+function appLogo(app, icons, size = '') {
+  if (icons?.has(app.id)) return `<span class="logo ${size}"><img src="/icones/${esc(app.id)}" alt="" loading="lazy"></span>`;
+  const hue = 205 + ([...app.id].reduce((s, c) => (s * 31 + c.charCodeAt(0)) % 997, 7) % 110);
+  return `<span class="logo ${size}" style="background:hsl(${hue} 65% 48%)" aria-hidden="true">${esc(app.name[0].toUpperCase())}</span>`;
+}
+
+const door = (title, form) => page(title, `<div class="door"><div class="door-art"><div class="brand">${BRAND}</div>
+<img class="f" src="/static/emblema-hd.webp" alt=""><img class="m" src="/static/mascote.webp" alt=""></div><div class="door-form">${form}</div></div>`, { app: false });
+
+const codeField = (label) => `<label for="code">${label}</label><input id="code" name="code" inputmode="numeric" pattern="\\d{6}" maxlength="6" autocomplete="one-time-code" required>`;
+
 function loginPage(error) {
-  return page('Entrar · Fuse Control', `<form class="box" method="post" action="/login">
-<h1>Fuse <span style="color:var(--accent)">Control</span></h1>
+  return door('Entrar no Fuse Control', `<form class="box" method="post" action="/login">
+<h1>Entrar</h1><p>Todas as suas startups em um lugar só.</p>
 <label for="email">E-mail</label><input id="email" name="email" type="email" autocomplete="username" required>
 <label for="password">Senha</label><input id="password" name="password" type="password" autocomplete="current-password" required>
-<label for="code">Código do autenticador</label><input id="code" name="code" inputmode="numeric" pattern="\\d{6}" autocomplete="one-time-code" required>
+${codeField('Código do autenticador')}
 ${error ? `<p class="err" role="alert">${esc(error)}</p>` : ''}<button>Entrar</button></form>`);
 }
 
 function setupPage({ token, secret, qr, error }) {
-  return page('Primeiro acesso · Fuse Control', `<form class="box" method="post" action="/setup">
-<h1>Primeiro acesso</h1><p class="muted">Crie o administrador. Este link só funciona uma vez.</p>
+  return door('Primeiro acesso ao Fuse Control', `<form class="box" method="post" action="/setup">
+<h1>Primeiro acesso</h1><p>Crie o administrador do painel. Este link só funciona uma vez.</p>
 <input type="hidden" name="token" value="${esc(token)}"><input type="hidden" name="secret" value="${esc(secret)}">
 <label for="email">E-mail</label><input id="email" name="email" type="email" autocomplete="username" required>
 <label for="password">Senha (mínimo 12 caracteres)</label><input id="password" name="password" type="password" minlength="12" autocomplete="new-password" required>
-<label>Autenticador (Google Authenticator, Authy, 1Password)</label>
-<img src="${qr}" alt="QR Code para cadastrar o Fuse Control no autenticador" width="200" height="200">
+<label>Leia com o app autenticador do celular</label>
+<img class="qr" src="${qr}" alt="QR Code para cadastrar o Fuse Control no autenticador" width="200" height="200">
 <p class="muted">Sem câmera? Digite a chave: <code>${esc(secret)}</code></p>
-<label for="code">Código de 6 dígitos que apareceu no app</label><input id="code" name="code" inputmode="numeric" pattern="\\d{6}" autocomplete="one-time-code" required>
+${codeField('Código de 6 dígitos que apareceu no app')}
 ${error ? `<p class="err" role="alert">${esc(error)}</p>` : ''}<button>Criar administrador</button></form>`);
 }
+
+const pendingSetupPage = () => door('Fuse Control', '<div class="box"><h1>Fuse Control</h1><p>Use o link de primeiro acesso para criar o administrador.</p></div>');
 
 function appHealth(app, state) {
   const report = state.reports[app.vps];
@@ -90,93 +90,133 @@ function appHealth(app, state) {
   const up = ctrs.filter((c) => c.State === 'running' && !/\(unhealthy\)/.test(c.Status)).length;
   const bad = ctrs.some((c) => c.State === 'restarting' || /\(unhealthy\)/.test(c.Status));
   const sites = app.domains.map((d) => state.checks[d]).filter(Boolean);
-  const down = sites.some((s) => !s.ok);
-  const level = bad || down ? 'critical' : sites.some((s) => s.cert_expires && s.cert_expires - state.now < 14 * DAY) ? 'warning' : 'ok';
-  return { ctrs, up, level, sites };
+  const down = sites.filter((s) => !s.ok).length;
+  // Situação do site (o que o cliente vê); domínio e certificado aparecem nas pendências.
+  const regs = [...new Set(app.domains.map(registrable))].map((n) => state.registrations[n]).filter(Boolean);
+  const regDays = regs.map((r) => (r.registered ? (r.expires ? Math.floor((r.expires - state.now) / DAY) : null) : -Infinity)).filter((d) => d !== null);
+  const domainDays = regDays.length ? Math.min(...regDays) : null;
+  const sslSoon = sites.some((s) => s.cert_expires && s.cert_expires - state.now < 14 * DAY);
+  const level = bad || down || (domainDays !== null && domainDays < 0) ? 'critical' : sslSoon || (domainDays !== null && domainDays < 30) ? 'warning' : 'ok';
+  const label = down ? (down === sites.length ? 'Fora do ar' : 'Um endereço fora') : bad ? 'Serviço com falha' : domainDays !== null && domainDays < 0 ? 'Domínio vencido'
+    : level === 'warning' ? (sslSoon ? 'Certificado vencendo' : 'Domínio vencendo') : sites.length ? 'No ar' : ctrs.length ? 'Rodando' : 'Sem site';
+  return { ctrs, up, level: label === 'Sem site' ? '' : level, label, sites, domainDays, online: sites.length ? !down : ctrs.length > 0 && !bad };
+}
+
+// Alertas: o texto vem do monitor; aqui ganham ícone, explicação em português e o botão que resolve.
+const CAUSES = { ENOTFOUND: 'o endereço não existe', ECONNREFUSED: 'o servidor recusou a conexão', TimeoutError: 'demorou demais para responder', ETIMEDOUT: 'demorou demais para responder' };
+const ALERT_ICON = { site: 'globe', reg: 'calendar-clock', ssl: 'shield-check', deploy: 'rocket', ctr: 'container', disk: 'server', mem: 'server', agent: 'server' };
+function alertItem(a, state) {
+  const [kind, ...rest] = a.key.split(':');
+  const value = rest.join(':');
+  const app = state.apps.find((x) => ownsAlert(x, a.key));
+  let text = a.msg.replace(/\((\w+)\)$/, (m, c) => (CAUSES[c] ? `(${CAUSES[c]})` : m)).replace('VENCIDO', 'vencido').replace(/(\d+) dia\(s\)/, (m, n) => plural(Number(n), 'dia', 'dias'));
+  if (app && text.startsWith(`${app.name}: `)) text = text.slice(app.name.length + 2);
+  if (!/^[\w-]+\.\w/.test(text)) text = text[0].toUpperCase() + text.slice(1); // endereço de site fica como é
+  const button = (href, label) => `<a class="btn ghost small" href="${esc(href)}" target="_blank" rel="noopener">${label}${icon('external-link')}</a>`;
+  const action = kind === 'reg' ? button('https://hpanel.hostinger.com/domains', /não está registrado/.test(a.msg) ? 'Registrar domínio' : 'Renovar domínio')
+    : kind === 'site' ? button(`https://${value}`, 'Abrir site')
+      : kind === 'deploy' && state.deploys[value] ? button(state.deploys[value].url, 'Ver no GitHub') : '';
+  return `<li><span class="sign ${a.level}">${icon(ALERT_ICON[kind] || 'triangle-alert')}</span>
+<div><b>${app ? `<a class="name" href="/apps/${esc(app.id)}">${esc(app.name)}</a>` : 'Servidores'}</b>${esc(text)} <small>(visto há ${ago(Math.max(0, state.now - a.opened_at))})</small></div>${action}</li>`;
+}
+
+const meter = (label, value, pct, level) => `<div class="meter"><div><span>${label}</span><span>${value}</span></div><i><b class="${level}" style="width:${Math.min(100, pct)}%"></b></i></div>`;
+
+function serverBlock(v, state) {
+  const r = state.reports[v];
+  const title = `<div class="row"><h3>Servidor ${v}</h3>`;
+  if (!r) return `<section>${title}<span class="pill critical">Sem dados</span></div></section>`;
+  const d = r.data;
+  const disk = d.disk[0] ? Math.round((d.disk[1] / d.disk[0]) * 100) : 0;
+  const mem = d.mem[0] ? Math.round((1 - d.mem[1] / d.mem[0]) * 100) : 0;
+  const load = d.cpus ? Math.round((d.load1 / d.cpus) * 100) : 0;
+  const lv = (n, w, c) => (n >= c ? 'critical' : n >= w ? 'warning' : '');
+  const stale = state.now - r.at > 5 * 60_000;
+  const running = d.containers.filter((c) => c.State === 'running').length;
+  return `<section>${title}<span class="pill ${stale ? 'critical' : 'ok'}">${stale ? `Sem dados há ${ago(state.now - r.at)}` : 'Respondendo'}</span></div>
+<p class="muted">${esc(state.vpsInfo[v] || '')}, ${running} de ${d.containers.length} contêineres rodando</p>
+${meter('Disco', `${disk}% de ${gb(d.disk[0])} GB`, disk, lv(disk, 80, 90))}${meter('Memória', `${mem}% de ${gb(d.mem[0])} GB`, mem, lv(mem, 85, 95))}${meter('Processador', `${load}%`, load, lv(load, 100, 200))}</section>`;
 }
 
 function overviewPage(state) {
-  const { apps, vpsList, vpsInfo, reports, openAlerts, closedAlerts, deploys, now } = state;
-  const alertList = openAlerts.length
-    ? `<ul class="alerts">${openAlerts.map((a) => `<li class="${a.level}">${esc(a.msg)}<small>desde ${fmtDate(a.opened_at)}</small></li>`).join('')}</ul>`
-    : '<p class="ok"><span class="dot"></span>Nenhum problema agora.</p>';
+  const { apps, vpsList, reports, openAlerts, closedAlerts, now, group } = state;
+  const noun = group === 'clientes' ? 'aplicações de clientes' : 'startups';
+  const list = apps.map((app) => ({ app, h: appHealth(app, state) }));
+  const rank = { critical: 0, warning: 1, ok: 2, '': 3 };
+  list.sort((a, b) => rank[a.h.level] - rank[b.h.level] || a.app.name.localeCompare(b.app.name));
+  const online = list.filter((x) => x.h.online).length;
+  const connected = connector.appsWithConnector(apps).length;
+  const sites = list.flatMap((x) => x.h.sites).filter((s) => s.ok && s.ms);
+  const speed = sites.length ? Math.round(sites.reduce((s, x) => s + x.ms, 0) / sites.length) : null;
+  const urgent = openAlerts.filter((a) => a.level === 'critical').length;
 
-  const vpsCards = vpsList.map((v) => {
-    const r = reports[v];
-    if (!r) return `<div class="card"><h3>VPS ${v} <span class="muted">${esc(vpsInfo[v] || '')}</span></h3><p class="critical">Ainda sem dados do agente.</p></div>`;
-    const d = r.data;
-    const diskPct = d.disk[0] ? Math.round((d.disk[1] / d.disk[0]) * 100) : 0;
-    const memAvail = d.mem[0] ? Math.round((d.mem[1] / d.mem[0]) * 100) : 0;
-    const total = d.containers.length;
-    const running = d.containers.filter((c) => c.State === 'running').length;
-    const restarting = d.containers.filter((c) => c.State === 'restarting').length;
-    const stale = now - r.at > 5 * 60_000;
-    return `<div class="card"><h3>VPS ${v} <span class="muted">${esc(vpsInfo[v] || '')}</span></h3>
-<div class="kv"><span>Disco</span><b class="${diskPct >= 90 ? 'critical' : diskPct >= 80 ? 'warning' : ''}">${diskPct}% de ${gb(d.disk[0])} GB</b></div>
-<div class="kv"><span>RAM disponível</span><b>${gb(d.mem[1])} de ${gb(d.mem[0])} GB (${memAvail}%)</b></div>
-<div class="kv"><span>Carga (1 min)</span><b>${esc(d.load1)} / ${esc(d.cpus)} vCPU</b></div>
-<div class="kv"><span>Contêineres</span><b>${running} rodando de ${total}${restarting ? ` · <span class="critical">${restarting} em loop</span>` : ''}</b></div>
-<div class="kv"><span>Último envio</span><b class="${stale ? 'critical' : ''}">há ${ago(now - r.at)}</b></div></div>`;
+  const tiles = list.map(({ app, h }) => {
+    const ms = h.sites.filter((s) => s.ok).map((s) => s.ms);
+    return `<a class="app-tile" href="/apps/${esc(app.id)}">${appLogo(app, state.icons)}<div style="min-width:0"><h3>${esc(app.name)}</h3><small>${esc(app.domains[0] || 'sem site')}</small></div>
+<div class="foot"><span class="pill ${h.level}">${h.label}</span><span>${ms.length ? `${Math.max(...ms)} ms` : ''}</span></div></a>`;
   }).join('');
 
-  const rows = apps.map((app) => ({ app, h: appHealth(app, state) }))
-    .sort((a, b) => ['critical', 'warning', 'ok'].indexOf(a.h.level) - ['critical', 'warning', 'ok'].indexOf(b.h.level) || a.app.name.localeCompare(b.app.name))
-    .map(({ app, h }) => {
-      const site = h.sites.length
-        ? h.sites.map((s) => `<div class="${s.ok ? 'ok' : 'critical'}"><span class="dot"></span>${esc(s.domain)} <span class="muted">${s.ok ? `${s.ms} ms` : esc(s.error || s.status)}</span></div>`).join('')
-        : '<span class="muted">sem domínio</span>';
-      const ssl = h.sites.filter((s) => s.cert_expires).map((s) => Math.floor((s.cert_expires - now) / DAY));
-      const minSsl = ssl.length ? Math.min(...ssl) : null;
-      const regDays = [...new Set(app.domains.map(registrable))].map((n) => state.registrations[n]).filter(Boolean)
-        .map((r) => (r.registered ? (r.expires ? Math.floor((r.expires - now) / DAY) : null) : -Infinity)).filter((d) => d !== null);
-      const minReg = regDays.length ? Math.min(...regDays) : null;
-      const regCell = minReg === null ? '—' : minReg === -Infinity ? 'não registrado' : minReg < 0 ? `vencido há ${-minReg} d` : `${minReg} dias`;
-      const regClass = minReg !== null && minReg < 7 ? 'critical' : minReg !== null && minReg < 30 ? 'warning' : '';
-      const dep = deploys[app.repo];
-      const depCell = dep
-        ? `<a href="${esc(dep.url)}" class="${dep.conclusion === 'failure' ? 'critical' : dep.conclusion === 'success' ? 'ok' : 'muted'}">${esc(dep.conclusion || dep.status)}</a> <span class="muted">${dep.created_at ? ago(now - Date.parse(dep.created_at)) : ''}</span>`
-        : '<span class="muted">—</span>';
-      return `<tr><td><span class="dot ${h.level}"></span><a href="/apps/${esc(app.id)}"><b>${esc(app.name)}</b></a><br><span class="tag">${esc(app.tipo)}</span></td>
-<td>${app.vps}</td><td>${site}</td><td class="${minSsl !== null && minSsl < 14 ? 'warning' : ''}">${minSsl !== null ? `${minSsl} dias` : '—'}</td><td class="${regClass}">${regCell}</td>
-<td>${app.containers.length ? `${h.up}/${h.ctrs.length}` : '<span class="muted">—</span>'}</td><td>${depCell}</td></tr>`;
-    }).join('');
+  const todo = openAlerts.length
+    ? `<ul class="todo">${openAlerts.map((a) => alertItem(a, state)).join('')}</ul>`
+    : `<div class="card calm"><span class="sign ok">${icon('circle-check')}</span><div><h3>Nada pendente</h3><p class="muted">Sites, domínios e servidores estão em ordem.</p></div></div>`;
 
   const uncatalogued = vpsList.map((v) => {
-    const list = (reports[v]?.data.containers || []).filter((c) => !state.isCatalogued(c.Names, v));
-    if (!list.length) return '';
-    return `<details><summary>VPS ${v}: ${list.length} contêineres fora do catálogo</summary>
-<table><tr><th>Contêiner</th><th>Status</th></tr>${list.map((c) => `<tr><td>${esc(c.Names)}</td><td>${esc(c.Status)}</td></tr>`).join('')}</table></details>`;
+    const cs = (reports[v]?.data.containers || []).filter((c) => !state.isCatalogued(c.Names, v));
+    return cs.length ? `<details class="fold"><summary>Servidor ${v}: ${plural(cs.length, 'contêiner que não pertence', 'contêineres que não pertencem')} a nenhum app</summary>
+<div><table>${cs.map((c) => `<tr><td>${esc(c.Names)}</td><td class="muted">${esc(c.Status)}</td></tr>`).join('')}</table></div></details>` : '';
   }).join('');
 
   const closed = closedAlerts.length
-    ? `<details><summary>Últimos alertas resolvidos (${closedAlerts.length})</summary><ul class="alerts">${closedAlerts.map((a) => `<li class="${a.level}">${esc(a.msg)}<small>${fmtDate(a.opened_at)} → ${fmtDate(a.closed_at)}</small></li>`).join('')}</ul></details>`
+    ? `<details class="fold" style="margin-top:12px"><summary>Resolvidos recentemente (${closedAlerts.length})</summary><div>${closedAlerts.map((a) => `<p class="kv"><span>${esc(a.msg)}</span><b>${fmtDate(a.closed_at)}</b></p>`).join('')}</div></details>`
     : '';
 
-  return page(`${state.group === 'clientes' ? 'Clientes · ' : ''}Fuse Control`, `${header('/', state.group)}<main>
-<h2>Alertas (${openAlerts.length})</h2>${alertList}${closed}
-<h2>Servidores</h2><div class="grid">${vpsCards}</div>
-<h2>Aplicações (${apps.length})</h2>
-<table><tr><th>App</th><th>VPS</th><th>Site</th><th>SSL</th><th>Domínio vence</th><th>Contêineres</th><th>Último workflow</th></tr>${rows}</table>
-${uncatalogued ? `<h2>Fora do catálogo</h2>${uncatalogued}` : ''}
-${state.hasGithub ? '' : '<p class="muted">Status do GitHub Actions desligado: falta o secret GH_TOKEN.</p>'}
+  return page(`${group === 'clientes' ? 'Clientes' : 'Visão geral'}, Fuse Control`, `${header('/', group)}
+<div class="hero"><h1>${openAlerts.length ? `${plural(openAlerts.length, 'coisa precisa', 'coisas precisam')} de você` : 'Tudo funcionando'}</h1>
+<p>${urgent ? `${plural(urgent, 'é urgente', 'são urgentes')}. ` : ''}${online === apps.length ? `Todas as ${apps.length} ${noun} estão no ar.` : `${online} de ${apps.length} ${noun} no ar.`}</p>
+<dl class="figures"><div><dt>No ar</dt><dd>${online}<small> de ${apps.length}</small></dd></div>
+<div><dt>Resposta média dos sites</dt><dd>${speed === null ? '—' : speed}<small> ms</small></dd></div>
+<div><dt>Ligados ao painel</dt><dd>${connected}<small> de ${apps.length}</small></dd></div></dl></div>
+<main>
+<div class="cols"><section><div class="sec-head"><h2>Precisa de você</h2></div>${todo}${closed}</section>
+<section><div class="sec-head"><h2>Servidores</h2></div><div class="card servers">${vpsList.map((v) => serverBlock(v, state)).join('')}</div></section></div>
+<section><div class="sec-head"><h2>${group === 'clientes' ? 'Aplicações de clientes' : 'Suas startups'}</h2><span>${apps.length} no total</span></div><div class="apps">${tiles}</div></section>
+${uncatalogued ? `<section style="display:grid;gap:10px">${uncatalogued}</section>` : ''}
 </main>`, { refresh: true });
 }
 
 function appPage(app, state) {
   const h = appHealth(app, state);
+  const group = groupOf(app);
   const dep = state.deploys[app.repo];
-  const ctrRows = h.ctrs.map((c) => `<tr><td>${esc(c.Names)}</td><td class="${c.State === 'running' && !/unhealthy/.test(c.Status) ? 'ok' : 'critical'}">${esc(c.Status)}</td><td class="muted">${esc(c.Image)}</td></tr>`).join('');
-  const siteRows = h.sites.map((s) => `<tr><td><a href="https://${esc(s.domain)}" target="_blank" rel="noopener">${esc(s.domain)}</a></td>
-<td class="${s.ok ? 'ok' : 'critical'}">${s.ok ? `HTTP ${s.status}` : esc(s.error || `HTTP ${s.status}`)}</td><td>${s.ms} ms</td>
-<td>${s.cert_expires ? `${fmtDate(s.cert_expires)} (${Math.floor((s.cert_expires - state.now) / DAY)} dias)` : '—'}</td><td class="muted">há ${ago(state.now - s.at)}</td></tr>`).join('');
-  return page(`${app.name} · Fuse Control`, `${header('/', groupOf(app))}<main>
-<p><a href="${prefix(groupOf(app)) || '/'}">← Todas as aplicações</a></p><h2 style="font-size:20px"><span class="dot ${h.level}"></span>${esc(app.name)} <span class="tag">${esc(app.tipo)}</span></h2>
-<div class="grid"><div class="card"><div class="kv"><span>Repositório</span><b><a href="https://github.com/${esc(state.owner)}/${esc(app.repo)}" target="_blank" rel="noopener">${esc(app.repo)}</a></b></div>
-<div class="kv"><span>VPS</span><b>${app.vps} · ${esc(state.vpsInfo[app.vps] || '')}</b></div>
-<div class="kv"><span>Último workflow</span><b>${dep ? `<a href="${esc(dep.url)}">${esc(dep.conclusion || dep.status)}</a>` : '—'}</b></div></div></div>
-<h2>Sites</h2>${siteRows ? `<table><tr><th>Domínio</th><th>Resposta</th><th>Tempo</th><th>SSL vence</th><th>Checado</th></tr>${siteRows}</table>` : '<p class="muted">Sem domínio cadastrado.</p>'}
-<h2>Contêineres na VPS ${app.vps}</h2>${ctrRows ? `<table><tr><th>Nome</th><th>Status</th><th>Imagem</th></tr>${ctrRows}</table>` : '<p class="muted">Nenhum contêiner associado.</p>'}
+  const alerts = state.openAlerts.filter((a) => ownsAlert(app, a.key));
+  const linked = connector.appsWithConnector([app]).length > 0;
+  const days = (ms) => Math.floor((ms - state.now) / DAY);
+  const siteCards = h.sites.map((s) => {
+    const reg = state.registrations[registrable(s.domain)];
+    const regDays = reg?.expires ? days(reg.expires) : null;
+    return `<div class="card"><div class="row"><h3>${esc(s.domain)}</h3><span class="pill ${s.ok ? 'ok' : 'critical'}">${s.ok ? 'No ar' : 'Fora do ar'}</span></div><div>
+<p class="kv"><span>Resposta</span><b>${s.ok ? `${s.ms} ms` : esc(CAUSES[s.error] || s.error || `erro ${s.status}`)}</b></p>
+<p class="kv"><span>Certificado de segurança</span><b class="${s.cert_expires && days(s.cert_expires) < 14 ? 'warning' : ''}">${s.cert_expires ? `vence em ${plural(days(s.cert_expires), 'dia', 'dias')}` : '—'}</b></p>
+<p class="kv"><span>Domínio</span><b class="${reg && !reg.registered ? 'critical' : regDays !== null && regDays < 7 ? 'critical' : regDays !== null && regDays < 30 ? 'warning' : ''}">${!reg ? '—' : !reg.registered ? 'não registrado' : regDays === null ? 'registrado' : regDays < 0 ? `vencido há ${plural(-regDays, 'dia', 'dias')}` : `vence em ${plural(regDays, 'dia', 'dias')}`}</b></p>
+<p class="kv"><span>Última checagem</span><b>há ${ago(state.now - s.at)}</b></p></div></div>`;
+  }).join('');
+  const ctrRows = h.ctrs.map((c) => {
+    const bad = /unhealthy/.test(c.Status) || c.State === 'restarting';
+    const on = c.State === 'running' && !bad;
+    return `<tr><td>${esc(c.Names)}</td><td><span class="pill ${on ? 'ok' : bad ? 'critical' : ''}">${on ? 'Rodando' : bad ? 'Com falha' : 'Parado'}</span></td><td class="muted">${esc(c.Status)}</td></tr>`;
+  }).join('');
+  const ext = (href, label, ico, cls = 'ghost') => `<a class="btn ${cls}" href="${esc(href)}" target="_blank" rel="noopener">${icon(ico)}${label}</a>`;
+  return page(`${app.name}, Fuse Control`, `${header('/', group)}<main>
+<a class="back" href="${prefix(group) || '/'}">${icon('arrow-left')}Visão geral</a>
+<div class="head"><div class="id">${appLogo(app, state.icons, 'lg')}<div><h1>${esc(app.name)}</h1><p><span class="pill ${h.level}">${h.label}</span></p></div></div>
+<div class="chips">${app.domains[0] ? ext(`https://${app.domains[0]}`, 'Abrir site', 'external-link', '') : ''}${ext(`https://github.com/${state.owner}/${app.repo}`, 'Código', 'folder-git-2')}${dep ? ext(dep.url, dep.conclusion === 'failure' ? 'Publicação falhou' : 'Última publicação', 'rocket') : ''}</div></div>
+${alerts.length ? `<section><div class="sec-head"><h2>Precisa de você</h2></div><ul class="todo">${alerts.map((a) => alertItem(a, state)).join('')}</ul></section>` : ''}
+<section><div class="sec-head"><h2>Usuários e receita</h2></div><div class="card calm"><span class="sign ${linked ? 'ok' : ''}">${icon('plug')}</span><div>${linked
+    ? `<h3>Ligado ao painel</h3><p class="muted">Veja <a href="${prefix(group)}/usuarios?app=${esc(app.id)}">os usuários</a>, <a href="${prefix(group)}/metricas">as métricas</a> e <a href="${prefix(group)}/financeiro">a receita</a> deste app.</p>`
+    : '<h3>Ainda não ligado ao painel</h3><p class="muted">Por enquanto só dá para acompanhar a saúde dele. Usuários e receita aparecem quando a ligação for publicada no app.</p>'}</div></div></section>
+${siteCards ? `<section><div class="sec-head"><h2>Sites</h2></div><div class="grid">${siteCards}</div></section>` : ''}
+${ctrRows ? `<section><div class="sec-head"><h2>Serviços no servidor ${app.vps}</h2><span>${h.up} de ${h.ctrs.length} rodando</span></div><div class="table"><table class="stack">${ctrRows}</table></div></section>` : ''}
 </main>`, { refresh: true });
 }
 
-module.exports = { loginPage, setupPage, overviewPage, appPage, page, header, esc, ago, fmtDate, gb };
+module.exports = { loginPage, setupPage, pendingSetupPage, overviewPage, appPage, page, header, icon, appLogo, plural, esc, ago, fmtDate, gb };

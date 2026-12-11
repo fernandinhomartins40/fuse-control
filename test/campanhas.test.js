@@ -111,6 +111,11 @@ test('proxy: exige login, assina SSO, tira cookie e header falso, reescreve redi
     const root = await fetch(`${base}/campanhas/`, { headers: { 'x-test-login': '1' }, redirect: 'manual' });
     assert.strictEqual(root.status, 200, '/campanhas/ vai ao serviço, sem redirecionar');
     assert.strictEqual((await root.json()).url, '/');
+    assert.doesNotMatch(root.headers.get('content-security-policy'), /default-src/, 'o CSP do painel quebraria o Zap Fuse');
+
+    const key = await (await fetch(`${base}/campanhas/api/me`, { headers: { authorization: 'Bearer zf_x' } })).json();
+    assert.strictEqual(key.headers['x-fuse-auth'], undefined, 'chave de API vai sem SSO');
+    assert.strictEqual((await fetch(`${base}/campanhas/`, { headers: { authorization: 'Bearer zf_x' }, redirect: 'manual' })).status, 302);
   } finally {
     close();
   }

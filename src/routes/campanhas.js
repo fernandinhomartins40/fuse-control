@@ -9,6 +9,8 @@ const { groupOf, inGroup } = require('../groups');
 
 const PREFIX = '/campanhas';
 const PUBLIC = /^\/(u|pub|hooks)\//;
+// Sem script-src: o editor (fabric), o login Google e as artes (blob/data) usam origens e inline próprios.
+const CSP = "frame-ancestors 'none'; form-action 'self'; base-uri 'self'; object-src 'none'";
 const PAGE_LIMIT = 50; // shortcut: no máximo 50 páginas x 200 = 10 mil usuários por app; paginar no serviço se passar disso
 
 module.exports = function campanhas(app, ctx, env = process.env) {
@@ -41,7 +43,7 @@ module.exports = function campanhas(app, ctx, env = process.env) {
   });
 
   const down = (res) => res.status(502).send(ctx.views.page('Campanhas · Fuse Control', `${ctx.views.header('/campanhas/')}<main>
-<h2>Campanhas fora do ar</h2><p class="muted">O serviço de campanhas não respondeu. Ele roda no contêiner fuse-control-campanhas da VPS B; confira o último deploy no GitHub Actions.</p></main>`));
+<h1>Campanhas fora do ar</h1><p class="notice critical">O serviço de campanhas não respondeu. Espere um minuto e recarregue; se continuar, confira o contêiner fuse-control-campanhas no Servidor B.</p></main>`));
 
   function proxy(req, res, { signed }) {
     const path = req.originalUrl.slice(PREFIX.length) || '/';
@@ -53,6 +55,8 @@ module.exports = function campanhas(app, ctx, env = process.env) {
     if (signed) headers['x-fuse-auth'] = sso.sign(secret);
 
     const upstream = http.request({ hostname: target.hostname, port: target.port || 80, method: req.method, path, headers }, (up) => {
+      // O CSP do painel bloqueia todo o JS/CSS do Zap Fuse: aqui vale a política própria dele.
+      res.set('Content-Security-Policy', CSP);
       const out = { ...up.headers };
       // Redirecionamentos do serviço apontam para "/..."; sob o painel viram "/campanhas/...".
       if (out.location?.startsWith('/') && !out.location.startsWith(PREFIX)) out.location = PREFIX + out.location;
@@ -67,6 +71,8 @@ module.exports = function campanhas(app, ctx, env = process.env) {
     // Só "/campanhas" exato vira "/campanhas/" (o Express trata os dois como a mesma rota).
     if (req.originalUrl === PREFIX || req.originalUrl.startsWith(`${PREFIX}?`)) return res.redirect(req.originalUrl.replace(PREFIX, `${PREFIX}/`));
     if (PUBLIC.test(req.path)) return proxy(req, res, { signed: false });
+    // Automação e IA: a chave "zf_" criada nos Ajustes é conferida pelo próprio serviço (sem SSO).
+    if (/^\/(mcp$|api\/)/.test(req.path) && /^Bearer zf_/i.test(req.get('authorization') || '')) return proxy(req, res, { signed: false });
     if (!secret) return res.status(503).send('CAMPANHAS_SSO_SECRET não configurado');
     ctx.requireLogin(req, res, () => proxy(req, res, { signed: true }));
   });

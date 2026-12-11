@@ -47,6 +47,12 @@ db.exec(`
     registered INTEGER NOT NULL,
     expires INTEGER
   );
+  CREATE TABLE IF NOT EXISTS icons (
+    app_id TEXT PRIMARY KEY,
+    at INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    body BLOB NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS alerts (
     key TEXT NOT NULL,
     level TEXT NOT NULL,

@@ -72,8 +72,8 @@ test('telas: cada painel mostra só o seu grupo; rateio sobre a VPS toda; esteir
     assert.strictEqual((await post('/clientes/financeiro/custos/1/remover', {})).status, 404, 'custo da VPS não sai pelo painel Clientes');
     assert.strictEqual((await post('/clientes/financeiro/custos', novo)).headers.get('location'), '/clientes/financeiro');
 
-    const cells = (html) => [...html.matchAll(/<tr><td>[^<]*<\/td><td>[^<]*<\/td><td>([^<]+)/g)].map((m) => m[1]);
-    assert.deepStrictEqual(cells(await get('/auditoria?grupo=clientes')), ['custo.criar', 'esteira.atualizar', 'a.cliente']);
+    const cells = (html) => [...html.matchAll(/<tr><td class="muted">[^<]*<\/td><td><b>([^<]+)/g)].map((m) => m[1]);
+    assert.deepStrictEqual(cells(await get('/auditoria?grupo=clientes')), ['Criou custo', 'Atualizou a esteira', 'a.cliente']);
     assert.deepStrictEqual(cells(await get('/auditoria?grupo=startups')), ['a.startup']);
     assert.strictEqual(cells(await get('/auditoria')).length, 4);
     assert.strictEqual((await fetch(`${url}/usuarios/cli/1`)).status, 404);

@@ -33,4 +33,4 @@ const stateFor = (state, group) => ({
   closedAlerts: alertsFor(state.closedAlerts, state.apps, group).slice(0, 20),
 });
 
-module.exports = { GROUPS, groupOf, inGroup, prefix, both, groupOfReq, alertsFor, stateFor };
+module.exports = { GROUPS, groupOf, inGroup, prefix, both, groupOfReq, ownsAlert, alertsFor, stateFor };

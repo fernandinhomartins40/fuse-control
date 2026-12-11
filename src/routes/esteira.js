@@ -3,7 +3,7 @@ const { inGroup, prefix, both, groupOfReq } = require('../groups');
 
 module.exports = (app, ctx) => {
   const { db, apps, views, requireLogin, form, audit, owner } = ctx;
-  const { esc } = views;
+  const { esc, icon, appLogo } = views;
 
   // Semente só na primeira vez (tabela vazia); depois a esteira é sua.
   if (!db.prepare('SELECT 1 FROM pipeline LIMIT 1').get()) {
@@ -19,24 +19,25 @@ module.exports = (app, ctx) => {
   app.get(both('/esteira'), requireLogin, (req, res) => {
     const group = groupOfReq(req);
     const rows = inGroup(db.prepare('SELECT * FROM pipeline ORDER BY nome COLLATE NOCASE').all(), group);
+    const icons = ctx.loadState().icons;
     const cols = STAGES.map((st) => {
       const items = rows.filter((r) => r.etapa === st);
-      const cards = items.map((r) => `<details class="card" style="margin-bottom:8px;padding:10px 12px">
-<summary style="color:var(--ink);margin:0"><b>${esc(r.nome)}</b> ${r.tipo !== 'startup' ? `<span class="tag">${esc(r.tipo)}</span>` : ''}${r.proxima_acao ? `<br><span class="muted">${esc(r.proxima_acao)}</span>` : ''}</summary>
-<form method="post" action="${prefix(group)}/esteira/${r.id}" style="margin-top:8px">
-<a href="https://github.com/${esc(owner)}/${esc(r.repo)}" target="_blank" rel="noopener" class="muted">${esc(r.repo)}</a>
-<label for="e${r.id}">Etapa</label><select id="e${r.id}" name="etapa">${STAGES.map((s) => `<option${s === r.etapa ? ' selected' : ''}>${s}</option>`).join('')}</select>
+      const cards = items.map((r) => {
+        const a = apps.find((x) => x.repo === r.repo);
+        return `<details class="ticket"><summary><span class="id" style="gap:9px">${a ? appLogo(a, icons, 'sm') : ''}<span>${esc(r.nome)}${r.proxima_acao ? `<small>${esc(r.proxima_acao)}</small>` : ''}</span></span></summary>
+<form method="post" action="${prefix(group)}/esteira/${r.id}">
+<label for="e${r.id}" style="margin-top:0">Etapa</label><select id="e${r.id}" name="etapa">${STAGES.map((s) => `<option${s === r.etapa ? ' selected' : ''}>${s}</option>`).join('')}</select>
 <label for="p${r.id}">Próxima ação</label><input id="p${r.id}" name="proxima_acao" value="${esc(r.proxima_acao)}" maxlength="200">
 <label for="n${r.id}">Notas</label><input id="n${r.id}" name="notas" value="${esc(r.notas)}" maxlength="1000">
-<button>Salvar</button></form></details>`).join('');
-      return `<section style="min-width:220px;flex:1"><h2 style="margin-top:12px">${st} <span class="muted">(${items.length})</span></h2>${cards || '<p class="muted">Vazio.</p>'}</section>`;
+<button>Salvar</button><p style="margin-top:10px"><a class="muted" href="https://github.com/${esc(owner)}/${esc(r.repo)}" target="_blank" rel="noopener">Ver código no GitHub</a></p></form></details>`;
+      }).join('');
+      return `<section class="lane"><h2>${st[0].toUpperCase() + st.slice(1)}<span>${items.length}</span></h2>${cards || '<p class="muted">Nenhum projeto</p>'}</section>`;
     }).join('');
-    const ghBtn = group === 'clientes' ? '' : process.env.GH_TOKEN
-      ? '<form method="post" action="/esteira/importar-github" style="margin:0"><button>Importar todos os repositórios do GitHub</button></form>'
-      : '<p class="muted">Para importar todos os repositórios do GitHub, configure o secret GH_TOKEN.</p>';
-    res.send(views.page('Esteira · Fuse Control', `${views.header('/esteira', group)}<main style="max-width:none">
-<div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap"><p class="muted" style="flex:1">${rows.length} projetos. Abra um cartão para mudar a etapa ou anotar a próxima ação.</p>${ghBtn}</div>
-<div style="display:flex;gap:12px;overflow-x:auto;align-items:flex-start">${cols}</div></main>`));
+    const ghBtn = group === 'clientes' || !process.env.GH_TOKEN ? ''
+      : `<form method="post" action="/esteira/importar-github"><button class="ghost">${icon('folder-git-2')}Importar do GitHub</button></form>`;
+    res.send(views.page('Esteira, Fuse Control', `${views.header('/esteira', group)}<main style="max-width:none">
+<div class="head"><div><h1>Esteira</h1><p>Seus ${rows.length} projetos, da ideia à produção. Abra um projeto para mudar a etapa ou anotar a próxima ação.</p></div>${ghBtn}</div>
+<div class="board">${cols}</div></main>`));
   });
 
   app.post('/esteira/importar-github', requireLogin, async (req, res) => {

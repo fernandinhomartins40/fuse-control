@@ -35,7 +35,7 @@ async function hostinger(token) {
 
 module.exports = (app, ctx) => {
   const { db, apps, views, requireLogin, form, audit } = ctx;
-  const { esc } = views;
+  const { esc, icon, appLogo, plural } = views;
   const validAppIds = new Set(['geral', 'vps:A', 'vps:B', ...apps.map((a) => a.id)]);
   const appName = (id) => (id === 'geral' ? 'Geral (não rateado)' : id.startsWith('vps:') ? `VPS ${id.slice(4)} (rateado)` : apps.find((a) => a.id === id)?.name || id);
   // Custos gerais e de VPS (valor cheio) ficam em Startups; cada painel soma só a sua parte do rateio.
@@ -67,61 +67,56 @@ module.exports = (app, ctx) => {
     const totalCost = groupApps.reduce((s, a) => s + perApp[a.id], 0) + general;
     const h = group === 'startups' ? await hostinger(process.env.HOSTINGER_API_TOKEN) : null;
 
+    const icons = ctx.loadState().icons;
     const rows = groupApps.map((a) => {
       const r = revenue[a.id];
       const rev = r && !r.error ? r.mrr_cents : 0;
       const margin = rev - perApp[a.id];
-      const revCell = !r ? '<span class="muted">sem conector</span>' : r.error ? `<span class="warning">${esc(r.error)}</span>` : brl(r.mrr_cents);
-      return { a, margin, html: `<tr><td><a href="/apps/${esc(a.id)}">${esc(a.name)}</a><br><span class="tag">${esc(a.tipo)}</span></td><td>${revCell}</td>
-<td>${r && !r.error ? `${r.active} ativos${r.past_due ? ` · <span class="critical">${r.past_due} inadimplentes</span>` : ''}${r.trialing ? ` · ${r.trialing} em teste` : ''}` : '—'}</td>
-<td>${brl(perApp[a.id])}</td><td class="${margin < 0 ? 'critical' : 'ok'}">${brl(margin)}</td></tr>` };
-    }).sort((x, y) => x.margin - y.margin).map((x) => x.html).join('');
+      const revCell = !r ? '<span class="muted">não ligado</span>' : r.error ? `<span class="warning">${esc(r.error)}</span>` : brl(r.mrr_cents);
+      return { a, rev, margin, html: `<tr><td><span class="id">${appLogo(a, icons, 'sm')}<a href="/apps/${esc(a.id)}">${esc(a.name)}</a></span></td><td class="n" data-l="Receita">${revCell}</td>
+<td data-l="Assinantes">${r && !r.error ? `${plural(r.active, 'ativo', 'ativos')}${r.past_due ? `, <span class="critical">${plural(r.past_due, 'inadimplente', 'inadimplentes')}</span>` : ''}${r.trialing ? `, ${r.trialing} em teste` : ''}` : '—'}</td>
+<td class="n" data-l="Custo">${brl(perApp[a.id])}</td><td class="n ${margin < 0 ? 'critical' : margin > 0 ? 'ok' : ''}" data-l="Margem">${brl(margin)}</td></tr>` };
+    }).sort((x, y) => y.rev - x.rev || x.margin - y.margin || x.a.name.localeCompare(y.a.name)).map((x) => x.html).join('');
 
-    const costRows = costs.filter((c) => costGroup(c.app_id) === group).map((c) => `<tr><td colspan="6"><form method="post" action="${base}/custos/${c.id}" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0">
-<select name="app_id" aria-label="App">${appOptions(group, c.app_id)}</select>
-<input name="description" value="${esc(c.description)}" aria-label="Descrição" style="flex:2;min-width:160px">
-<input name="amount" value="${(c.amount_cents / 100).toFixed(2).replace('.', ',')}" aria-label="Valor em reais" style="width:110px">
-<select name="period" aria-label="Periodicidade">${opts(PERIODS, c.period)}</select><select name="category" aria-label="Categoria">${opts(CATEGORIES, c.category)}</select>
-<span class="muted">${brl(monthly(c.amount_cents, c.period))}/mês</span>
-<button style="margin:0">Salvar</button><button style="margin:0;background:none;color:var(--crit);border:1px solid var(--line)" formaction="${base}/custos/${c.id}/remover">Remover</button></form></td></tr>`).join('');
+    const field = (label, control, cls = '') => `<label class="${cls}">${label}${control}</label>`;
+    const costFields = (c) => `${field('De quem', `<select name="app_id">${appOptions(group, c.app_id)}</select>`)}${field('Descrição', `<input name="description" value="${esc(c.description)}" required>`, 'wide')}
+${field('Valor (R$)', `<input name="amount" value="${esc(c.amount)}" inputmode="decimal" placeholder="49,90" required>`)}${field('Cobrança', `<select name="period">${opts(PERIODS, c.period)}</select>`)}${field('Categoria', `<select name="category">${opts(CATEGORIES, c.category)}</select>`)}`;
+    const reais = (cents) => (cents / 100).toFixed(2).replace('.', ',');
+    const costRows = costs.filter((c) => costGroup(c.app_id) === group).map((c) => `<details class="fold"><summary>${esc(c.description)} <span class="muted" style="font-weight:400">${esc(appName(c.app_id))}, ${brl(monthly(c.amount_cents, c.period))} por mês</span></summary>
+<div><form class="fields" method="post" action="${base}/custos/${c.id}">${costFields({ ...c, amount: reais(c.amount_cents) })}
+<button>Salvar</button><button class="danger" formaction="${base}/custos/${c.id}/remover" formnovalidate>Remover</button></form></div></details>`).join('');
 
-    const newCost = (pre = {}) => `<form method="post" action="${base}/custos" style="display:flex;gap:6px;flex-wrap:wrap;align-items:end;margin:0">
-<label style="margin:0">App<br><select name="app_id">${appOptions(group, pre.app_id || 'geral')}</select></label>
-<label style="margin:0;flex:2;min-width:160px">Descrição<br><input name="description" value="${esc(pre.description || '')}" required></label>
-<label style="margin:0">Valor (R$)<br><input name="amount" value="${esc(pre.amount || '')}" required style="width:110px"></label>
-<label style="margin:0">Período<br><select name="period">${opts(PERIODS, pre.period || 'mensal')}</select></label>
-<label style="margin:0">Categoria<br><select name="category">${opts(CATEGORIES, pre.category || 'outro')}</select></label>
-<button style="margin:0">${pre.description ? 'Importar' : 'Adicionar'}</button></form>`;
+    const newCost = (pre = {}) => `<form class="fields" method="post" action="${base}/custos">${costFields({ app_id: groupApps[0]?.id, description: '', amount: '', period: 'mensal', category: 'outro', ...(group === 'startups' ? { app_id: 'geral' } : {}), ...pre })}
+<button>${icon('plus')}Adicionar</button></form>`;
 
     let hostingerHtml;
-    if (!h) hostingerHtml = '<p class="muted">Integração desligada. Para ligar: crie um token em hPanel → Perfil → API, salve no secret <code>HOSTINGER_API_TOKEN</code> do repositório fuse-control e faça um novo deploy.</p>';
-    else if (h.error) hostingerHtml = `<p class="critical">${esc(h.error)}</p>`;
+    if (!h) hostingerHtml = `<div class="card calm"><span class="sign">${icon('plug')}</span><div><h3>Hostinger não ligada</h3><p class="muted">Com a chave de API da Hostinger, as VPS e os vencimentos de domínio entram aqui sozinhos. Crie a chave no hPanel, em Perfil, API, e guarde no GitHub como <code>HOSTINGER_API_TOKEN</code>.</p></div></div>`;
+    else if (h.error) hostingerHtml = `<p class="notice critical">${esc(h.error)}</p>`;
     else {
       const now = Date.now();
       const soon = (h.domains || []).filter((d) => d.domain && d.expires_at && Date.parse(d.expires_at) - now < 30 * 86_400_000)
         .sort((x, y) => Date.parse(x.expires_at) - Date.parse(y.expires_at));
       const vps = (h.subscriptions || []).filter((s) => /^KVM/i.test(s.name) && s.status === 'active');
       const period = (s) => (s.billing_period_unit === 'year' ? 'anual' : 'mensal');
-      hostingerHtml = `<h3>Domínios a vencer em 30 dias (${soon.length})</h3>${soon.length ? `<table><tr><th>Domínio</th><th>Vence</th><th>Status</th></tr>${soon.map((d) => {
+      hostingerHtml = `${soon.length ? `<div class="table"><table><tr><th>Domínio vencendo</th><th>Quando</th></tr>${soon.map((d) => {
         const days = Math.floor((Date.parse(d.expires_at) - now) / 86_400_000);
-        return `<tr><td>${esc(d.domain)}</td><td class="${days < 7 ? 'critical' : 'warning'}">${days < 0 ? `vencido há ${-days} d` : `${days} dias`}</td><td>${esc(d.status)}</td></tr>`;
-      }).join('')}</table>` : '<p class="ok">Nenhum.</p>'}
-<h3>VPS na Hostinger (sugestão de custo)</h3>${vps.map((s) => `<div class="card" style="margin-bottom:8px"><b>${esc(s.name)}</b> · ${brl(s.renewal_price)} ${period(s)} · renova ${esc((s.next_billing_at || '').slice(0, 10))}
-${newCost({ app_id: 'vps:A', description: `Hostinger ${s.name}`, amount: (s.renewal_price / 100).toFixed(2).replace('.', ','), period: period(s), category: 'vps' })}</div>`).join('') || '<p class="muted">Nenhuma VPS ativa.</p>'}
-<p class="muted">Escolha a VPS certa no campo App antes de importar (KVM 2 = 2 vCPU, KVM 4 = 4 vCPU).</p>`;
+        return `<tr><td>${esc(d.domain)}</td><td class="${days < 7 ? 'critical' : 'warning'}">${days < 0 ? `venceu há ${plural(-days, 'dia', 'dias')}` : `em ${plural(days, 'dia', 'dias')}`}</td></tr>`;
+      }).join('')}</table></div>` : '<p class="muted">Nenhum domínio vence nos próximos 30 dias.</p>'}
+${vps.map((s) => `<details class="fold" style="margin-top:10px"><summary>${esc(s.name)} <span class="muted" style="font-weight:400">${brl(s.renewal_price)} ${period(s)}, renova em ${esc((s.next_billing_at || '').slice(0, 10).split('-').reverse().join('/'))}</span></summary><div><p class="muted" style="margin-bottom:10px">Adicione como custo. KVM 2 é a VPS de 2 processadores; KVM 4, a de 4.</p>
+${newCost({ app_id: 'vps:A', description: `Hostinger ${s.name}`, amount: reais(s.renewal_price), period: period(s), category: 'vps' })}</div></details>`).join('')}`;
     }
 
-    res.send(views.page('Financeiro · Fuse Control', `${views.header('/financeiro', group)}<main>
-<div class="grid" style="margin-top:20px"><div class="card"><div class="kv"><span>Receita recorrente mensal</span><b>${brl(totalRevenue)}</b></div></div>
-<div class="card"><div class="kv"><span>Custo mensal</span><b>${brl(totalCost)}</b></div></div>
-<div class="card"><div class="kv"><span>Margem mensal</span><b class="${totalRevenue - totalCost < 0 ? 'critical' : 'ok'}">${brl(totalRevenue - totalCost)}</b></div></div></div>
-<h2>Por aplicação (${connected.length} com conector)</h2>
-<table><tr><th>App</th><th>Receita mensal</th><th>Assinantes</th><th>Custo mensal</th><th>Margem</th></tr>${rows}</table>
-${general ? `<p class="muted">Custos gerais não rateados: ${brl(general)}/mês.</p>` : ''}
-<h2>Custos</h2><p class="muted">Custos em "VPS A/B (rateado)" são divididos entre os apps da VPS (startups e clientes) pelo número de contêineres de cada um; este painel soma só a parte dele.${group === 'clientes' ? ' Esses custos são cadastrados no painel Startups.' : ''}</p>
-${costRows ? `<table>${costRows}</table>` : '<p class="muted">Nenhum custo cadastrado.</p>'}
-<div class="card" style="margin-top:12px">${newCost()}</div>
-${group === 'startups' ? `<h2>Hostinger</h2>${hostingerHtml}` : ''}
+    const margin = totalRevenue - totalCost;
+    res.send(views.page('Financeiro, Fuse Control', `${views.header('/financeiro', group)}<main>
+<div class="head"><div><h1>Financeiro</h1><p>Quanto entra, quanto custa e o que sobra por mês.</p></div></div>
+<div class="stats"><div class="card"><span>Receita mensal</span><b>${brl(totalRevenue)}</b></div><div class="card"><span>Custo mensal</span><b>${brl(totalCost)}</b></div>
+<div class="card"><span>Margem mensal</span><b class="${margin < 0 ? 'critical' : margin > 0 ? 'ok' : ''}">${brl(margin)}</b></div></div>
+<section><div class="sec-head"><h2>Custos</h2><span>${general ? `${brl(general)} por mês em custos gerais` : ''}</span></div>
+<div style="display:grid;gap:10px">${costRows || `<p class="muted">Nenhum custo cadastrado. Comece pelas VPS${group === 'clientes' ? ', no painel Startups' : ''}.</p>`}
+<div class="card"><h3>Novo custo</h3>${newCost()}<p class="muted">O custo de uma VPS é dividido entre os apps que rodam nela, conforme os contêineres de cada um.</p></div></div></section>
+<section><div class="sec-head"><h2>Por app</h2><span>${connected.length} de ${groupApps.length} enviam receita</span></div>
+<div class="table"><table class="stack"><tr><th>App</th><th class="n">Receita mensal</th><th>Assinantes</th><th class="n">Custo mensal</th><th class="n">Margem</th></tr>${rows}</table></div></section>
+${group === 'startups' ? `<section><div class="sec-head"><h2>Hostinger</h2></div>${hostingerHtml}</section>` : ''}
 </main>`));
   });
 
@@ -129,7 +124,7 @@ ${group === 'startups' ? `<h2>Hostinger</h2>${hostingerHtml}` : ''}
     const group = groupOfReq(req);
     const base = `${prefix(group)}/financeiro`;
     const c = readCost(req.body, group);
-    if (!c) return res.status(400).send(views.page('Erro', `${views.header('/financeiro', group)}<main><p class="critical">Custo inválido: confira valor, período e categoria.</p><p><a href="${base}">Voltar</a></p></main>`));
+    if (!c) return res.status(400).send(views.page('Custo inválido', `${views.header('/financeiro', group)}<main><p class="notice critical">Custo inválido: confira o valor, a cobrança e a categoria.</p><p><a class="btn ghost" href="${base}">Voltar ao Financeiro</a></p></main>`));
     const id = db.prepare('INSERT INTO costs (app_id, description, amount_cents, period, category) VALUES (@app_id, @description, @amount_cents, @period, @category)').run(c).lastInsertRowid;
     audit({ action: 'custo.criar', appId: c.app_id, target: String(id), detail: c });
     res.redirect(base);

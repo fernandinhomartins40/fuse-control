@@ -1,4 +1,5 @@
 const connector = require('../connector');
+const { groupOf, inGroup, prefix, both, groupOfReq } = require('../groups');
 const { monthly, revenueOf, allocateCosts, brl } = require('../finance');
 
 const PERIODS = ['mensal', 'anual'];
@@ -37,17 +38,22 @@ module.exports = (app, ctx) => {
   const { esc } = views;
   const validAppIds = new Set(['geral', 'vps:A', 'vps:B', ...apps.map((a) => a.id)]);
   const appName = (id) => (id === 'geral' ? 'Geral (não rateado)' : id.startsWith('vps:') ? `VPS ${id.slice(4)} (rateado)` : apps.find((a) => a.id === id)?.name || id);
-  const appOptions = (selected) => [...validAppIds].map((id) => `<option value="${esc(id)}"${id === selected ? ' selected' : ''}>${esc(appName(id))}</option>`).join('');
+  // Custos gerais e de VPS (valor cheio) ficam em Startups; cada painel soma só a sua parte do rateio.
+  const costGroup = (id) => groupOf(apps.find((a) => a.id === id));
+  const appOptions = (group, selected) => [...validAppIds].filter((id) => costGroup(id) === group).map((id) => `<option value="${esc(id)}"${id === selected ? ' selected' : ''}>${esc(appName(id))}</option>`).join('');
   const opts = (list, selected) => list.map((v) => `<option${v === selected ? ' selected' : ''}>${v}</option>`).join('');
 
-  function readCost(body) {
+  function readCost(body, group) {
     const c = { app_id: body.app_id, description: String(body.description || '').trim().slice(0, 200), amount_cents: parseCents(body.amount), period: body.period, category: body.category };
-    const ok = validAppIds.has(c.app_id) && c.description && c.amount_cents !== null && PERIODS.includes(c.period) && CATEGORIES.includes(c.category);
+    const ok = validAppIds.has(c.app_id) && costGroup(c.app_id) === group && c.description && c.amount_cents !== null && PERIODS.includes(c.period) && CATEGORIES.includes(c.category);
     return ok ? c : null;
   }
 
-  app.get('/financeiro', requireLogin, async (req, res) => {
-    const connected = connector.appsWithConnector(apps);
+  app.get(both('/financeiro'), requireLogin, async (req, res) => {
+    const group = groupOfReq(req);
+    const groupApps = inGroup(apps, group);
+    const base = `${prefix(group)}/financeiro`;
+    const connected = connector.appsWithConnector(groupApps);
     const revenue = {};
     await Promise.all(connected.map(async (a) => {
       try { revenue[a.id] = revenueOf((await connector.call(a, 'GET', '/billing/subscriptions')).subscriptions); }
@@ -55,12 +61,13 @@ module.exports = (app, ctx) => {
     }));
     const costs = db.prepare('SELECT * FROM costs ORDER BY app_id, description').all();
     const { reports } = ctx.loadState();
-    const { perApp, general } = allocateCosts(costs, apps, reports);
+    const { perApp, general: allGeneral } = allocateCosts(costs, apps, reports); // rateio sobre todos os apps da VPS
+    const general = group === 'startups' ? allGeneral : 0;
     const totalRevenue = Object.values(revenue).reduce((s, r) => s + (r.mrr_cents || 0), 0);
-    const totalCost = Object.values(perApp).reduce((s, n) => s + n, 0) + general;
-    const h = await hostinger(process.env.HOSTINGER_API_TOKEN);
+    const totalCost = groupApps.reduce((s, a) => s + perApp[a.id], 0) + general;
+    const h = group === 'startups' ? await hostinger(process.env.HOSTINGER_API_TOKEN) : null;
 
-    const rows = apps.map((a) => {
+    const rows = groupApps.map((a) => {
       const r = revenue[a.id];
       const rev = r && !r.error ? r.mrr_cents : 0;
       const margin = rev - perApp[a.id];
@@ -70,16 +77,16 @@ module.exports = (app, ctx) => {
 <td>${brl(perApp[a.id])}</td><td class="${margin < 0 ? 'critical' : 'ok'}">${brl(margin)}</td></tr>` };
     }).sort((x, y) => x.margin - y.margin).map((x) => x.html).join('');
 
-    const costRows = costs.map((c) => `<tr><td colspan="6"><form method="post" action="/financeiro/custos/${c.id}" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0">
-<select name="app_id" aria-label="App">${appOptions(c.app_id)}</select>
+    const costRows = costs.filter((c) => costGroup(c.app_id) === group).map((c) => `<tr><td colspan="6"><form method="post" action="${base}/custos/${c.id}" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0">
+<select name="app_id" aria-label="App">${appOptions(group, c.app_id)}</select>
 <input name="description" value="${esc(c.description)}" aria-label="Descrição" style="flex:2;min-width:160px">
 <input name="amount" value="${(c.amount_cents / 100).toFixed(2).replace('.', ',')}" aria-label="Valor em reais" style="width:110px">
 <select name="period" aria-label="Periodicidade">${opts(PERIODS, c.period)}</select><select name="category" aria-label="Categoria">${opts(CATEGORIES, c.category)}</select>
 <span class="muted">${brl(monthly(c.amount_cents, c.period))}/mês</span>
-<button style="margin:0">Salvar</button><button style="margin:0;background:none;color:var(--crit);border:1px solid var(--line)" formaction="/financeiro/custos/${c.id}/remover">Remover</button></form></td></tr>`).join('');
+<button style="margin:0">Salvar</button><button style="margin:0;background:none;color:var(--crit);border:1px solid var(--line)" formaction="${base}/custos/${c.id}/remover">Remover</button></form></td></tr>`).join('');
 
-    const newCost = (pre = {}) => `<form method="post" action="/financeiro/custos" style="display:flex;gap:6px;flex-wrap:wrap;align-items:end;margin:0">
-<label style="margin:0">App<br><select name="app_id">${appOptions(pre.app_id || 'geral')}</select></label>
+    const newCost = (pre = {}) => `<form method="post" action="${base}/custos" style="display:flex;gap:6px;flex-wrap:wrap;align-items:end;margin:0">
+<label style="margin:0">App<br><select name="app_id">${appOptions(group, pre.app_id || 'geral')}</select></label>
 <label style="margin:0;flex:2;min-width:160px">Descrição<br><input name="description" value="${esc(pre.description || '')}" required></label>
 <label style="margin:0">Valor (R$)<br><input name="amount" value="${esc(pre.amount || '')}" required style="width:110px"></label>
 <label style="margin:0">Período<br><select name="period">${opts(PERIODS, pre.period || 'mensal')}</select></label>
@@ -104,43 +111,46 @@ ${newCost({ app_id: 'vps:A', description: `Hostinger ${s.name}`, amount: (s.rene
 <p class="muted">Escolha a VPS certa no campo App antes de importar (KVM 2 = 2 vCPU, KVM 4 = 4 vCPU).</p>`;
     }
 
-    res.send(views.page('Financeiro · Fuse Control', `${views.header('/financeiro')}<main>
+    res.send(views.page('Financeiro · Fuse Control', `${views.header('/financeiro', group)}<main>
 <div class="grid" style="margin-top:20px"><div class="card"><div class="kv"><span>Receita recorrente mensal</span><b>${brl(totalRevenue)}</b></div></div>
 <div class="card"><div class="kv"><span>Custo mensal</span><b>${brl(totalCost)}</b></div></div>
 <div class="card"><div class="kv"><span>Margem mensal</span><b class="${totalRevenue - totalCost < 0 ? 'critical' : 'ok'}">${brl(totalRevenue - totalCost)}</b></div></div></div>
 <h2>Por aplicação (${connected.length} com conector)</h2>
 <table><tr><th>App</th><th>Receita mensal</th><th>Assinantes</th><th>Custo mensal</th><th>Margem</th></tr>${rows}</table>
 ${general ? `<p class="muted">Custos gerais não rateados: ${brl(general)}/mês.</p>` : ''}
-<h2>Custos</h2><p class="muted">Custos em "VPS A/B (rateado)" são divididos entre os apps da VPS pelo número de contêineres de cada um.</p>
+<h2>Custos</h2><p class="muted">Custos em "VPS A/B (rateado)" são divididos entre os apps da VPS (startups e clientes) pelo número de contêineres de cada um; este painel soma só a parte dele.${group === 'clientes' ? ' Esses custos são cadastrados no painel Startups.' : ''}</p>
 ${costRows ? `<table>${costRows}</table>` : '<p class="muted">Nenhum custo cadastrado.</p>'}
 <div class="card" style="margin-top:12px">${newCost()}</div>
-<h2>Hostinger</h2>${hostingerHtml}
+${group === 'startups' ? `<h2>Hostinger</h2>${hostingerHtml}` : ''}
 </main>`));
   });
 
-  app.post('/financeiro/custos', requireLogin, form, (req, res) => {
-    const c = readCost(req.body);
-    if (!c) return res.status(400).send(views.page('Erro', `${views.header('/financeiro')}<main><p class="critical">Custo inválido: confira valor, período e categoria.</p><p><a href="/financeiro">Voltar</a></p></main>`));
+  app.post(both('/financeiro/custos'), requireLogin, form, (req, res) => {
+    const group = groupOfReq(req);
+    const base = `${prefix(group)}/financeiro`;
+    const c = readCost(req.body, group);
+    if (!c) return res.status(400).send(views.page('Erro', `${views.header('/financeiro', group)}<main><p class="critical">Custo inválido: confira valor, período e categoria.</p><p><a href="${base}">Voltar</a></p></main>`));
     const id = db.prepare('INSERT INTO costs (app_id, description, amount_cents, period, category) VALUES (@app_id, @description, @amount_cents, @period, @category)').run(c).lastInsertRowid;
     audit({ action: 'custo.criar', appId: c.app_id, target: String(id), detail: c });
-    res.redirect('/financeiro');
+    res.redirect(base);
   });
 
-  app.post('/financeiro/custos/:id', requireLogin, form, (req, res) => {
+  app.post(both('/financeiro/custos/:id'), requireLogin, form, (req, res) => {
     const before = db.prepare('SELECT * FROM costs WHERE id = ?').get(req.params.id);
-    const c = readCost(req.body);
-    if (!before || !c) return res.status(400).send('Custo inválido');
+    const group = groupOfReq(req);
+    const c = readCost(req.body, group);
+    if (!before || costGroup(before.app_id) !== group || !c) return res.status(400).send('Custo inválido');
     db.prepare('UPDATE costs SET app_id=@app_id, description=@description, amount_cents=@amount_cents, period=@period, category=@category WHERE id=@id').run({ ...c, id: before.id });
     audit({ action: 'custo.editar', appId: c.app_id, target: String(before.id), detail: { antes: before, depois: c } });
-    res.redirect('/financeiro');
+    res.redirect(`${prefix(groupOfReq(req))}/financeiro`);
   });
 
-  app.post('/financeiro/custos/:id/remover', requireLogin, (req, res) => {
+  app.post(both('/financeiro/custos/:id/remover'), requireLogin, (req, res) => {
     const before = db.prepare('SELECT * FROM costs WHERE id = ?').get(req.params.id);
-    if (!before) return res.status(404).send('Custo não encontrado');
+    if (!before || costGroup(before.app_id) !== groupOfReq(req)) return res.status(404).send('Custo não encontrado');
     db.prepare('DELETE FROM costs WHERE id = ?').run(before.id);
     audit({ action: 'custo.remover', appId: before.app_id, target: String(before.id), detail: before });
-    res.redirect('/financeiro');
+    res.redirect(`${prefix(groupOfReq(req))}/financeiro`);
   });
 };
 

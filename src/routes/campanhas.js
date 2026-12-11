@@ -5,6 +5,7 @@
 const http = require('http');
 const sso = require('../sso');
 const connector = require('../connector');
+const { groupOf, inGroup } = require('../groups');
 
 const PREFIX = '/campanhas';
 const PUBLIC = /^\/(u|pub|hooks)\//;
@@ -13,7 +14,7 @@ const PAGE_LIMIT = 50; // shortcut: no máximo 50 páginas x 200 = 10 mil usuár
 module.exports = function campanhas(app, ctx, env = process.env) {
   const secret = env.CAMPANHAS_SSO_SECRET || '';
   const target = new URL(env.CAMPANHAS_URL || 'http://campanhas:3000');
-  const connectorApps = () => connector.appsWithConnector(ctx.apps);
+  const connectorApps = () => connector.appsWithConnector(inGroup(ctx.apps, 'startups'));
 
   const internalOnly = (req, res, next) => (sso.verify(secret, req.get('x-fuse-auth')) ? next() : res.status(401).json({ error: 'não autorizado' }));
 
@@ -22,6 +23,8 @@ module.exports = function campanhas(app, ctx, env = process.env) {
   });
 
   app.get('/internal/audiences/:appId', internalOnly, async (req, res) => {
+    // Usuários de um cliente nunca viram público de campanha de startup.
+    if (groupOf(ctx.apps.find((x) => x.id === req.params.appId)) === 'clientes') return res.status(403).json({ error: 'usuários de app de cliente não podem ser público de campanha' });
     const a = connectorApps().find((x) => x.id === req.params.appId);
     if (!a) return res.status(404).json({ error: 'app sem conector' });
     try {

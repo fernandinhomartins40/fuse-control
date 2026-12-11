@@ -1,4 +1,5 @@
 const { STAGES, seedRows } = require('../pipeline-seed');
+const { inGroup, prefix, both, groupOfReq } = require('../groups');
 
 module.exports = (app, ctx) => {
   const { db, apps, views, requireLogin, form, audit, owner } = ctx;
@@ -11,13 +12,18 @@ module.exports = (app, ctx) => {
     db.transaction(() => seedRows(apps).forEach((r) => ins.run({ ...r, at })))();
   }
 
-  app.get('/esteira', requireLogin, (req, res) => {
-    const rows = db.prepare('SELECT * FROM pipeline ORDER BY nome COLLATE NOCASE').all();
+  // O tipo (startup/cliente) segue o catálogo a cada início; etapa e notas não mudam.
+  const setTipo = db.prepare('UPDATE pipeline SET tipo = @tipo WHERE repo = @repo AND tipo <> @tipo');
+  db.transaction(() => seedRows(apps).forEach(({ repo, tipo }) => setTipo.run({ repo, tipo })))();
+
+  app.get(both('/esteira'), requireLogin, (req, res) => {
+    const group = groupOfReq(req);
+    const rows = inGroup(db.prepare('SELECT * FROM pipeline ORDER BY nome COLLATE NOCASE').all(), group);
     const cols = STAGES.map((st) => {
       const items = rows.filter((r) => r.etapa === st);
       const cards = items.map((r) => `<details class="card" style="margin-bottom:8px;padding:10px 12px">
 <summary style="color:var(--ink);margin:0"><b>${esc(r.nome)}</b> ${r.tipo !== 'startup' ? `<span class="tag">${esc(r.tipo)}</span>` : ''}${r.proxima_acao ? `<br><span class="muted">${esc(r.proxima_acao)}</span>` : ''}</summary>
-<form method="post" action="/esteira/${r.id}" style="margin-top:8px">
+<form method="post" action="${prefix(group)}/esteira/${r.id}" style="margin-top:8px">
 <a href="https://github.com/${esc(owner)}/${esc(r.repo)}" target="_blank" rel="noopener" class="muted">${esc(r.repo)}</a>
 <label for="e${r.id}">Etapa</label><select id="e${r.id}" name="etapa">${STAGES.map((s) => `<option${s === r.etapa ? ' selected' : ''}>${s}</option>`).join('')}</select>
 <label for="p${r.id}">Próxima ação</label><input id="p${r.id}" name="proxima_acao" value="${esc(r.proxima_acao)}" maxlength="200">
@@ -25,10 +31,10 @@ module.exports = (app, ctx) => {
 <button>Salvar</button></form></details>`).join('');
       return `<section style="min-width:220px;flex:1"><h2 style="margin-top:12px">${st} <span class="muted">(${items.length})</span></h2>${cards || '<p class="muted">Vazio.</p>'}</section>`;
     }).join('');
-    const ghBtn = process.env.GH_TOKEN
+    const ghBtn = group === 'clientes' ? '' : process.env.GH_TOKEN
       ? '<form method="post" action="/esteira/importar-github" style="margin:0"><button>Importar todos os repositórios do GitHub</button></form>'
       : '<p class="muted">Para importar todos os repositórios do GitHub, configure o secret GH_TOKEN.</p>';
-    res.send(views.page('Esteira · Fuse Control', `${views.header('/esteira')}<main style="max-width:none">
+    res.send(views.page('Esteira · Fuse Control', `${views.header('/esteira', group)}<main style="max-width:none">
 <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap"><p class="muted" style="flex:1">${rows.length} projetos. Abra um cartão para mudar a etapa ou anotar a próxima ação.</p>${ghBtn}</div>
 <div style="display:flex;gap:12px;overflow-x:auto;align-items:flex-start">${cols}</div></main>`));
   });
@@ -52,12 +58,12 @@ module.exports = (app, ctx) => {
     res.redirect('/esteira');
   });
 
-  app.post('/esteira/:id', requireLogin, form, (req, res) => {
+  app.post(both('/esteira/:id'), requireLogin, form, (req, res) => {
     const before = db.prepare('SELECT * FROM pipeline WHERE id = ?').get(req.params.id);
     if (!before || !STAGES.includes(req.body.etapa)) return res.status(400).send('Dados inválidos');
     const after = { etapa: req.body.etapa, proxima_acao: String(req.body.proxima_acao || '').trim().slice(0, 200) || null, notas: String(req.body.notas || '').trim().slice(0, 1000) || null };
     db.prepare('UPDATE pipeline SET etapa=@etapa, proxima_acao=@proxima_acao, notas=@notas, atualizado_em=@at WHERE id=@id').run({ ...after, at: Date.now(), id: before.id });
     audit({ action: 'esteira.atualizar', target: before.repo, detail: { antes: { etapa: before.etapa, proxima_acao: before.proxima_acao, notas: before.notas }, depois: after } });
-    res.redirect('/esteira');
+    res.redirect(`${prefix(groupOfReq(req))}/esteira`);
   });
 };

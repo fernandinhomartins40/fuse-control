@@ -6,7 +6,7 @@ const DEV = ['fusecanva', 'anychat', 'fusemovie', 'fuseopenphoto', 'PIE-ProjectI
   'gymflow', 'cidadi', 'tagarelinha', 'yuke', 'fusemecanico', 'moria-6df9f9ce', 'pdv', 'my-progress-tracker',
   'alessandrocentroautomotivo', 'panic-som-auto-center', 'fanfarra-sync', 'dynamic-led-display', 'fuse-menu',
   'ChronosNews', 'fuseofertas', 'cursos', 'voxcelular'];
-const DEV_CLIENTS = new Set(['alessandrocentroautomotivo', 'panic-som-auto-center']);
+const DEV_CLIENTS = new Set(['alessandrocentroautomotivo', 'panic-som-auto-center', 'voxcelular']);
 // Repositórios vazios (só o nome criado).
 const EMPTY = ['codefuse', 'orbemaps', 'Yuke2026', 'urbanews', 'VPSLM', 'livros', 'aflora', 'ArtForge', 'serfit', 'fusecode',
   'Gymflow-', 'infobitplay2026', 'cidadon', 'camaracidada', 'stacki2', 'bunofertas'];

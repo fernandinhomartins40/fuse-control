@@ -144,12 +144,13 @@ function loadState() {
     apps, reports, checks, deploys, registrations, now: Date.now(), vpsList: VPS_LIST, vpsInfo: VPS_INFO, owner: OWNER, hasGithub: Boolean(GH_TOKEN),
     isCatalogued: (name, vps) => monitor.isCatalogued(name, vps, apps),
     openAlerts: db.prepare("SELECT * FROM alerts WHERE closed_at IS NULL ORDER BY level = 'critical' DESC, opened_at").all(),
-    closedAlerts: db.prepare('SELECT * FROM alerts WHERE closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT 20').all(),
+    closedAlerts: db.prepare('SELECT * FROM alerts WHERE closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT 200').all(),
   };
 }
 
 // Contexto compartilhado com as áreas do painel (src/routes/*.js). Cada área registra suas rotas com
 // require('./routes/<area>')(app, ctx), sempre protegidas por ctx.requireLogin.
+const groups = require('./groups');
 const ctx = { db, apps, auth, monitor, views, requireLogin, form, loadState, owner: OWNER, audit: require('./audit')(db) };
 // ÁREAS (uma linha por área):
 require('./routes/conector')(app, ctx);
@@ -158,7 +159,7 @@ require('./routes/esteira')(app, ctx);
 require('./routes/campanhas')(app, ctx);
 require('./routes/mcp')(app, ctx);
 
-app.get('/', requireLogin, (req, res) => res.send(views.overviewPage(loadState())));
+app.get(groups.both('/'), requireLogin, (req, res) => res.send(views.overviewPage(groups.stateFor(loadState(), groups.groupOfReq(req)))));
 app.get('/apps/:id', requireLogin, (req, res) => {
   const a = apps.find((x) => x.id === req.params.id);
   if (!a) return res.status(404).send('App não encontrado');

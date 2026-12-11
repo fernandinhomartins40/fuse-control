@@ -1,4 +1,5 @@
 const { containersOf, registrable, DAY } = require('./monitor');
+const { groupOf, prefix } = require('./groups');
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const gb = (b) => (b / 1024 ** 3).toFixed(1);
@@ -15,7 +16,7 @@ const CSS = `
 :root{--bg:#f6f7f9;--card:#fff;--ink:#14171c;--quiet:#5d6573;--line:#e3e6ea;--ok:#127a3e;--warn:#a15c00;--crit:#b3261e;--accent:#ff5a1f}
 @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#171a20;--ink:#e8eaee;--quiet:#9aa3b2;--line:#2a2f38;--ok:#4cc27a;--warn:#e0a040;--crit:#ff6b60}}
 *{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
-a{color:inherit}header{display:flex;align-items:center;gap:16px;padding:14px 24px;border-bottom:1px solid var(--line);background:var(--card)}
+a{color:inherit}header{display:flex;flex-wrap:wrap;align-items:center;gap:16px;padding:14px 24px;border-bottom:1px solid var(--line);background:var(--card)}
 header h1{font-size:17px;margin:0}header h1 span{color:var(--accent)}header .sp{flex:1}header small{color:var(--quiet)}
 main{max-width:1200px;margin:0 auto;padding:20px 24px 48px}h2{font-size:15px;margin:28px 0 10px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
@@ -34,6 +35,7 @@ input{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px
 button{margin-top:16px;padding:9px 14px;border:0;border-radius:8px;background:var(--accent);color:#fff;font:inherit;font-weight:600;cursor:pointer}
 header button{margin:0;background:none;border:1px solid var(--line);color:var(--ink)}.err{color:var(--crit);margin-top:10px}
 nav{display:flex;gap:4px;flex-wrap:wrap}nav a{text-decoration:none;padding:6px 10px;border-radius:8px;color:var(--quiet)}nav a[aria-current]{background:var(--bg);color:var(--ink);font-weight:600}
+nav.switch{border:1px solid var(--line);border-radius:10px;padding:2px}nav.switch a[aria-current]{background:var(--accent);color:#fff}
 details summary{cursor:pointer;color:var(--quiet);margin:8px 0}code{font-size:12px}
 `;
 
@@ -48,9 +50,15 @@ const NAV = [
   ['/campanhas/', 'Campanhas'], ['/esteira', 'Esteira'], ['/auditoria', 'Auditoria'],
 ];
 
-function header(active = '/') {
-  const nav = NAV.map(([href, label]) => `<a href="${href}"${href === active ? ' aria-current="page"' : ''}>${label}</a>`).join('');
-  return `<header><h1><a href="/" style="text-decoration:none">Fuse <span>Control</span></a></h1><nav>${nav}</nav><div class="sp"></div>
+function header(active = '/', group = 'startups') {
+  const base = prefix(group);
+  // Campanhas só usa públicos de startups; Auditoria é uma tela só, com filtro de grupo.
+  const link = (href) => (href === '/campanhas/' ? href : href === '/auditoria' ? `/auditoria?grupo=${group}` : href === '/' ? base || '/' : base + href);
+  const nav = NAV.filter(([href]) => group === 'startups' || href !== '/campanhas/')
+    .map(([href, label]) => `<a href="${link(href)}"${href === active ? ' aria-current="page"' : ''}>${label}</a>`).join('');
+  const panel = (g, href, label) => `<a href="${href}"${g === group ? ' aria-current="true"' : ''}>${label}</a>`;
+  return `<header><h1><a href="${base || '/'}" style="text-decoration:none">Fuse <span>Control</span></a></h1>
+<nav class="switch" aria-label="Painel">${panel('startups', '/', 'Startups')}${panel('clientes', '/clientes', 'Clientes')}</nav><nav aria-label="Áreas">${nav}</nav><div class="sp"></div>
 <small>atualiza a cada 60s</small><form method="post" action="/logout" style="margin:0"><button>Sair</button></form></header>`;
 }
 
@@ -144,7 +152,7 @@ function overviewPage(state) {
     ? `<details><summary>Últimos alertas resolvidos (${closedAlerts.length})</summary><ul class="alerts">${closedAlerts.map((a) => `<li class="${a.level}">${esc(a.msg)}<small>${fmtDate(a.opened_at)} → ${fmtDate(a.closed_at)}</small></li>`).join('')}</ul></details>`
     : '';
 
-  return page('Fuse Control', `${header()}<main>
+  return page(`${state.group === 'clientes' ? 'Clientes · ' : ''}Fuse Control`, `${header('/', state.group)}<main>
 <h2>Alertas (${openAlerts.length})</h2>${alertList}${closed}
 <h2>Servidores</h2><div class="grid">${vpsCards}</div>
 <h2>Aplicações (${apps.length})</h2>
@@ -161,8 +169,8 @@ function appPage(app, state) {
   const siteRows = h.sites.map((s) => `<tr><td><a href="https://${esc(s.domain)}" target="_blank" rel="noopener">${esc(s.domain)}</a></td>
 <td class="${s.ok ? 'ok' : 'critical'}">${s.ok ? `HTTP ${s.status}` : esc(s.error || `HTTP ${s.status}`)}</td><td>${s.ms} ms</td>
 <td>${s.cert_expires ? `${fmtDate(s.cert_expires)} (${Math.floor((s.cert_expires - state.now) / DAY)} dias)` : '—'}</td><td class="muted">há ${ago(state.now - s.at)}</td></tr>`).join('');
-  return page(`${app.name} · Fuse Control`, `${header()}<main>
-<p><a href="/">← Todas as aplicações</a></p><h2 style="font-size:20px"><span class="dot ${h.level}"></span>${esc(app.name)} <span class="tag">${esc(app.tipo)}</span></h2>
+  return page(`${app.name} · Fuse Control`, `${header('/', groupOf(app))}<main>
+<p><a href="${prefix(groupOf(app)) || '/'}">← Todas as aplicações</a></p><h2 style="font-size:20px"><span class="dot ${h.level}"></span>${esc(app.name)} <span class="tag">${esc(app.tipo)}</span></h2>
 <div class="grid"><div class="card"><div class="kv"><span>Repositório</span><b><a href="https://github.com/${esc(state.owner)}/${esc(app.repo)}" target="_blank" rel="noopener">${esc(app.repo)}</a></b></div>
 <div class="kv"><span>VPS</span><b>${app.vps} · ${esc(state.vpsInfo[app.vps] || '')}</b></div>
 <div class="kv"><span>Último workflow</span><b>${dep ? `<a href="${esc(dep.url)}">${esc(dep.conclusion || dep.status)}</a>` : '—'}</b></div></div></div>

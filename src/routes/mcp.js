@@ -5,10 +5,12 @@ const express = require('express');
 const connector = require('../connector');
 const finance = require('../finance');
 const { STAGES } = require('../pipeline-seed');
+const { GROUPS, inGroup } = require('../groups');
 
 const ACTOR = 'claude (MCP)';
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
+const GRUPO = { type: 'string', enum: GROUPS, description: 'só os apps deste grupo; sem ele, todos' };
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 
 function buildTools(ctx) {
@@ -18,7 +20,12 @@ function buildTools(ctx) {
     if (!a) throw new Error(`app "${id}" não existe; use listar_apps`);
     return a;
   };
-  const connected = () => connector.appsWithConnector(apps);
+  const pick = (grupo) => {
+    if (grupo === undefined) return apps;
+    if (!GROUPS.includes(grupo)) throw new Error(`grupo inválido; use ${GROUPS.join(' ou ')}`);
+    return inGroup(apps, grupo);
+  };
+  const connected = (grupo) => connector.appsWithConnector(pick(grupo));
   const settle = async (list, fn) => Promise.all(list.map(async (a) => {
     try { return { app: a.id, ...(await fn(a)) }; } catch (e) { return { app: a.id, erro: e.message }; }
   }));
@@ -26,10 +33,10 @@ function buildTools(ctx) {
   return {
     listar_apps: {
       description: 'Lista as aplicações do catálogo com VPS, domínios, tipo, se têm conector e os alertas abertos de cada uma.',
-      inputSchema: obj({}),
-      run: () => {
+      inputSchema: obj({ grupo: GRUPO }),
+      run: ({ grupo }) => {
         const s = loadState();
-        return apps.map((a) => ({
+        return pick(grupo).map((a) => ({
           id: a.id, nome: a.name, tipo: a.tipo, vps: a.vps, dominios: a.domains, conector: Boolean(a.connector),
           alertas: s.openAlerts.filter((al) => al.msg.startsWith(`${a.name}:`) || a.containers.some((p) => al.msg.includes(` ${p}`))).map((al) => al.msg),
         }));
@@ -90,29 +97,30 @@ function buildTools(ctx) {
     },
     metricas: {
       description: 'Cadastros, ativos, pagantes e receita de cada app com conector nos últimos N dias (padrão 7).',
-      inputSchema: obj({ dias: { type: 'integer', minimum: 1, maximum: 365 } }),
-      run: async ({ dias = 7 }) => {
+      inputSchema: obj({ dias: { type: 'integer', minimum: 1, maximum: 365 }, grupo: GRUPO }),
+      run: async ({ dias = 7, grupo }) => {
         const to = new Date(), from = new Date(Date.now() - dias * 86_400_000);
-        const list = connected();
+        const list = connected(grupo);
         if (!list.length) return { aviso: 'nenhum app com conector configurado ainda' };
         return settle(list, async (a) => connector.call(a, 'GET', `/metrics/summary?from=${from.toISOString()}&to=${to.toISOString()}`));
       },
     },
     financeiro: {
       description: 'Receita recorrente mensal, custo mensal (com rateio das VPS) e margem por app, em reais.',
-      inputSchema: obj({}),
-      run: async () => {
+      inputSchema: obj({ grupo: GRUPO }),
+      run: async ({ grupo }) => {
+        const list = pick(grupo);
         const s = loadState();
         const { perApp, general } = finance.allocateCosts(db.prepare('SELECT * FROM costs').all(), apps, s.reports);
-        const revenue = Object.fromEntries((await settle(connected(), async (a) =>
+        const revenue = Object.fromEntries((await settle(connected(grupo), async (a) =>
           finance.revenueOf((await connector.call(a, 'GET', '/billing/subscriptions')).subscriptions))).map((r) => [r.app, r]));
-        const rows = apps.map((a) => {
+        const rows = list.map((a) => {
           const r = revenue[a.id];
           const mrr = r && !r.erro ? r.mrr_cents : null;
           return { app: a.id, receita_mensal: mrr === null ? null : mrr / 100, custo_mensal: perApp[a.id] / 100,
             margem: mrr === null ? null : (mrr - perApp[a.id]) / 100, ...(r?.erro ? { erro_receita: r.erro } : {}) };
         });
-        return { moeda: 'BRL', custo_geral_mensal: general / 100, apps: rows };
+        return { moeda: 'BRL', custo_geral_mensal: grupo === 'clientes' ? 0 : general / 100, apps: rows };
       },
     },
     esteira: {

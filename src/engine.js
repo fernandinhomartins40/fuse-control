@@ -15,6 +15,23 @@ const social = require('./social');
 const ritmo = require('./ritmo');
 // Enquete do envio: vem como texto JSON do banco ou já lida (posts.list).
 const pollOf = (v) => (typeof v === 'string' && v ? JSON.parse(v) : v || null);
+const nativo = require('./nativo');
+
+// Ação programada no grupo (abrir/fechar, travar, nome, descrição, mensagens temporárias). Precisa ser admin.
+async function groupAction(client, chat, g) {
+  if (g.name) await client.action('group_subject', { chat, name: g.name });
+  if (g.description !== undefined) await client.action('group_description', { chat, description: g.description });
+  if (g.closed !== undefined || g.locked !== undefined || g.ephemeral !== undefined) await client.action('group_settings', { chat, closed: g.closed, locked: g.locked, ephemeral: g.ephemeral });
+}
+// Envia (mensagens + ação no grupo) e guarda a enquete para contar os votos.
+async function sendWith(userId, client, args, { postId, chatName } = {}) {
+  const x = args.extras || {};
+  const hasMessage = String(args.template || '').trim() || args.files?.length || args.imagePath || args.poll || x.location || x.contact || x.event;
+  const r = hasMessage ? await client.sendMessage(args) : { text: '', to: args.chatId, ids: [] };
+  if (x.group) await groupAction(client, args.chatId, x.group);
+  if (r.poll && args.poll) nativo.savePoll(userId, r.poll, args.poll, { chat: r.to, chatName, postId });
+  return r;
+}
 
 const TICK_MS = 15000;
 const randInt = (min, max) => min + Math.floor(Math.random() * (max - min + 1));
@@ -199,7 +216,7 @@ async function runSchedule(userId, s, now, st, { manual = false } = {}) {
   const image = imagePath(userId, content.image);
   const files = content.media_id ? libraryFiles(userId, String(content.media_id)) : [];
   try {
-    const r = await client.sendMessage({
+    const r = await sendWith(userId, client, {
       chatId: isGroup ? s.target : undefined,
       phone: isGroup ? undefined : s.target,
       template: content.text,
@@ -208,7 +225,8 @@ async function runSchedule(userId, s, now, st, { manual = false } = {}) {
       files,
       imageFirst: false,
       poll: pollOf(content.poll),
-    });
+      extras: nativo.fromJson(content.extras),
+    }, { chatName: s.target_name });
     if (s.mode !== 'fixed') store.markScheduleContentUsed(content.id);
     if (!manual) store.markScheduleRun(s.id, today);
     st.sched.delete(s.id);
@@ -261,6 +279,12 @@ async function runPost(userId, p, st, { manual = false } = {}) {
     posts.setTarget(p.id, g.id, g.name);
     target = g.id;
   }
+  if (target === 'nl:?') {
+    const c = posts.findChannel(await client.action('channels', {}).catch(() => null), p.target_name);
+    if (!c) return fail(`não achei o canal "${p.target_name}" neste WhatsApp.`);
+    posts.setTarget(p.id, `nl:${c.id}`, c.name);
+    target = `nl:${c.id}`;
+  }
   const files = [];
   for (const id of p.media_ids ? p.media_ids.split(',') : []) {
     const m = media.get(userId, Number(id));
@@ -268,11 +292,15 @@ async function runPost(userId, p, st, { manual = false } = {}) {
     if (!m || !fs.existsSync(full)) return fail(`a mídia #${id} foi apagada da biblioteca.`);
     files.push({ path: full, kind: m.kind, mime: m.mime, name: m.name });
   }
-  const isGroup = target.endsWith('@g.us');
-  const contact = isGroup ? null : store.contactByPhone(userId, target);
+  const isStatus = target === 'st:status';
+  const chatId = target.startsWith('nl:') ? target.slice(3) : target;
+  const isGroup = chatId.endsWith('@g.us') || chatId.endsWith('@newsletter');
+  const contact = isGroup || isStatus ? null : store.contactByPhone(userId, target);
   try {
-    const r = await client.sendMessage({ chatId: isGroup ? target : undefined, phone: isGroup ? undefined : target, template: p.text, listName: contact?.name || p.target_name, files, imageFirst: !!p.media_first, poll: pollOf(p.poll) });
-    posts.markSent(p.id);
+    const r = isStatus
+      ? await client.postStatus({ text: renderText(p.text, null), files })
+      : await sendWith(userId, client, { chatId: isGroup ? chatId : undefined, phone: isGroup ? undefined : target, template: p.text, listName: contact?.name || p.target_name, files, imageFirst: !!p.media_first, poll: pollOf(p.poll), extras: nativo.fromJson(p.extras) }, { postId: p.id, chatName: p.target_name });
+    posts.markSent(p.id, null, r.ids);
     st.postRetry.delete(p.id);
     store.logSend(userId, { kind: 'post', contactId: contact?.id, target, status: 'sent', message: r.text });
     store.event(userId, 'ok', `${label}: enviado${manual ? ' agora (adiantado)' : ''}.`);
@@ -434,6 +462,8 @@ async function sendItem(userId, item, cfg, st, { manual = false, numero = null }
       imagePath: imagePath(userId, item.image),
       files: libraryFiles(userId, item.media_ids),
       imageFirst: !!item.image_first,
+      // Opções nativas da campanha (voz, visualização única, prévia de link, localização, contato...).
+      extras: nativo.fromJson(store.getCampaign(userId, item.campaign_id)?.extras),
     });
     store.markItemSent(userId, item, r.text, key);
     st.fails[key] = 0;
@@ -569,6 +599,9 @@ async function tick(userId) {
 
 // Respostas: marca quem respondeu e tira da lista quem pediu para sair.
 const REPLY_TYPES = new Set(['chat', 'image', 'video', 'ptt', 'audio', 'document', 'sticker', 'location', 'vcard']);
+// Votos em enquetes: abre e guarda (resultado e ranking do quiz).
+wa.onVote = (client, m) => { nativo.onVote(client, m).catch((err) => console.error('[enquete]', err.message)); };
+
 wa.onIncoming = (clientKey, m) => {
   try {
     const userId = numeros.ownerOf(clientKey);

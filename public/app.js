@@ -1032,7 +1032,7 @@ function renderContents() {
     const isNext = s.mode === 'fixed' ? idx === 0 : !i.used_at && !nextMarked && (nextMarked = true);
     return `<li class="${i.used_at && s.mode !== 'fixed' ? 'used' : ''}">
       ${i.imageUrl ? `<img class="thumb" src="${esc(i.imageUrl)}" alt="">` : ''}
-      <div class="c-body"><p>${esc(i.text || (i.poll ? '' : '(só imagem)'))}</p>${i.poll ? pollBubble(i.poll) : ''}
+      <div class="c-body"><p>${esc(i.text || (i.poll ? '' : '(só imagem)'))}</p>${i.poll ? pollBubble(i.poll) : ''}${extrasChips(i.extras)}
         <small>${isNext ? '<b class="next-tag">Próximo</b>' : ''}${i.used_at && s.mode !== 'fixed' ? 'Já enviado' : ''}</small></div>
       <div class="c-actions"><button class="quiet" data-edit-content="${i.id}">Editar</button><button class="quiet danger" data-del-content="${i.id}">Apagar</button></div>
     </li>`;
@@ -1138,13 +1138,30 @@ function mediaBubble(m, meta) {
 }
 const NET = { ig: 'Instagram', fb: 'Facebook' };
 // Enquete do WhatsApp como aparece na conversa: pergunta, alternativas e, no quiz, a certa marcada.
-function pollBubble(poll, meta = '') {
+// Opções nativas do envio, em etiquetas curtas.
+function extrasChips(x) {
+  if (typeof x === 'string') { try { x = JSON.parse(x); } catch { return ''; } }
+  if (!x) return '';
+  const pin = { 1: '24 h', 7: '7 dias', 30: '30 dias' }[x.pin];
+  const g = x.group || {};
+  const chips = [
+    pin && ['fa-thumbtack', `Fixa por ${pin}`], x.mentionAll && ['fa-at', 'Marca todos'], x.mentions && ['fa-at', `Marca ${x.mentions.length}`],
+    x.voice && ['fa-microphone', 'Áudio como voz'], x.sticker && ['fa-note-sticky', 'Figurinha'], x.viewOnce && ['fa-eye-slash', 'Visualização única'],
+    x.preview === false && ['fa-link-slash', 'Sem prévia do link'], x.location && ['fa-location-dot', x.location.name || 'Localização'],
+    x.contact && ['fa-address-card', `Contato: ${x.contact.name}`], x.event && ['fa-calendar-check', `Evento: ${x.event.name}`],
+    g.closed !== undefined && ['fa-lock', g.closed ? 'Fecha o grupo' : 'Abre o grupo'], g.locked !== undefined && ['fa-user-lock', g.locked ? 'Trava os dados' : 'Destrava os dados'],
+    g.name && ['fa-pen', `Nome: ${g.name}`], g.description !== undefined && ['fa-align-left', 'Muda a descrição'], g.ephemeral !== undefined && ['fa-clock', g.ephemeral ? 'Mensagens temporárias' : 'Sem mensagens temporárias'],
+  ].filter(Boolean);
+  return chips.length ? `<div class="native-chips">${chips.map(([i, t]) => `<span class="pill"><i class="fa-solid ${i}" aria-hidden="true"></i> ${esc(t)}</span>`).join('')}</div>` : '';
+}
+function pollBubble(poll, meta = '', result = null) {
   if (typeof poll === 'string') { try { poll = JSON.parse(poll); } catch { return ''; } }
   if (!poll) return '';
   const quiz = poll.correct !== null && poll.correct !== undefined;
   const hint = quiz ? 'Quiz: uma resposta' : poll.selectable === 1 ? 'Escolha uma opção' : 'Escolha uma ou mais opções';
   return `<div class="wa-msg wa-poll"><b class="wa-poll-q">${esc(poll.name)}</b><small class="wa-poll-hint"><i class="fa-solid ${quiz ? 'fa-circle-question' : 'fa-square-poll-horizontal'}" aria-hidden="true"></i> ${hint}</small>
-    <ul>${poll.options.map((o, i) => `<li class="${quiz && i === poll.correct ? 'right' : ''}"><span class="dot" aria-hidden="true"></span>${esc(o)}${quiz && i === poll.correct ? ' <i class="fa-solid fa-check" aria-label="resposta certa"></i>' : ''}</li>`).join('')}</ul>${meta}</div>`;
+    <ul>${poll.options.map((o, i) => `<li class="${quiz && i === poll.correct ? 'right' : ''}"><span class="dot" aria-hidden="true"></span>${esc(o)}${quiz && i === poll.correct ? ' <i class="fa-solid fa-check" aria-label="resposta certa"></i>' : ''}${result ? `<b class="votes">${result.alternativas[i] || 0}</b>` : ''}</li>`).join('')}</ul>
+    ${result ? `<small class="wa-poll-hint">${result.votos} ${result.votos === 1 ? 'voto' : 'votos'}${quiz && result.votos ? ` · ${result.acertos}% acertaram` : ''}</small>` : ''}${meta}</div>`;
 }
 function postCard(p) {
   const net = NET[String(p.target || '').split(':')[0]];
@@ -1159,7 +1176,7 @@ function postCard(p) {
   const bubbles = [];
   if (text.trim()) bubbles.push(`<div class="wa-msg"><span class="wa-text">${esc(text)}</span>${meta}</div>`);
   const media = p.media.map((m) => mediaBubble(m, meta));
-  const chat = [...(p.media_first ? [...media, ...bubbles] : [...bubbles, ...media]), ...(p.poll ? [pollBubble(p.poll, meta)] : [])];
+  const chat = [...(p.media_first ? [...media, ...bubbles] : [...bubbles, ...media]), ...(p.poll ? [pollBubble(p.poll, meta, p.poll_result)] : [])];
   return `<article class="post-card ${p.status}">
     <header>
       <b class="post-time">${esc(time)}</b>
@@ -1168,6 +1185,7 @@ function postCard(p) {
       <span class="pill ${p.status === 'sent' ? 'ok' : p.status === 'pending' ? 'active' : 'paused'}">${POST_LABEL[p.status]}</span>
     </header>
     <div class="post-chat">${chat.join('')}</div>
+    ${extrasChips(p.extras)}
     ${p.error ? `<p class="err post-err">${esc(p.error)}</p>` : ''}
     <footer>
       ${p.media.map((m) => `<a class="media-chip" href="#midias/${m.id}" title="Ver na biblioteca">${esc(KIND_LABEL[m.kind] || 'Arquivo')}: ${esc(m.name)}</a>`).join('')}

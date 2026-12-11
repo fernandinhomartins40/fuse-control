@@ -150,6 +150,10 @@ label.check { display: flex; align-items: center; gap: 10px; color: var(--ink); 
 .wa-poll li.right .dot { border-color: #008069; background: #008069; }
 .c-body .wa-poll { margin-top: 6px; max-width: 100%; }
 .c-body .wa-poll::after { display: none; }
+.wa-poll .votes { margin-left: auto; font-size: 12px; color: #667781; }
+.native-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 14px 0; }
+.c-body .native-chips { padding: 6px 0 0; }
+.native-chips .pill { font-size: 12px; }
 .wa-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .wa-meta { float: right; display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: #667781; margin: 8px 0 -4px 10px; }
 .wa-ticks { color: #53bdeb; font-size: 11px; }

@@ -5,6 +5,10 @@ const media = require('./media');
 const { normalizePhone } = require('./phone');
 const social = require('./social');
 const { parsePoll, toJson, fromJson } = require('./poll');
+const nativo = require('./nativo');
+// Campos de um envio que são opções nativas do WhatsApp (ver nativo.js).
+const EXTRA_KEYS = ['mencionar_todos', 'mencionar', 'fixar', 'voz', 'figurinha', 'visualizacao_unica', 'previa_link', 'localizacao', 'contato', 'evento', 'acao_grupo'];
+const pickExtras = (e) => Object.fromEntries(EXTRA_KEYS.filter((k) => e?.[k] !== undefined).map((k) => [k, e[k]]));
 
 const sql = db.raw;
 sql.exec(`
@@ -28,7 +32,9 @@ sql.exec(`
 // Redes sociais: target "ig:<id>" / "fb:<id>"; format "story" só no Instagram (vazio = post normal/reels).
 // link: endereço do post publicado na rede.
 // poll: enquete (JSON, ver poll.js) que sai logo depois do texto e das mídias. Só WhatsApp.
-for (const col of ['format', 'link', 'poll']) if (!sql.prepare('PRAGMA table_info(posts)').all().some((c) => c.name === col)) sql.exec(`ALTER TABLE posts ADD COLUMN ${col} TEXT`);
+// extras: opções nativas (JSON, ver nativo.js). wa_ids: mensagens enviadas [{ kind, id }] (editar, apagar, reagir, fixar).
+// Destinos do WhatsApp além de grupo/pessoa: "st:status" (Status do número) e "nl:<id>" (Canal; "nl:?" = achar pelo nome).
+for (const col of ['format', 'link', 'poll', 'extras', 'wa_ids']) if (!sql.prepare('PRAGMA table_info(posts)').all().some((c) => c.name === col)) sql.exec(`ALTER TABLE posts ADD COLUMN ${col} TEXT`);
 
 const pad = (n) => String(n).padStart(2, '0');
 const stamp = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -66,7 +72,12 @@ function findGroup(groups, ref) {
  uploaded: Map nome -> item da biblioteca (arquivos enviados junto com o JSON)
  groups: lista de grupos do WhatsApp conectado, ou null se desconectado (aí o grupo é procurado pelo nome na hora do envio)
 */
-async function importBatch(userId, data, { uploaded = new Map(), groups = null, dryRun = false } = {}) {
+const findChannel = (channels, ref) => {
+  const s = norm(ref);
+  return channels?.find((c) => c.id === String(ref).trim() || norm(c.name) === s) || (channels?.filter((c) => norm(c.name).includes(s)).length === 1 ? channels.find((c) => norm(c.name).includes(s)) : null);
+};
+
+async function importBatch(userId, data, { uploaded = new Map(), groups = null, channels = null, dryRun = false } = {}) {
   if (typeof data === 'string') {
     try { data = JSON.parse(data); } catch (err) { throw new Error('O arquivo não é um JSON válido: ' + err.message); }
   }
@@ -95,6 +106,7 @@ async function importBatch(userId, data, { uploaded = new Map(), groups = null, 
     if (redes.length) {
       let badNet = false;
       for (const r of redes) {
+        if (['status', 'whatsapp_status', 'status_whatsapp'].includes(r)) { targets.push({ target: 'st:status', targetName: 'Status do WhatsApp' }); continue; }
         const network = r === 'ig' ? 'instagram' : r === 'fb' ? 'facebook' : r;
         if (!social.NET_LABEL[network]) { errors.push(`${n}: rede "${r}" desconhecida (use "instagram" ou "facebook")`); badNet = true; continue; }
         try {
@@ -103,6 +115,12 @@ async function importBatch(userId, data, { uploaded = new Map(), groups = null, 
         } catch (err) { errors.push(`${n}: ${err.message}`); badNet = true; }
       }
       if (badNet) continue;
+    } else if ((e.canal ?? (e.grupo === undefined && e.para === undefined ? def.canal : undefined)) !== undefined) {
+      const ref = e.canal ?? def.canal;
+      const c = findChannel(channels, ref);
+      if (c) targets.push({ target: `nl:${c.id}`, targetName: c.name });
+      else if (channels) { errors.push(`${n}: não achei o canal "${ref}" neste WhatsApp (use listar_canais)`); continue; }
+      else targets.push({ target: 'nl:?', targetName: String(ref) });
     } else {
       const groupRef = e.grupo ?? (e.para === undefined ? def.grupo : undefined);
       const phoneRef = e.para ?? (groupRef === undefined ? def.para : undefined);
@@ -136,29 +154,33 @@ async function importBatch(userId, data, { uploaded = new Map(), groups = null, 
     }
     if (bad) continue;
     const text = String(e.texto ?? '').slice(0, 4000);
-    let poll = null;
-    try { poll = parsePoll(e.enquete); } catch (err) { errors.push(`${n}: ${err.message}`); continue; }
-    if (poll && targets.some((t) => t.network)) { errors.push(`${n}: enquete só vai pelo WhatsApp (grupo ou pessoa)`); continue; }
-    if (!text.trim() && !ids.length && !poll) { errors.push(`${n}: sem "texto", "midias" ou "enquete"`); continue; }
+    let poll = null, extras = null;
+    try { poll = parsePoll(e.enquete); extras = nativo.parseExtras({ ...pickExtras(def), ...pickExtras(e) }); } catch (err) { errors.push(`${n}: ${err.message}`); continue; }
+    if (poll && targets.some((t) => t.network || t.target === 'st:status')) { errors.push(`${n}: enquete só vai pelo WhatsApp (grupo, pessoa ou canal)`); continue; }
+    if (extras && targets.some((t) => t.network)) { errors.push(`${n}: as opções do WhatsApp (${Object.keys(nativo.view(extras)).join(', ')}) não valem para Instagram/Facebook`); continue; }
+    const notGroup = targets.find((t) => t.target && !t.target.endsWith('@g.us'));
+    if ((extras?.mentionAll || extras?.group) && notGroup) { errors.push(`${n}: "mencionar_todos" e "acao_grupo" só valem para grupo`); continue; }
+    if ((extras?.event || extras?.location || extras?.contact || extras?.pin) && targets.some((t) => t.target === 'st:status')) { errors.push(`${n}: no Status vão só texto e mídias`); continue; }
+    if (!text.trim() && !ids.length && !poll && !nativo.sendsSomething(extras)) { errors.push(`${n}: sem "texto", "midias", "enquete" ou outra coisa para enviar`); continue; }
     const mediaFirst = (e.midia_primeiro ?? def.midia_primeiro) ? 1 : 0;
     for (const t of targets) {
       if (t.network) {
         const why = dryRun && ids.includes(0) ? null : social.check(t.network, ids.map((id) => media.get(userId, id)), format, text);
         if (why) { errors.push(`${n} (${t.targetName}): ${why}`); continue; }
       }
-      const key = `${t.target || t.targetName}|${stamp(when)}|${text}|${ids.join(',')}|${format || ''}|${toJson(poll) || ''}`;
+      const key = `${t.target || t.targetName}|${stamp(when)}|${text}|${ids.join(',')}|${format || ''}|${toJson(poll) || ''}|${nativo.toJson(extras) || ''}`;
       if (rows.some((r) => r.key === key)) { warnings.push(`${n}: repetido no próprio lote, ignorado`); continue; }
-      const dup = sql.prepare("SELECT id FROM posts WHERE user_id = ? AND status = 'pending' AND COALESCE(target, target_name) = ? AND send_at = ? AND text = ? AND media_ids = ? AND COALESCE(format, '') = ? AND COALESCE(poll, '') = ?")
-        .get(userId, t.target || t.targetName, stamp(when), text, ids.join(','), format || '', toJson(poll) || '');
+      const dup = sql.prepare("SELECT id FROM posts WHERE user_id = ? AND status = 'pending' AND COALESCE(target, target_name) = ? AND send_at = ? AND text = ? AND media_ids = ? AND COALESCE(format, '') = ? AND COALESCE(poll, '') = ? AND COALESCE(extras, '') = ?")
+        .get(userId, t.target || t.targetName, stamp(when), text, ids.join(','), format || '', toJson(poll) || '', nativo.toJson(extras) || '');
       if (dup) { warnings.push(`${n}: já estava programado (envio #${dup.id}), ignorado`); continue; }
-      rows.push({ key, target: t.target, targetName: t.targetName, sendAt: stamp(when), text, ids: ids.join(','), mediaFirst, format, poll: toJson(poll) });
+      rows.push({ key, target: t.target, targetName: t.targetName, sendAt: stamp(when), text, ids: ids.join(','), mediaFirst, format, poll: toJson(poll), extras: nativo.toJson(extras) });
     }
   }
 
   if (errors.length) return { ok: false, batch, created: 0, errors, warnings };
   if (dryRun) return { ok: true, batch, created: rows.length, errors, warnings, dryRun: true };
-  const insert = sql.prepare('INSERT INTO posts (user_id, batch, target, target_name, send_at, text, media_ids, media_first, format, poll) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-  const ids = sql.transaction(() => rows.map((r) => insert.run(userId, batch, r.target, r.targetName, r.sendAt, r.text, r.ids, r.mediaFirst, r.format, r.poll).lastInsertRowid))();
+  const insert = sql.prepare('INSERT INTO posts (user_id, batch, target, target_name, send_at, text, media_ids, media_first, format, poll, extras) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  const ids = sql.transaction(() => rows.map((r) => insert.run(userId, batch, r.target, r.targetName, r.sendAt, r.text, r.ids, r.mediaFirst, r.format, r.poll, r.extras).lastInsertRowid))();
   return { ok: true, batch, created: ids.length, ids, errors, warnings };
 }
 
@@ -175,7 +197,10 @@ function list(userId, { status, batch, from, to, net, limit = 500 } = {}) {
   const order = status === 'pending' || !status ? 'send_at, id' : 'send_at DESC, id DESC';
   return sql.prepare(`SELECT * FROM posts WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ?`).all(...args, Math.min(Number(limit) || 500, 2000)).map(withMedia(userId));
 }
-const withMedia = (userId) => (p) => ({ ...p, poll: fromJson(p.poll), media: p.media_ids ? p.media_ids.split(',').map((id) => media.out(media.get(userId, Number(id)))).filter(Boolean) : [] });
+const withMedia = (userId) => (p) => ({ ...p, poll: fromJson(p.poll), extras: nativo.fromJson(p.extras), wa_ids: p.wa_ids ? JSON.parse(p.wa_ids) : [],
+  ...(p.poll && p.status === 'sent' && { poll_result: nativo.summary(userId, p.id) }), media: p.media_ids ? p.media_ids.split(',').map((id) => media.out(media.get(userId, Number(id)))).filter(Boolean) : [] });
+
+const get = (userId, id) => { const p = sql.prepare('SELECT * FROM posts WHERE user_id = ? AND id = ?').get(userId, id); return p ? withMedia(userId)(p) : null; };
 
 const batches = (userId) => sql.prepare(`SELECT batch, COUNT(*) AS total, SUM(status = 'pending') AS pending, SUM(status = 'sent') AS sent, SUM(status = 'failed') AS failed,
   MIN(send_at) AS first, MAX(send_at) AS last FROM posts WHERE user_id = ? AND status != 'canceled' GROUP BY batch ORDER BY MAX(id) DESC`).all(userId);
@@ -194,11 +219,11 @@ function retry(userId, id, sendAt) {
 
 const dueList = (userId, limit = 10) => sql.prepare("SELECT * FROM posts WHERE user_id = ? AND status = 'pending' AND send_at <= ? ORDER BY send_at, id LIMIT ?").all(userId, stamp(new Date()), limit);
 const pendingCount = (userId) => sql.prepare("SELECT COUNT(*) AS n FROM posts WHERE user_id = ? AND status = 'pending'").get(userId).n;
-const markSent = (id, link = null) => sql.prepare("UPDATE posts SET status = 'sent', error = NULL, link = ?, sent_at = datetime('now', 'localtime') WHERE id = ?").run(link, id);
+const markSent = (id, link = null, waIds = null) => sql.prepare("UPDATE posts SET status = 'sent', error = NULL, link = ?, wa_ids = ?, sent_at = datetime('now', 'localtime') WHERE id = ?").run(link, waIds ? JSON.stringify(waIds) : null, id);
 const markFailed = (id, error) => sql.prepare("UPDATE posts SET status = 'failed', error = ? WHERE id = ?").run(String(error).slice(0, 300), id);
 const setTarget = (id, target, name) => sql.prepare('UPDATE posts SET target = ?, target_name = ? WHERE id = ?').run(target, name, id);
 // Edita um programado que ainda não saiu: texto, data/hora e mídias (nome, "#id").
-function update(userId, id, { texto, quando, midias, enquete } = {}) {
+function update(userId, id, { texto, quando, midias, enquete, ...rest } = {}) {
   const p = sql.prepare("SELECT * FROM posts WHERE user_id = ? AND id = ? AND status = 'pending'").get(userId, id);
   if (!p) throw new Error('Programado não encontrado ou já enviado');
   const text = texto === undefined ? p.text : String(texto).slice(0, 4000);
@@ -218,15 +243,24 @@ function update(userId, id, { texto, quando, midias, enquete } = {}) {
   }
   // enquete: objeto troca, null tira, ausente mantém.
   const poll = enquete === undefined ? p.poll : toJson(parsePoll(enquete));
-  if (poll && social.isSocial(p.target)) throw new Error('enquete só vai pelo WhatsApp');
-  if (!text.trim() && !ids && !poll) throw new Error('sem texto, mídias ou enquete');
+  if (poll && (social.isSocial(p.target) || p.target === 'st:status')) throw new Error('enquete só vai pelo WhatsApp (grupo, pessoa ou canal)');
+  // Opções nativas: as informadas trocam, null tira, as outras ficam.
+  const changed = pickExtras(rest);
+  let extras = p.extras;
+  if (Object.keys(changed).length) {
+    const merged = { ...nativo.view(p.extras), ...changed };
+    for (const k of Object.keys(merged)) if (merged[k] === null) delete merged[k];
+    extras = nativo.toJson(nativo.parseExtras(merged));
+    if (extras && social.isSocial(p.target)) throw new Error('as opções do WhatsApp não valem para Instagram/Facebook');
+  }
+  if (!text.trim() && !ids && !poll && !nativo.sendsSomething(nativo.fromJson(extras))) throw new Error('sem texto, mídias, enquete ou outra coisa para enviar');
   const net = social.isSocial(p.target) ? (p.target.startsWith('ig:') ? 'instagram' : 'facebook') : null;
   const why = net && social.check(net, (ids ? ids.split(',') : []).map((x) => media.get(userId, Number(x))), p.format, text);
   if (why) throw new Error(why);
-  sql.prepare('UPDATE posts SET text = ?, send_at = ?, media_ids = ?, poll = ? WHERE id = ?').run(text, sendAt, ids, poll, id);
+  sql.prepare('UPDATE posts SET text = ?, send_at = ?, media_ids = ?, poll = ?, extras = ? WHERE id = ?').run(text, sendAt, ids, poll, extras, id);
   return list(userId, { status: 'all' }).find((x) => x.id === id);
 }
 
 const today = (userId) => list(userId, { from: stamp(new Date()).slice(0, 10), to: stamp(new Date()).slice(0, 10) });
 
-module.exports = { update, parseWhen, stamp, findGroup, importBatch, list, batches, cancel, retry, dueList, pendingCount, markSent, markFailed, setTarget, today };
+module.exports = { get, update, parseWhen, stamp, findGroup, findChannel, EXTRA_KEYS, pickExtras, importBatch, list, batches, cancel, retry, dueList, pendingCount, markSent, markFailed, setTarget, today };

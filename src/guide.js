@@ -20,7 +20,32 @@ Campos de cada envio:
 - midias: lista de arquivos. Cada item é o nome de um arquivo enviado junto com o lote, o nome de um arquivo da biblioteca, "#id" da biblioteca ou um link http(s) público (é baixado para a biblioteca).
 - midia_primeiro: true para mandar as mídias antes do texto (padrão: texto primeiro).
 - enquete (só WhatsApp): enquete nativa, enviada logo depois do texto e das mídias. { "pergunta", "opcoes": [2 a 12 alternativas, até 100 caracteres cada], "varias_respostas": true para poder marcar mais de uma, "resposta_certa": número da alternativa (1 = primeira) ou o texto dela }. Com resposta_certa vira quiz: quem vota vê se acertou. Pode ir sozinha, sem texto.
-Precisa de texto, de mídias, de enquete, ou de uma combinação.
+Precisa de texto, de mídias, de enquete, de localização/contato/evento/acao_grupo, ou de uma combinação.
+
+Funções nativas do WhatsApp (campos no próprio envio; valem também nos conteúdos de recorrentes):
+- mencionar_todos: true marca todos do grupo (avisa até quem silenciou o grupo). Use pouco: incomoda.
+- mencionar: ["11999998888", ...] marca pessoas específicas.
+- fixar: "24h", "7d" ou "30d" fixa a primeira mensagem do envio no topo (no grupo o número precisa ser admin).
+- voz: true manda os áudios como mensagem de voz gravada (convertidos para OGG/Opus).
+- figurinha: true manda as imagens como figurinha (512x512, fundo transparente).
+- visualizacao_unica: true deixa fotos e vídeos de visualização única.
+- previa_link: false tira o cartão do link (por padrão o primeiro link do texto ganha título, descrição e imagem do site).
+- localizacao: { "latitude": -23.55, "longitude": -46.63, "nome": "Escola", "endereco": "Rua X, 10" }
+- contato: { "nome": "Secretaria", "telefone": "43999998888" } (cartão de contato que a pessoa salva com um toque)
+- evento: { "nome": "Aula ao vivo", "descricao": "...", "inicio": "2026-12-20 19:00", "fim": "2026-12-20 20:30", "local": "Online", "link": "https://meet..." }
+  Evento nativo com botões "Vou / Não vou" e lembrete do WhatsApp. Pode ir sozinho, sem texto.
+- acao_grupo: { "fechar": true|false, "travar": true|false, "nome": "...", "descricao": "...", "mensagens_temporarias": "off"|"24h"|"7d"|"90d" }
+  Faz a ação no horário do envio (o número precisa ser admin). Ex.: fechar o grupo às 22:00 e abrir às 07:00, sem texto.
+Destinos extras do WhatsApp:
+- rede: "status" publica no Status do WhatsApp do número (texto sozinho, ou fotos/vídeos com o texto de legenda). Quem vê: os contatos salvos.
+- canal: "Nome do canal" publica num Canal do WhatsApp que o número administra (texto, mídias e enquete comum; quiz não vale em canal).
+Depois de enviado: mensagem_enviada (editar até 15 min, apagar para todos, reagir, fixar/desafixar), resultado_enquete, listar_enquetes e ranking_quiz (quem mais acertou; enviar=true manda no grupo).
+Grupos: criar_grupo, configurar_grupo, convite_grupo, pedidos_grupo e membros_grupo (de 5 em 5).
+Exemplo de dia completo no grupo:
+  { "quando": "2026-12-15 07:00", "grupo": "Turma", "acao_grupo": { "fechar": false } },
+  { "quando": "2026-12-15 08:00", "grupo": "Turma", "texto": "📌 Questão do dia...", "fixar": "24h" },
+  { "quando": "2026-12-15 08:05", "grupo": "Turma", "enquete": { "pergunta": "Qual a certa?", "opcoes": ["A", "B", "C"], "resposta_certa": 2 } },
+  { "quando": "2026-12-15 22:00", "grupo": "Turma", "acao_grupo": { "fechar": true } }
 
 Instagram e Facebook (contas conectadas em Ajustes > Instagram e Facebook):
 - rede: "instagram" ou "facebook" no lugar de grupo/para. "redes": ["instagram", "facebook"] cria um post em cada.

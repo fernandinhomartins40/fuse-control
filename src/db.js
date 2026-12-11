@@ -63,6 +63,12 @@ db.exec(`
     type TEXT NOT NULL,
     body BLOB NOT NULL
   );
+  -- chaves coladas na tela Chaves, criptografadas (src/secrets.js)
+  CREATE TABLE IF NOT EXISTS secrets (
+    name TEXT PRIMARY KEY,
+    value BLOB NOT NULL,
+    at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS alerts (
     key TEXT NOT NULL,
     level TEXT NOT NULL,

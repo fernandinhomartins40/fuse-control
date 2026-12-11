@@ -90,7 +90,7 @@ ${field('Valor (R$)', `<input name="amount" value="${esc(c.amount)}" inputmode="
 <button>${icon('plus')}Adicionar</button></form>`;
 
     let hostingerHtml;
-    if (!h) hostingerHtml = `<div class="card calm"><span class="sign">${icon('plug')}</span><div><h3>Hostinger não ligada</h3><p class="muted">Com a chave de API da Hostinger, as VPS e os vencimentos de domínio entram aqui sozinhos. Crie a chave no hPanel, em Perfil, API, e guarde no GitHub como <code>HOSTINGER_API_TOKEN</code>.</p></div></div>`;
+    if (!h) hostingerHtml = `<div class="card calm"><span class="sign">${icon('plug')}</span><div><h3>Hostinger não ligada</h3><p class="muted">Com a chave de API da Hostinger, as VPS e os vencimentos de domínio entram aqui sozinhos. </p><a class="btn small" href="/chaves#HOSTINGER_API_TOKEN">Colar a chave</a></div></div>`;
     else if (h.error) hostingerHtml = `<p class="notice critical">${esc(h.error)}</p>`;
     else {
       const now = Date.now();

@@ -10,10 +10,11 @@ const views = require('./views');
 const applogo = require('./applogo');
 const domains = require('./domains');
 
+require('./secrets').load(db);
+
 const PORT = Number(process.env.PORT || 3000);
 const AGENT_TOKEN = process.env.AGENT_TOKEN || '';
 const SETUP_TOKEN = process.env.SETUP_TOKEN || '';
-const GH_TOKEN = process.env.GH_TOKEN || '';
 const OWNER = process.env.GITHUB_OWNER || 'fernandinhomartins40';
 const VPS_INFO = { A: '72.60.10.112', B: '72.60.10.108' };
 const VPS_LIST = Object.keys(VPS_INFO);
@@ -145,7 +146,7 @@ function loadState() {
   const deploys = Object.fromEntries(db.prepare('SELECT * FROM deploys').all().map((d) => [d.repo, d]));
   const registrations = Object.fromEntries(db.prepare('SELECT * FROM registrations').all().map((r) => [r.name, r]));
   return {
-    apps, reports, checks, deploys, registrations, now: Date.now(), vpsList: VPS_LIST, vpsInfo: VPS_INFO, owner: OWNER, hasGithub: Boolean(GH_TOKEN),
+    apps, reports, checks, deploys, registrations, now: Date.now(), vpsList: VPS_LIST, vpsInfo: VPS_INFO, owner: OWNER, hasGithub: Boolean(process.env.GH_TOKEN),
     icons: new Set(db.prepare('SELECT app_id FROM icons').all().map((r) => r.app_id)),
     isCatalogued: (name, vps) => monitor.isCatalogued(name, vps, apps),
     domains: domains.all(db, apps),
@@ -163,6 +164,7 @@ require('./routes/conector')(app, ctx);
 require('./routes/financeiro')(app, ctx);
 require('./routes/esteira')(app, ctx);
 require('./routes/dominios')(app, ctx);
+require('./routes/chaves')(app, ctx);
 require('./routes/campanhas')(app, ctx);
 require('./routes/mcp')(app, ctx);
 
@@ -194,7 +196,7 @@ const every = (ms, fn) => {
 app.listen(PORT, () => {
   console.log(`Fuse Control ouvindo na porta ${PORT}`);
   every(5 * 60_000, () => monitor.checkAllDomains(db, [...new Set([...apps.flatMap((a) => a.domains), ...domains.all(db, apps).map((d) => d.name)])]));
-  every(10 * 60_000, () => monitor.checkDeploys(db, apps, GH_TOKEN, OWNER));
+  every(10 * 60_000, () => monitor.checkDeploys(db, apps, process.env.GH_TOKEN, OWNER));
   every(12 * 60 * 60_000, async () => {
     await domains.sync(db, process.env.HOSTINGER_API_TOKEN).catch((e) => console.error('lista de domínios da Hostinger:', e.message));
     await domains.resolveIps(db);

@@ -30,15 +30,15 @@ ${refresh ? '<meta http-equiv="refresh" content="60">' : ''}<title>${esc(title)}
 // Menu único do painel. Cada área nova acrescenta seu item aqui.
 const NAV = [
   ['/', 'Visão geral', 'house'], ['/usuarios', 'Usuários', 'users'], ['/campanhas/', 'Campanhas', 'megaphone'], ['/metricas', 'Métricas', 'chart-no-axes-column'],
-  ['/financeiro', 'Financeiro', 'wallet'], ['/dominios', 'Domínios', 'globe'], ['/esteira', 'Esteira', 'square-kanban'], ['/auditoria', 'Auditoria', 'scroll-text'],
+  ['/financeiro', 'Financeiro', 'wallet'], ['/dominios', 'Domínios', 'globe'], ['/esteira', 'Esteira', 'square-kanban'], ['/auditoria', 'Auditoria', 'scroll-text'], ['/chaves', 'Chaves', 'key-round'],
 ];
 const BRAND = '<img src="/static/emblema.webp" alt="" width="26" height="32">Fuse Control';
 
 function header(active = '/', group = 'startups') {
   const base = prefix(group);
-  // Campanhas só usa públicos de startups; Auditoria é uma tela só, com filtro de grupo.
+  // Campanhas só usa públicos de startups; Auditoria é uma tela só, com filtro de grupo; Chaves é uma só.
   const link = (href) => (href === '/campanhas/' ? href : href === '/auditoria' ? `/auditoria?grupo=${group}` : href === '/' ? base || '/' : base + href);
-  const nav = NAV.filter(([href]) => group === 'startups' || href !== '/campanhas/')
+  const nav = NAV.filter(([href]) => group === 'startups' || !['/campanhas/', '/chaves'].includes(href))
     .map(([href, label, ico]) => `<a href="${link(href)}"${href === active ? ' aria-current="page"' : ''}>${icon(ico)}${label}</a>`).join('');
   const panel = (g, href, label) => `<a href="${href}"${g === group ? ' aria-current="true"' : ''}>${label}</a>`;
   return `<header class="side"><a class="brand" href="${base || '/'}">${BRAND}</a>

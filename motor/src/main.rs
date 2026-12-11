@@ -23,7 +23,45 @@ use whatsapp_rust::upload::UploadOptions;
 use whatsapp_rust::wacore::store::DevicePropsOverride;
 use whatsapp_rust::{ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType};
 
+use whatsapp_rust_tokio_transport::{BoxedStream, StreamDialer, TokioTransportError, TokioWebSocketTransportFactory};
+
 type Res<T> = Result<T, String>;
+
+// Avisos da biblioteca na saída de erros, sem números longos (os logs do servidor podem ser públicos). Só liga com MOTOR_LOG (ex.: debug).
+struct Log;
+impl log::Log for Log {
+    fn enabled(&self, _: &log::Metadata) -> bool {
+        true
+    }
+    fn log(&self, r: &log::Record) {
+        let text = format!("[motor] {} {}: {}", r.level(), r.target(), r.args());
+        let safe: Vec<String> = text
+            .split_inclusive(|c: char| !c.is_ascii_digit())
+            .map(|p| if p.chars().filter(char::is_ascii_digit).count() >= 6 { "<num> ".into() } else { p.to_owned() })
+            .collect();
+        eprintln!("{}", safe.concat());
+    }
+    fn flush(&self) {}
+}
+
+// Tenta todos os endereços do WhatsApp (o padrão da biblioteca só tenta o primeiro), com prazo curto em cada um.
+struct Dialer;
+#[async_trait::async_trait]
+impl StreamDialer for Dialer {
+    async fn dial(&self, host: &str, port: u16) -> Result<BoxedStream, TokioTransportError> {
+        let mut last = std::io::Error::other("sem endereço");
+        let mut addrs: Vec<_> = tokio::net::lookup_host((host, port)).await?.collect();
+        addrs.sort_by_key(|a| a.is_ipv6());
+        for a in addrs {
+            match tokio::time::timeout(Duration::from_secs(6), tokio::net::TcpStream::connect(a)).await {
+                Ok(Ok(s)) => return Ok(Box::new(s)),
+                Ok(Err(e)) => last = e,
+                Err(_) => last = std::io::ErrorKind::TimedOut.into(),
+            }
+        }
+        Err(last.into())
+    }
+}
 
 fn out(v: Value) {
     let mut o = std::io::stdout().lock();
@@ -197,6 +235,7 @@ async fn on_event(event: &Event, client: &Client, acks: &Acks) {
             }
         }
         Event::Disconnected(_) => out(json!({"ev": "caiu"})),
+        Event::ConnectFailure(f) => out(json!({"ev": "falha", "msg": format!("{:?}", f.reason)})),
         Event::LoggedOut(_) => out(json!({"ev": "saiu"})),
         Event::StreamReplaced(_) => out(json!({"ev": "erro", "msg": "Esta conexão foi aberta em outro lugar"})),
         Event::ClientOutdated(_) => out(json!({"ev": "erro", "msg": "O WhatsApp pede uma versão mais nova do motor"})),
@@ -337,6 +376,8 @@ async fn run(client: &Arc<Client>, acks: &Acks, req: &Value) -> Res<Value> {
 
 #[tokio::main(worker_threads = 2)]
 async fn main() {
+    let _ = log::set_logger(&Log);
+    log::set_max_level(std::env::var("MOTOR_LOG").ok().and_then(|l| l.parse().ok()).unwrap_or(log::LevelFilter::Off));
     let db = std::env::args().nth(1).expect("uso: zapfuse-motor <sessao.db>");
     if let Err(e) = start(&db).await {
         out(json!({"ev": "erro", "msg": e}));
@@ -352,6 +393,7 @@ async fn start(db: &str) -> Res<()> {
     let store = SqliteStore::open(db).await.map_err(text_err)?;
     let bot = Bot::builder()
         .with_backend(store)
+        .with_transport_factory(TokioWebSocketTransportFactory::new().with_dialer(Dialer))
         .with_device_props(
             DevicePropsOverride::new()
                 .with_os("ZapFuse".to_owned())

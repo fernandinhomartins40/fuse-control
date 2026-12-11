@@ -102,6 +102,7 @@ class WhatsAppClient {
       fs.mkdirSync(this.sessionDir, { recursive: true });
       const proc = spawn(MOTOR, [path.join(this.sessionDir, 'motor.db')], { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
       const startedAt = Date.now();
+      this.lastQr = startedAt;
       this.proc = proc;
       this.state = 'loading';
       proc.stdin.on('error', () => {});
@@ -139,6 +140,7 @@ class WhatsAppClient {
     }
     switch (m.ev) {
       case 'qr':
+        this.lastQr = Date.now();
         if (this.paired) return; // sessão já lida: não volta para o QR sem sair de verdade
         return void QRCode.toDataURL(m.code, { width: 300, margin: 2 }).then((url) => {
           if (!this.proc || this.paired) return;
@@ -423,7 +425,14 @@ async function ensureStarted(key, { force = false } = {}) {
 
 // Fecha o motor de quem não abre a página há IDLE_MS (a sessão do WhatsApp continua salva).
 setInterval(() => {
-  for (const c of clients.values()) if (c.proc && !c.busy && Date.now() - c.lastSeen > IDLE_MS) c.stop();
+  for (const c of clients.values()) {
+    if (!c.proc || c.busy) continue;
+    if (Date.now() - c.lastSeen > IDLE_MS) c.stop();
+    else if (!c.paired && !c.resetting && Date.now() - c.lastQr > 90000) {
+      c.lastError = 'O WhatsApp não mandou o QR Code agora. Espere alguns minutos e clique em Reconectar';
+      c.stop();
+    }
+  }
 }, 60 * 1000).unref();
 
 async function stopAll() {

@@ -2068,10 +2068,13 @@ dependencies = [
 name = "zapfuse-motor"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "image",
+ "log",
  "serde_json",
  "tokio",
  "whatsapp-rust",
+ "whatsapp-rust-tokio-transport",
 ]
 
 [[package]]

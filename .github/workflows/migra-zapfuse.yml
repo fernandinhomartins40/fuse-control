@@ -1,0 +1,31 @@
+name: Migrar Zap Fuse para o Campanhas (uma vez)
+on:
+  workflow_dispatch:
+concurrency:
+  group: deploy-fuse-control
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  migrar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - env:
+          DEPLOY_KEY: ${{ secrets.FUSE_CONTROL_DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          install -m 600 .github/vps_known_hosts ~/.ssh/known_hosts
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          S="ssh -i $HOME/.ssh/deploy -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=30 root@72.60.10.108"
+          $S 'cat > /root/fuse-control/migra-zapfuse.sh' < .github/scripts/migra-zapfuse.sh
+          # Solto do SSH: uma queda da conexão não interrompe a migração no meio.
+          $S "rm -f /root/fuse-control/migra-zapfuse.log; systemd-run --unit=migra-zapfuse --collect --no-block -p StandardOutput=append:/root/fuse-control/migra-zapfuse.log -p StandardError=append:/root/fuse-control/migra-zapfuse.log bash /root/fuse-control/migra-zapfuse.sh"
+          for i in $(seq 1 100); do
+            sleep 10
+            L=$($S 'cat /root/fuse-control/migra-zapfuse.log' 2>/dev/null) || continue
+            if grep -q '^SAIDA=' <<<"$L"; then printf '%s\n' "$L" | sed -E 's/[0-9]{9,}/<num>/g'; grep -qx 'SAIDA=0' <<<"$L" && exit 0; exit 1; fi
+          done
+          echo "Sem resposta; último log:"; printf '%s\n' "${L:-}"; exit 1

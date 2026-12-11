@@ -42,7 +42,7 @@ services:
       - campanhas-data:/app/data
     # O navegador que desenha artes e vídeos precisa de /dev/shm maior que os 64 MB padrão.
     shm_size: "1g"
-    mem_limit: 2560m
+    mem_limit: 5g
     stop_grace_period: 30s
     logging:
       driver: json-file

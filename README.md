@@ -9,7 +9,7 @@ Super painel de gestão das aplicações Fuse: catálogo, saúde das VPS e cont�
 
 ## Módulo Campanhas (fork do Zap Fuse)
 
-- Código em `services/campanhas`, importado do repositório `zapfuselink` com `git subtree` (histórico preservado). O Zap Fuse original continua rodando em zap.fuselink.com.br, sem mudança.
+- Código em `services/campanhas`, importado do repositório `zapfuselink` com `git subtree` (histórico preservado). O Zap Fuse original foi migrado para cá em 11/12/2026 e desligado.
 - Roda no contêiner `fuse-control-campanhas`, sem porta publicada; o painel faz proxy de `/campanhas/*` e assina cada requisição (header `X-Fuse-Auth`, HMAC com validade de 60s). Sem cadastro nem login próprios: todos entram como o usuário "admin" do serviço.
 - Links públicos (`/campanhas/u/...` descadastro, `/campanhas/pub/...` mídia para a Meta, `/campanhas/hooks/...`) passam sem login.
 - Público "Usuários de um app": o serviço chama `GET /internal/audiences/:appId` no painel, que busca os usuários ativos com telefone pelo conector Fuse Admin v1.

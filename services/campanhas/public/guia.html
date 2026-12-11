@@ -119,16 +119,16 @@
     <h2 id="api">API (para scripts e automações)</h2>
     <p>Em <b>Ajustes → Chaves de API</b>, gere uma chave. Envie em todas as chamadas no cabeçalho <code>Authorization: Bearer zf_...</code>. A chave dá acesso à sua conta: guarde como senha.</p>
 <pre><code># agendar um lote (com "simular": true só valida)
-curl -X POST https://zap.fuselink.com.br/api/posts/batch \
+curl -X POST https://painel.fuseagencia.com.br/campanhas/api/posts/batch \
   -H "Authorization: Bearer zf_SUA_CHAVE" -H "Content-Type: application/json" \
   -d @lote.json
 
 # subir arquivos para a biblioteca
-curl -X POST https://zap.fuselink.com.br/api/media \
+curl -X POST https://painel.fuseagencia.com.br/campanhas/api/media \
   -H "Authorization: Bearer zf_SUA_CHAVE" -F "files=@questao-14.mp4" -F "files=@resposta-14.jpg"
 
 # baixar um arquivo de um link público para a biblioteca
-curl -X POST https://zap.fuselink.com.br/api/media/url -H "Authorization: Bearer zf_SUA_CHAVE" \
+curl -X POST https://painel.fuseagencia.com.br/campanhas/api/media/url -H "Authorization: Bearer zf_SUA_CHAVE" \
   -H "Content-Type: application/json" -d '{"url":"https://exemplo.com/aula.mp4","nome":"aula.mp4"}'</code></pre>
     <div class="table-wrap">
       <table>
@@ -146,16 +146,16 @@ curl -X POST https://zap.fuselink.com.br/api/media/url -H "Authorization: Bearer
     </div>
 
     <h2 id="mcp">IA pelo MCP</h2>
-    <p>O ZapFuse tem um servidor <b>MCP</b>: uma IA compatível (Claude, por exemplo) conecta nele e passa a agendar lotes, subir mídias e conferir o painel sozinha. Endereço: <code>https://zap.fuselink.com.br/mcp</code>, com o cabeçalho <code>Authorization: Bearer zf_SUA_CHAVE</code>.</p>
+    <p>O ZapFuse tem um servidor <b>MCP</b>: uma IA compatível (Claude, por exemplo) conecta nele e passa a agendar lotes, subir mídias e conferir o painel sozinha. Endereço: <code>https://painel.fuseagencia.com.br/campanhas/mcp</code>, com o cabeçalho <code>Authorization: Bearer zf_SUA_CHAVE</code>.</p>
     <h3>Claude Code</h3>
-<pre><code>claude mcp add --transport http zapfuse https://zap.fuselink.com.br/mcp \
+<pre><code>claude mcp add --transport http zapfuse https://painel.fuseagencia.com.br/campanhas/mcp \
   --header "Authorization: Bearer zf_SUA_CHAVE"</code></pre>
     <h3>Claude Desktop e outros clientes que só aceitam comando local</h3>
 <pre><code>{
   "mcpServers": {
     "zapfuse": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://zap.fuselink.com.br/mcp",
+      "args": ["-y", "mcp-remote", "https://painel.fuseagencia.com.br/campanhas/mcp",
                "--header", "Authorization: Bearer zf_SUA_CHAVE"]
     }
   }
@@ -185,7 +185,7 @@ curl -X POST https://zap.fuselink.com.br/api/media/url -H "Authorization: Bearer
     </div>
     <h3>Vídeos que estão no seu computador</h3>
     <p>Pelo MCP só passam arquivos de até 8 MB. Para vídeos maiores criados no seu computador, a IA pode subir pela API com a mesma chave e depois usar o nome no lote:</p>
-<pre><code>curl -X POST https://zap.fuselink.com.br/api/media -H "Authorization: Bearer zf_SUA_CHAVE" \
+<pre><code>curl -X POST https://painel.fuseagencia.com.br/campanhas/api/media -H "Authorization: Bearer zf_SUA_CHAVE" \
   -F "files=@questao-15.mp4" -F "files=@resposta-15.mp4"</code></pre>
     <h3>Exemplos de pedido para a IA</h3>
 <pre><code>Leia a pasta "Fuse à Prova - semana 50" com as questões e respostas de cada dia.

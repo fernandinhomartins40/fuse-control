@@ -31,6 +31,8 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm test
+      - name: Teste da volta automática do deploy
+        run: bash .github/scripts/testes/deploy.test.sh
 
   build:
     needs: test

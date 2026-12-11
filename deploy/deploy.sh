@@ -29,31 +29,47 @@ grep -E '^(OPENCLAW_GATEWAY_TOKEN|FUSECO_FUSAI_KEY|MCP_TOKEN)=' app.env > fuseco
 umask 022
 
 # Configuração e personalidade do Fuseco a cada deploy; o resto do estado (aparelhos pareados, conversas) fica.
-mkdir -p /root/fuse-control/fuseco/workspace
-cp fuseco/openclaw.json /root/fuse-control/fuseco/openclaw.json
-cp fuseco/workspace/*.md /root/fuse-control/fuseco/workspace/
-chown -R 1000:1000 /root/fuse-control/fuseco
+FUSECO_DIR="${FUSECO_DIR:-/root/fuse-control/fuseco}"
+mkdir -p "$FUSECO_DIR/workspace"
+cp fuseco/openclaw.json "$FUSECO_DIR/openclaw.json"
+cp fuseco/workspace/*.md "$FUSECO_DIR/workspace/"
+chown -R 1000:1000 "$FUSECO_DIR"
 
+# As imagens novas vão primeiro para images.env.new. images.env só muda depois do pull, então um
+# pull que falha não deixa images.env apontando para uma imagem que nunca subiu.
+printf 'FUSE_CONTROL_IMAGE=%s\nCAMPANHAS_IMAGE=%s\n' "$FUSE_CONTROL_IMAGE" "$CAMPANHAS_IMAGE" > images.env.new
+# O compose dá prioridade às variáveis do ambiente sobre o --env-file. Sem este unset, a volta para
+# a versão anterior subiria de novo as imagens novas.
+unset FUSE_CONTROL_IMAGE CAMPANHAS_IMAGE
+
+docker compose --env-file images.env.new pull
 [ -f images.env ] && cp images.env images.env.previous
-printf 'FUSE_CONTROL_IMAGE=%s\nCAMPANHAS_IMAGE=%s\n' "$FUSE_CONTROL_IMAGE" "$CAMPANHAS_IMAGE" > images.env
+mv images.env.new images.env
 
-docker compose --env-file images.env pull
-docker compose --env-file images.env up -d --remove-orphans
+painel_responde() {
+  for _ in $(seq 1 "${HEALTH_ATTEMPTS:-30}"); do
+    curl -fsS --max-time 3 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && return 0
+    sleep "${HEALTH_SLEEP:-2}"
+  done
+  return 1
+}
 
-echo "Aguardando o painel responder em 127.0.0.1:$PORT..."
-for i in $(seq 1 30); do
-  if curl -fsS --max-time 3 "http://127.0.0.1:$PORT/healthz" >/dev/null; then
-    echo "OK: fuse-control-web no ar ($FUSE_CONTROL_IMAGE)"
-    exit 0
-  fi
-  sleep 2
-done
+echo "Subindo $(grep '^FUSE_CONTROL_IMAGE=' images.env | cut -d= -f2-)..."
+if docker compose --env-file images.env up -d --remove-orphans && painel_responde; then
+  echo "OK: fuse-control-web no ar"
+  exit 0
+fi
 
-echo "ERRO: o painel não respondeu. Logs:"
+echo "ERRO: a versão nova não subiu ou o painel não respondeu. Logs:"
 docker compose --env-file images.env logs --tail 50 web || true
-if [ -f images.env.previous ]; then
+if [ -f images.env.previous ] && ! cmp -s images.env images.env.previous; then
   echo "Voltando para a versão anterior..."
+  cp images.env images.env.failed
   cp images.env.previous images.env
-  docker compose --env-file images.env up -d
+  if docker compose --env-file images.env up -d --remove-orphans && painel_responde; then
+    echo "Versão anterior de volta no ar. O deploy fica marcado como falho."
+  else
+    echo "ERRO: a versão anterior também não respondeu."
+  fi
 fi
 exit 1

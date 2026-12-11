@@ -19,11 +19,12 @@ function ownsAlert(app, key) {
   return false;
 }
 
-// Alerta sem dono (VPS, contêiner fora do catálogo) aparece nos dois painéis.
+// Alerta sem dono (VPS, contêiner fora do catálogo) aparece nos dois painéis; domínio sem app, só em Startups.
 function alertsFor(alerts, apps, group) {
   return alerts.filter((al) => {
     const owners = apps.filter((a) => ownsAlert(a, al.key));
-    return !owners.length || owners.some((a) => groupOf(a) === group);
+    if (!owners.length) return group === 'startups' || !al.key.startsWith('reg:');
+    return owners.some((a) => groupOf(a) === group);
   });
 }
 

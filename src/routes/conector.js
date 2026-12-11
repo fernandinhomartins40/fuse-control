@@ -14,6 +14,7 @@ const ACTION_HELP = {
 const STATUS = { active: ['ok', 'Ativo'], pending: ['warning', 'Aguardando'], blocked: ['critical', 'Bloqueado'] };
 const AUDIT_LABEL = {
   'user.approve': 'Aprovou usuário', 'user.block': 'Bloqueou usuário', 'user.unblock': 'Desbloqueou usuário', 'user.set_plan': 'Trocou plano', 'user.reset_access': 'Resetou acesso',
+  'dominio.adicionar': 'Adicionou domínio', 'dominio.editar': 'Editou domínio', 'dominio.remover': 'Removeu domínio',
   'custo.criar': 'Criou custo', 'custo.editar': 'Editou custo', 'custo.remover': 'Removeu custo', 'esteira.atualizar': 'Atualizou a esteira', 'esteira.importar_github': 'Importou do GitHub',
 };
 const brl = (cents) => (Number(cents || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });

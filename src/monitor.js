@@ -20,7 +20,7 @@ function registrable(host) {
 
 // Função pura: estado atual -> lista de problemas. Cada problema tem uma chave estável,
 // usada para abrir e fechar o alerta correspondente.
-function computeProblems({ reports, checks, deploys, registrations = {}, apps, vpsList, now }) {
+function computeProblems({ reports, checks, deploys, registrations = {}, apps, vpsList, now, domains = [] }) {
   const out = [];
   const add = (key, level, msg) => out.push({ key, level, msg });
 
@@ -46,6 +46,22 @@ function computeProblems({ reports, checks, deploys, registrations = {}, apps, v
     }
   }
 
+  // Validade do domínio: vencido ou menos de 7 dias é urgente; menos de 30 avisa.
+  const registration = (name, reg, subject) => {
+    if (!reg) return;
+    const days = reg.expires ? Math.floor((reg.expires - now) / DAY) : null;
+    if (!reg.registered) add(`reg:${name}`, 'critical', `${subject} não está registrado`);
+    else if (days !== null && days < 0) add(`reg:${name}`, 'critical', `${subject} VENCIDO há ${-days} dia(s)`);
+    else if (days !== null && days < 30) add(`reg:${name}`, days < 7 ? 'critical' : 'warning', `${subject} vence em ${days} dia(s)`);
+  };
+  // "Não vou renovar" na página Domínios desliga o lembrete.
+  const muted = new Set(domains.filter((d) => d.muted).map((d) => d.name));
+  const inUse = new Set(apps.flatMap((a) => a.domains.map(registrable)));
+  for (const d of domains) {
+    if (muted.has(d.name) || inUse.has(d.name)) continue;
+    registration(d.name, registrations[d.name] || (d.expires ? { registered: 1, expires: d.expires } : null), `Domínio ${d.name}`);
+  }
+
   for (const app of apps) {
     for (const domain of app.domains) {
       const ch = checks[domain];
@@ -57,13 +73,7 @@ function computeProblems({ reports, checks, deploys, registrations = {}, apps, v
       }
     }
     for (const name of new Set(app.domains.map(registrable))) {
-      const reg = registrations[name];
-      if (!reg) continue;
-      const days = reg.expires ? Math.floor((reg.expires - now) / DAY) : null;
-      if (!reg.registered) add(`reg:${name}`, 'critical', `${app.name}: domínio ${name} não está registrado`);
-      else if (days !== null && days < 0) add(`reg:${name}`, 'critical', `${app.name}: domínio ${name} VENCIDO há ${-days} dia(s)`);
-      else if (days !== null && days < 7) add(`reg:${name}`, 'critical', `${app.name}: domínio ${name} vence em ${days} dia(s)`);
-      else if (days !== null && days < 30) add(`reg:${name}`, 'warning', `${app.name}: domínio ${name} vence em ${days} dias`);
+      if (!muted.has(name)) registration(name, registrations[name], `${app.name}: domínio ${name}`);
     }
     const dep = deploys[app.repo];
     if (dep && dep.conclusion === 'failure') add(`deploy:${app.repo}`, 'warning', `${app.name}: último workflow do GitHub falhou`);
@@ -118,8 +128,7 @@ async function checkDomain(domain) {
   return { domain, at: Date.now(), ok: ok ? 1 : 0, status, ms, cert_expires, error };
 }
 
-async function checkAllDomains(db, apps) {
-  const domains = [...new Set(apps.flatMap((a) => a.domains))];
+async function checkAllDomains(db, domains) {
   const results = await Promise.all(domains.map(checkDomain));
   const up = db.prepare(`INSERT INTO checks (domain, at, ok, status, ms, cert_expires, error)
     VALUES (@domain, @at, @ok, @status, @ms, @cert_expires, @error)
@@ -129,13 +138,13 @@ async function checkAllDomains(db, apps) {
 
 // Validade do registro via RDAP, direto no servidor de cada extensão (lista oficial da IANA).
 // O agregador rdap.org bloqueia IPs de servidor. 404 = não registrado.
-async function checkRegistrations(db, apps) {
+async function checkRegistrations(db, names) {
   const boot = await (await fetch('https://data.iana.org/rdap/dns.json', { signal: AbortSignal.timeout(20_000) })).json();
   const servers = {};
   for (const [tlds, urls] of boot.services) for (const t of tlds) servers[t] = urls[0].replace(/\/?$/, '/');
   const up = db.prepare(`INSERT INTO registrations (name, at, registered, expires) VALUES (@name, @at, @registered, @expires)
     ON CONFLICT(name) DO UPDATE SET at=@at, registered=@registered, expires=@expires`);
-  for (const name of new Set(apps.flatMap((a) => a.domains.map(registrable)))) {
+  for (const name of names) {
     const base = servers[name.split('.').at(-1)];
     if (!base) continue;
     try {

@@ -17,36 +17,37 @@
 <body>
   <a class="skip" href="#main">Pular para o conteúdo</a>
 
-  <aside class="sidebar" id="sidebar">
+  <!--menu-do-painel-->
+  <!-- Seções do Campanhas em uma barra no topo: o menu lateral é o do painel. -->
+  <aside class="sidebar" id="sidebar" aria-label="Campanhas">
     <div class="side-top">
-      <a class="fuse-brand" href="/"><img src="/static/emblema.webp" alt="" width="26" height="32">Fuse Control</a>
-      <button id="btn-menu" class="menu-btn" type="button" aria-expanded="false" aria-controls="side-nav"><i class="fa-solid fa-bars" aria-hidden="true"></i> Menu</button>
+      <button id="btn-menu" class="menu-btn" type="button" aria-expanded="false" aria-controls="side-nav"><i class="fa-solid fa-bars" aria-hidden="true"></i> Seções do Campanhas</button>
     </div>
     <nav id="side-nav" class="side-nav" aria-label="Seções">
-      <a class="fuse-back" href="/"><i class="fa-solid fa-arrow-left nav-ico" aria-hidden="true"></i>Voltar ao painel</a>
-      <a href="#inicio" data-view="inicio"><i class="fa-solid fa-house nav-ico" aria-hidden="true"></i>Início</a>
-      <div class="nav-group">
-        <p class="nav-title"><i class="fa-brands fa-whatsapp brand wa" aria-hidden="true"></i>WhatsApp</p>
-        <button id="badge" class="status-chip" type="button" aria-haspopup="dialog" title="Conexão com o WhatsApp">...</button>
-        <a href="#hoje" data-view="hoje">Painel</a>
-        <a href="#contatos" data-view="contatos">Contatos</a>
-        <a href="#verificar" data-view="verificar">Verificar números</a>
-      </div>
-      <div class="nav-group">
-        <p class="nav-title">Redes sociais</p>
-        <a href="#instagram" data-view="instagram"><i class="fa-brands fa-instagram brand ig" aria-hidden="true"></i>Instagram</a>
-        <a href="#facebook" data-view="facebook"><i class="fa-brands fa-facebook brand fb" aria-hidden="true"></i>Facebook</a>
-        <a href="#metricas" data-view="metricas"><i class="fa-solid fa-chart-line nav-ico" aria-hidden="true"></i>Métricas e anúncios</a>
-      </div>
-      <div class="nav-group">
-        <p class="nav-title">Geral</p>
-        <a href="#campanhas" data-view="campanhas"><i class="fa-solid fa-bullhorn nav-ico" aria-hidden="true"></i>Campanhas</a>
-        <a href="#agendamentos" data-view="agendamentos"><i class="fa-solid fa-calendar-days nav-ico" aria-hidden="true"></i>Agendamentos</a>
-        <a href="#estudio" data-view="estudio"><i class="fa-solid fa-wand-magic-sparkles nav-ico" aria-hidden="true"></i>Estúdio</a>
-        <a href="#midias" data-view="midias"><i class="fa-solid fa-photo-film nav-ico" aria-hidden="true"></i>Mídias</a>
-        <a href="#ajustes" data-view="ajustes"><i class="fa-solid fa-gear nav-ico" aria-hidden="true"></i>Ajustes</a>
-        <a href="guia.html" target="_blank" rel="noopener"><i class="fa-solid fa-book nav-ico" aria-hidden="true"></i>Guia</a>
-      </div>
+      <a href="#inicio" data-view="inicio">Início</a>
+      <a href="#campanhas" data-view="campanhas">Campanhas</a>
+      <a href="#agendamentos" data-view="agendamentos">Agendamentos</a>
+      <details class="nav-group" name="secoes">
+        <summary><i class="fa-brands fa-whatsapp brand wa" aria-hidden="true"></i>WhatsApp</summary>
+        <div class="nav-pop">
+          <a href="#hoje" data-view="hoje">Painel de envios</a>
+          <a href="#contatos" data-view="contatos">Contatos</a>
+          <a href="#verificar" data-view="verificar">Verificar números</a>
+        </div>
+      </details>
+      <details class="nav-group" name="secoes">
+        <summary><i class="fa-brands fa-instagram brand ig" aria-hidden="true"></i>Redes sociais</summary>
+        <div class="nav-pop">
+          <a href="#instagram" data-view="instagram"><i class="fa-brands fa-instagram brand ig" aria-hidden="true"></i>Instagram</a>
+          <a href="#facebook" data-view="facebook"><i class="fa-brands fa-facebook brand fb" aria-hidden="true"></i>Facebook</a>
+          <a href="#metricas" data-view="metricas"><i class="fa-solid fa-chart-line nav-ico" aria-hidden="true"></i>Métricas e anúncios</a>
+        </div>
+      </details>
+      <a href="#estudio" data-view="estudio">Estúdio</a>
+      <a href="#midias" data-view="midias">Mídias</a>
+      <a href="#ajustes" data-view="ajustes">Ajustes</a>
+      <a href="guia.html" target="_blank" rel="noopener">Guia</a>
+      <button id="badge" class="status-chip" type="button" aria-haspopup="dialog" title="Conexão com o WhatsApp">...</button>
     </nav>
     <!-- A entrada e a senha são as do Fuse Control; os botões ficam no HTML porque o app.js os usa. -->
     <div class="side-foot" hidden>
@@ -1146,5 +1147,6 @@
   <script src="vendor/fabric-extensions.min.js"></script>
   <script src="arte.js"></script>
   <script src="app.js"></script>
+  <script src="fuse.js"></script>
 </body>
 </html>

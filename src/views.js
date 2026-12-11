@@ -30,7 +30,7 @@ ${refresh ? '<meta http-equiv="refresh" content="60">' : ''}<title>${esc(title)}
 // Menu único do painel. Cada área nova acrescenta seu item aqui.
 const NAV = [
   ['/', 'Visão geral', 'house'], ['/usuarios', 'Usuários', 'users'], ['/campanhas/', 'Campanhas', 'megaphone'], ['/metricas', 'Métricas', 'chart-no-axes-column'],
-  ['/financeiro', 'Financeiro', 'wallet'], ['/esteira', 'Esteira', 'square-kanban'], ['/auditoria', 'Auditoria', 'scroll-text'],
+  ['/financeiro', 'Financeiro', 'wallet'], ['/dominios', 'Domínios', 'globe'], ['/esteira', 'Esteira', 'square-kanban'], ['/auditoria', 'Auditoria', 'scroll-text'],
 ];
 const BRAND = '<img src="/static/emblema.webp" alt="" width="26" height="32">Fuse Control';
 
@@ -117,7 +117,7 @@ function alertItem(a, state) {
     : kind === 'site' ? button(`https://${value}`, 'Abrir site')
       : kind === 'deploy' && state.deploys[value] ? button(state.deploys[value].url, 'Ver no GitHub') : '';
   return `<li><span class="sign ${a.level}">${icon(ALERT_ICON[kind] || 'triangle-alert')}</span>
-<div><b>${app ? `<a class="name" href="/apps/${esc(app.id)}">${esc(app.name)}</a>` : 'Servidores'}</b>${esc(text)} <small>(visto há ${ago(Math.max(0, state.now - a.opened_at))})</small></div>${action}</li>`;
+<div><b>${app ? `<a class="name" href="/apps/${esc(app.id)}">${esc(app.name)}</a>` : kind === 'reg' ? `<a class="name" href="/dominios">${esc(value)}</a>` : 'Servidores'}</b>${esc(text)} <small>(visto há ${ago(Math.max(0, state.now - a.opened_at))})</small></div>${action}</li>`;
 }
 
 const meter = (label, value, pct, level) => `<div class="meter"><div><span>${label}</span><span>${value}</span></div><i><b class="${level}" style="width:${Math.min(100, pct)}%"></b></i></div>`;
@@ -175,6 +175,7 @@ function overviewPage(state) {
 <p>${urgent ? `${plural(urgent, 'é urgente', 'são urgentes')}. ` : ''}${online === apps.length ? `Todas as ${apps.length} ${noun} estão no ar.` : `${online} de ${apps.length} ${noun} no ar.`}</p>
 <dl class="figures"><div><dt>No ar</dt><dd>${online}<small> de ${apps.length}</small></dd></div>
 <div><dt>Resposta média dos sites</dt><dd>${speed === null ? '—' : speed}<small> ms</small></dd></div>
+<div><dt>Domínios para renovar</dt><dd>${openAlerts.filter((a) => a.key.startsWith('reg:')).length}</dd></div>
 <div><dt>Ligados ao painel</dt><dd>${connected}<small> de ${apps.length}</small></dd></div></dl></div>
 <main>
 <div class="cols"><section><div class="sec-head"><h2>Precisa de você</h2></div>${todo}${closed}</section>
@@ -219,4 +220,4 @@ ${ctrRows ? `<section><div class="sec-head"><h2>Serviços no servidor ${app.vps}
 </main>`, { refresh: true });
 }
 
-module.exports = { loginPage, setupPage, pendingSetupPage, overviewPage, appPage, page, header, icon, appLogo, plural, esc, ago, fmtDate, gb };
+module.exports = { CSS_HREF, loginPage, setupPage, pendingSetupPage, overviewPage, appPage, page, header, icon, appLogo, plural, esc, ago, fmtDate, gb };

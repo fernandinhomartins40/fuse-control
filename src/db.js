@@ -47,6 +47,16 @@ db.exec(`
     registered INTEGER NOT NULL,
     expires INTEGER
   );
+  -- domínios do usuário, com ou sem app (a validade oficial fica em registrations)
+  CREATE TABLE IF NOT EXISTS domains (
+    name TEXT PRIMARY KEY,
+    source TEXT NOT NULL,           -- hostinger | manual
+    expires INTEGER,                -- validade informada por quem vendeu
+    project TEXT,                   -- repositório para o qual está reservado
+    notes TEXT,
+    muted INTEGER NOT NULL DEFAULT 0, -- 1 = não vou renovar: sem lembrete
+    ip TEXT
+  );
   CREATE TABLE IF NOT EXISTS icons (
     app_id TEXT PRIMARY KEY,
     at INTEGER NOT NULL,

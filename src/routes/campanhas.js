@@ -45,13 +45,19 @@ module.exports = function campanhas(app, ctx, env = process.env) {
   const down = (res) => res.status(502).send(ctx.views.page('Campanhas · Fuse Control', `${ctx.views.header('/campanhas/')}<main>
 <h1>Campanhas fora do ar</h1><p class="notice critical">O serviço de campanhas não respondeu. Espere um minuto e recarregue; se continuar, confira o contêiner fuse-control-campanhas no Servidor B.</p></main>`));
 
+  // O menu do painel entra na página do Campanhas num shadow DOM: o CSS de um não mexe no do outro.
+  const MARK = '<!--menu-do-painel-->';
+  const menu = () => `<div id="menu-painel"><template shadowrootmode="open"><link rel="stylesheet" href="${ctx.views.CSS_HREF}">${ctx.views.header('/campanhas/')}</template></div>`;
+
   function proxy(req, res, { signed }) {
+    const isPage = signed && req.method === 'GET' && /^\/(index\.html)?$/.test(req.path);
     const path = req.originalUrl.slice(PREFIX.length) || '/';
     const headers = { ...req.headers };
     delete headers['x-fuse-auth']; // nunca aceitar o header vindo do navegador
     delete headers.cookie; // a sessão do painel não vai para o serviço
     headers['x-forwarded-proto'] = req.get('x-forwarded-proto') || req.protocol;
     headers['x-forwarded-for'] = req.get('x-forwarded-for') || req.ip;
+    if (isPage) for (const h of ['if-none-match', 'if-modified-since', 'accept-encoding', 'range']) delete headers[h];
     if (signed) headers['x-fuse-auth'] = sso.sign(secret);
 
     const upstream = http.request({ hostname: target.hostname, port: target.port || 80, method: req.method, path, headers }, (up) => {
@@ -60,6 +66,18 @@ module.exports = function campanhas(app, ctx, env = process.env) {
       const out = { ...up.headers };
       // Redirecionamentos do serviço apontam para "/..."; sob o painel viram "/campanhas/...".
       if (out.location?.startsWith('/') && !out.location.startsWith(PREFIX)) out.location = PREFIX + out.location;
+      if (isPage && /html/.test(out['content-type'] || '')) {
+        const parts = [];
+        up.on('data', (c) => parts.push(c));
+        up.on('error', () => res.destroy());
+        up.on('end', () => {
+          const html = Buffer.concat(parts).toString('utf8').replace(MARK, menu);
+          for (const h of ['content-length', 'transfer-encoding', 'etag', 'last-modified']) delete out[h];
+          res.writeHead(up.statusCode, { ...out, 'cache-control': 'no-store' });
+          res.end(html);
+        });
+        return;
+      }
       res.writeHead(up.statusCode, out);
       up.pipe(res);
     });

@@ -1,7 +1,7 @@
 /* Fuse Control: identidade da Fuse Agência (azul-noite, azul, violeta). Fontes Sora (títulos) e Figtree (texto). */
 @font-face{font-family:Sora;src:url(sora.woff2) format("woff2");font-weight:100 800;font-display:swap}
 @font-face{font-family:Figtree;src:url(figtree.woff2) format("woff2");font-weight:300 900;font-display:swap}
-:root{
+:root,:host{
   --night:#070b1a;--night-2:#111838;--night-line:rgba(150,160,255,.16);--night-text:#f3f4fb;--night-muted:#aab0d6;
   --bg:#f3f4fb;--card:#fff;--ink:#0b1030;--quiet:#585f85;--line:#e0e3f2;--soft:#eceefa;
   --violet:#4b2bff;--violet-soft:#ebe8ff;--grad:linear-gradient(100deg,#5a2bff,#1f7dff);
@@ -9,6 +9,7 @@
   --side:248px;--title:Sora,system-ui,sans-serif
 }
 *{box-sizing:border-box}
+:host{display:block;position:relative;z-index:30;font:15px/1.5 Figtree,system-ui,sans-serif}
 [hidden]{display:none!important}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;font:15px/1.5 Figtree,system-ui,sans-serif;background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased}
@@ -166,3 +167,6 @@ details.fold>summary{cursor:pointer;padding:14px 18px;font-weight:600;border-rad
   table.stack td[data-l]{display:flex;justify-content:space-between;gap:16px}table.stack td[data-l]::before{content:attr(data-l);color:var(--quiet);font-weight:400}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+.tabs{margin-bottom:12px}.tabs a{text-decoration:none;padding:7px 14px}.tabs a:hover{background:#dfe2f5}.tabs a[aria-current]{background:var(--ink);color:#fff}
+td details form{min-width:240px;padding-top:6px}td details summary{cursor:pointer}
+.card.search>*{margin:0}

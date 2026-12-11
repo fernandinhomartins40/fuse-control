@@ -2,19 +2,21 @@
 
 Aplicação web **multiusuário** (cadastro com e-mail e senha) para **comunicação de qualidade pelo WhatsApp**: poucas mensagens por dia, espalhadas em horário comercial, para quem você quer falar — e mensagens agendadas para grupos. **Não é para envio em massa.**
 
-- Conecta ao WhatsApp Web com **Playwright** (um Chromium por usuário) e mostra o **QR Code** na própria página. A sessão fica salva.
+- Conecta ao WhatsApp **sem navegador**, com um motor próprio em Rust (pasta `motor/`, sobre o [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust), MIT, o mesmo protocolo do ZapFast), e mostra o **QR Code** na própria página. A sessão fica salva.
 - Cada usuário tem seu próprio WhatsApp, contatos, campanhas, agendamentos e histórico.
 - Tudo roda no servidor: os envios continuam com a página fechada.
 
 ## Requisitos
 
 - Node.js 22 ou superior
+- Rust 1.95 ou superior (só para compilar o motor do WhatsApp)
 
 ## Instalação
 
 ```bash
 npm install
-npx playwright install chromium
+npx playwright install chromium   # só para desenhar artes
+cargo build --release --manifest-path motor/Cargo.toml   # uns 15 minutos na primeira vez
 ```
 
 ## Uso
@@ -39,7 +41,7 @@ Variáveis no texto: `{periodo}` vira "Bom dia" / "Boa tarde" / "Boa noite" (hor
 
 - **Limite por dia** (padrão 30) dividido entre **períodos** (padrão 9h–12h 30%, 13h–17h30 45%, 17h30–20h 25%), **só nos dias permitidos** (padrão segunda a sábado). Nada sai fora dos períodos. O que não sair de manhã passa para a tarde.
 - Dentro do período, as mensagens são **espalhadas até o fim dele, com sorteio**, nunca com menos que o intervalo mínimo (padrão 90 s).
-- **Aquecimento** (ligado por padrão): começa com 5 por dia e sobe 5 a cada dia que correu bem, até o limite.
+- **Aquecimento por WhatsApp** (ligado por padrão): cada número começa com 5 por dia e sobe 5 a cada dia que correu bem, até o limite. O total do dia é a soma. Número barrado pelo WhatsApp descansa e volta com metade; dois barrados em 3 dias param tudo.
 - **Descanso**: a mesma pessoa não recebe outra campanha em menos de 7 dias.
 - **Prioridade** para quem já conversou com você (tem conversa aberta, veio de "Das conversas" ou respondeu).
 - **Erros**:
@@ -104,12 +106,11 @@ src/db.js         SQLite (usuários, sessões, contatos, histórico e configura�
 src/auth.js       Cadastro/login com e-mail e senha (scrypt), limite de tentativas, sessão por cookie e Google opcional
 src/phone.js      Normalização e leitura da lista de números
 public/           Interface web
-docker/            Dockerfiles das imagens base (Chromium) e deps (node_modules)
+docker/            Dockerfiles das imagens base (Chromium), deps (node_modules) e motor (WhatsApp)
 scripts/vps-deploy.sh  Executado na VPS pelos workflows (pull + up)
 data/             Criado em tempo de execução (banco, imagem, sessão) — não versionado
 ```
 
 ## Observações
 
-- O WhatsApp Web muda a interface com frequência; se algum envio falhar, rode com `HEADLESS=false` para ver o que está acontecendo.
 - Envie apenas para pessoas que esperam receber sua mensagem. Envios em ritmo alto para desconhecidos podem levar ao bloqueio do número pelo WhatsApp.

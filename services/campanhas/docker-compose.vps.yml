@@ -20,16 +20,14 @@ services:
       - ALLOW_REGISTRATION=${ALLOW_REGISTRATION:-true}
       # Opcional: login com Google além do cadastro próprio (Client ID público, vem do workflow).
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
-      # Multiusuário: um Chromium por usuário conectado (~300-400 MB cada).
-      - MAX_BROWSERS=${MAX_BROWSERS:-4}
       - IDLE_MINUTES=${IDLE_MINUTES:-15}
     volumes:
       # Banco SQLite, imagens e sessões do WhatsApp de cada usuário (não perde o login entre deploys)
       - para2026_data:/app/data
-    # Chromium precisa de /dev/shm maior que os 64 MB padrão do Docker
+    # O navegador que desenha artes e vídeos precisa de /dev/shm maior que os 64 MB padrão do Docker
     shm_size: "1g"
-    mem_limit: 2560m
-    # Tempo para fechar os navegadores com calma no deploy (evita perfil travado)
+    mem_limit: 5g
+    # Tempo para fechar os WhatsApps com calma no deploy
     stop_grace_period: 30s
     networks:
       - para2026

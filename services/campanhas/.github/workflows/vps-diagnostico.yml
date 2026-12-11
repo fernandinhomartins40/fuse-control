@@ -34,8 +34,14 @@ jobs:
           echo "=== Container ==="
           docker ps -a --filter "name=^${C}$" --format '{{.Names}} {{.Image}} {{.Status}}'
           docker stats --no-stream --format '{{.Name}} mem={{.MemUsage}} cpu={{.CPUPerc}}' "$C" || true
+          echo; echo "=== Memória da VPS e de cada WhatsApp ==="
+          free -m; nproc; df -h / | tail -1
+          docker stats --no-stream --format '{{.MemUsage}}' | sort -hr | head -8
+          docker exec "$C" sh -c 'for p in /proc/[0-9]*; do k=$(tr "\\0" "\\n" < $p/cmdline 2>/dev/null | sed -n "s/.*wa-motor.\([^/]*\).*/WhatsApp \1/p" | head -1); m=$(awk "/^Pss:/{print \$2}" $p/smaps_rollup 2>/dev/null); n=$(cat $p/comm 2>/dev/null); echo "${k:-$n}|${m:-0}"; done' | awk -F"|" '{s[$1]+=$2} END{for(k in s) if(s[k]>5000) print " ", k, int(s[k]/1024) " MB"}'
+          echo; echo "=== Motor do WhatsApp: teste do QR Code numa sessão descartável (só os nomes dos eventos) ==="
+          docker exec -e MOTOR_LOG=debug "$C" node -e "const t0=Date.now(),fs=require('fs');const d=fs.mkdtempSync('/tmp/m-');const p=require('child_process').spawn('zapfuse-motor',[d+'/t.db']);const o=(x)=>console.log(((Date.now()-t0)/1000).toFixed(1)+'s',x);p.stdout.on('data',(b)=>{for(const l of String(b).split('\\n'))if(l){try{const m=JSON.parse(l);o('evento '+m.ev+' '+(m.msg||''))}catch{o('linha parcial')}}});p.stderr.on('data',(b)=>String(b).split('\\n').forEach((l)=>l&&o(l.slice(0,220))));p.on('exit',(c,g)=>{o('saiu '+c+' '+g);fs.rmSync(d,{recursive:true,force:true})});setTimeout(()=>p.stdin.end(),45000)"
           echo; echo "=== Versões ==="
-          docker exec "$C" node -e "const v=(p)=>JSON.parse(require('fs').readFileSync('node_modules/'+p+'/package.json')).version; console.log('node', process.version, 'wa-js', v('@wppconnect/wa-js'), 'playwright', v('playwright'))"
+          docker exec "$C" node -e "const v=(p)=>JSON.parse(require('fs').readFileSync('node_modules/'+p+'/package.json')).version; console.log('node', process.version, 'playwright', v('playwright'))"
           echo; echo "=== Últimas falhas e envios (sem telefone nem texto) ==="
           docker exec -i "$C" node - <<'JS'
           const db = new (require('better-sqlite3'))('/app/data/envios.db', { readonly: true });
@@ -71,7 +77,7 @@ jobs:
             for (const s of db.prepare('SELECT s.id, s.time, s.days, s.mode, s.active, (SELECT COUNT(*) FROM schedule_items i WHERE i.schedule_id = s.id) n FROM schedules s').all()) console.log(' ', JSON.stringify(s));
             console.log('contatos: sem WhatsApp', db.prepare('SELECT COUNT(*) n FROM contacts WHERE no_whatsapp = 1').get().n, '| saíram', db.prepare('SELECT COUNT(*) n FROM contacts WHERE opted_out = 1').get().n, '| responderam', db.prepare('SELECT COUNT(*) n FROM contacts WHERE replied_at IS NOT NULL').get().n, '| quentes', db.prepare('SELECT COUNT(*) n FROM contacts WHERE warm = 1').get().n);
             const cfg = db.prepare("SELECT value FROM settings WHERE key = 'engine'").get();
-            if (cfg) { const c = JSON.parse(cfg.value); delete c.optoutWords; console.log('ajustes do motor:', JSON.stringify(c)); }
+            if (cfg) { const c = JSON.parse(cfg.value); delete c.optoutWords; delete c.nums; console.log('ajustes do motor:', JSON.stringify(c)); }
             // Redes sociais: só se está preenchido (nunca o valor do ID, da chave ou dos tokens).
             if (has('social_apps')) for (const r of db.prepare('SELECT user_id, app_id, app_secret, config_id, base_url FROM social_apps').all()) console.log('meta app conta', r.user_id, '| id preenchido:', /^\d+$/.test(r.app_id || ''), '| chave preenchida (32):', (r.app_secret || '').length === 32, '| config:', !!r.config_id, '| site:', r.base_url, '| contas:', JSON.stringify(db.prepare('SELECT network, COUNT(*) n FROM social_accounts WHERE user_id = ? GROUP BY network').all(r.user_id)));
             if (has('outreach_campaigns')) {
@@ -142,9 +148,9 @@ jobs:
             console.log(' Instagram no app com "fuse" no nome:', ig.filter((u) => /fuse/i.test(u)).map((u) => '@' + u).join(', ') || 'nenhum');
           })();
           JS
-          echo; echo "=== Arquivos de dados no container (sem as sessões do navegador) ===\"
-          docker exec "$C" sh -c 'cd /app/data && find . -path ./wa-sessions -prune -o -type f -printf "%TY-%Tm-%Td %10s %p\n" | sort' | head -60
-          docker exec "$C" sh -c 'du -sh /app/data/wa-sessions/* 2>/dev/null'
+          echo; echo "=== Arquivos de dados no container (sem as sessões do navegador) ==="
+          docker exec "$C" sh -c 'cd /app/data && find . \( -path ./wa-sessions -o -path ./wa-motor \) -prune -o -type f -printf "%TY-%Tm-%Td %10s %p\n" | sort' | head -60
+          docker exec "$C" sh -c 'du -sh /app/data/wa-motor/* /app/data/wa-sessions/* 2>/dev/null; ls -la --time-style=full-iso /app/data/wa-motor/*'
           echo; echo "=== Outros bancos .db na VPS e volumes Docker ==="
           find / -xdev \( -name '*.db' -o -name '*.sqlite*' \) -size +10k -path '*para2026*' 2>/dev/null | head -20
           find /opt /root /home -xdev -name 'envios*.db*' 2>/dev/null | head -20

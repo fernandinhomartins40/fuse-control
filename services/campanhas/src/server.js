@@ -13,6 +13,7 @@ const store = require('./store');
 const engine = require('./engine');
 const ritmo = require('./ritmo');
 const checker = require('./checker');
+const numeros = require('./numeros');
 const media = require('./media');
 const posts = require('./posts');
 const apikeys = require('./apikeys');
@@ -202,10 +203,17 @@ app.get('/api/status', wrap(async (req, res) => {
   // O verificador só abre se o usuário ligou ele.
   let check = { enabled: false };
   if (db.getSetting(uid, 'checker_on') === '1') check = { enabled: true, ...(await wa.ensureStarted(checker.checkerKey(uid))).getStatus() };
-  res.json({ ...c.getStatus(), checker: check, verify: checker.getJob(uid) });
+  for (const s of numeros.EXTRAS) if (numeros.isOn(uid, s)) await wa.ensureStarted(numeros.key(uid, s));
+  res.json({ ...c.getStatus(), checker: check, numbers: engine.numberList(uid), verify: checker.getJob(uid) });
 }));
 
-// ---- WhatsApp verificador: só confere se os números existem; nunca envia mensagens ----
+// WhatsApps 2 e 3 (e o verificador, se for usado para enviar): conectar, reconectar, trocar, remover, enviar, nao_enviar.
+app.post('/api/numeros/:slot/:acao', wrap(async (req, res) => {
+  await numeros.act(req.user.id, req.params.slot, req.params.acao);
+  res.json({ numbers: engine.numberList(req.user.id) });
+}));
+
+// ---- WhatsApp verificador: confere se os números existem ----
 app.post('/api/checker/connect', wrap(async (req, res) => {
   db.setSetting(req.user.id, 'checker_on', '1');
   const c = await wa.ensureStarted(checker.checkerKey(req.user.id), { force: true });
@@ -290,7 +298,7 @@ app.get('/api/overview', (req, res) => {
 });
 
 const publicConfig = (cfg) => {
-  const { warmupDay, strikes, lastRestrictedDay, ...rest } = cfg;
+  const { warmupDay, strikes, lastRestrictedDay, nums, ...rest } = cfg;
   return rest;
 };
 app.get('/api/settings', (req, res) => res.json(publicConfig(store.getConfig(req.user.id))));
@@ -749,7 +757,7 @@ app.get('/api/social/callback', async (req, res) => {
 });
 app.post('/api/social/token', noKey, wrap(async (req, res) => {
   social.saveApp(req.user.id, { baseUrl: baseUrl(req) });
-  res.json(await social.importPages(req.user.id, req.body?.token || ''));
+  res.json(await social.importPages(req.user.id, req.body?.token || '', req.body?.company));
 }));
 app.post('/api/social/refresh', wrap(async (req, res) => res.json(await social.refreshAccounts(req.user.id))));
 app.get('/api/social/page/:id', wrap(async (req, res) => res.json(await social.pageInfo(req.user.id, req.params.id))));
@@ -758,6 +766,7 @@ app.post('/api/social/page-image', wrap(async (req, res) => {
   store.event(req.user.id, 'ok', `${req.body?.kind === 'capa' ? 'Capa' : 'Foto de perfil'} da Página ${r.pagina} trocada.`);
   res.json(r);
 }));
+app.delete('/api/social/companies/:id', noKey, (req, res) => res.json({ removed: social.removeCompany(req.user.id, Number(req.params.id)) }));
 app.delete('/api/social/accounts/:id', noKey, (req, res) => res.json({ removed: social.removeAccount(req.user.id, Number(req.params.id)) }));
 
 // ---- Estúdio: marcas (acervo) e agentes Claude Code / Codex rodando na VPS ----

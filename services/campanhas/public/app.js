@@ -16,7 +16,6 @@ const STATE_LABEL = {
   loading: 'Carregando WhatsApp',
   starting: 'Abrindo WhatsApp',
   stopped: 'WhatsApp desconectado',
-  waiting: 'Aguardando vaga',
   error: 'Erro na conexão',
 };
 const ITEM_LABEL = { pending: 'Na fila', sent: 'Enviado', failed: 'Não enviado' };
@@ -123,6 +122,7 @@ async function refreshStatus() {
     badge.textContent = s.state === 'ready' && s.me ? formatPhone(s.me) : STATE_LABEL[s.state] || s.state;
     renderProfile('send-profile', s);
     renderChecker(s.checker || { enabled: false });
+    renderNumbers(s.numbers || []);
     renderVerify(s.verify);
     badge.className = 'status-chip ' + s.state;
     badge.title = s.me ? 'Conectado no número ' + formatPhone(s.me) : 'Conexão com o WhatsApp';
@@ -137,7 +137,6 @@ async function refreshStatus() {
       msg.textContent =
         s.state === 'ready' ? (s.me ? `Conectado no número ${formatPhone(s.me)}.` : 'WhatsApp conectado.') :
         s.state === 'error' ? (s.error || 'Erro ao abrir o WhatsApp') + '. Toque em Reconectar.' :
-        s.state === 'waiting' ? s.error :
         STATE_LABEL[s.state] || s.state;
     }
     $('card-conn').dataset.state = s.state;
@@ -159,6 +158,53 @@ function renderProfile(id, s) {
     <span><b>${esc(name)}</b><span>${esc(formatPhone(s.me))}</span></span><span class="pill ok">Conectado</span>`;
 }
 
+// ---- WhatsApps de envio (2 e 3) ----
+let numbersHtml = '';
+const HEALTH = { green: '🟢 Saudável', yellow: '🟡 Atenção', red: '🔴 Descansando' };
+const numberInfo = (n) => [n.state === 'ready' && n.sends ? `${HEALTH[n.color]}. ${n.sentToday} de ${n.limit ?? 0} mensagens de campanha hoje.` : '',
+  n.color === 'yellow' ? n.why : '',
+  n.restUntil ? `Descansando até ${new Date(n.restUntil).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}. Depois volta com metade do limite.` : '',
+  n.repeated ? 'Este número já está conectado em outro lugar daqui. Use um celular diferente.' : ''].filter(Boolean).join(' ');
+function renderNumbers(list) {
+  const by = Object.fromEntries(list.map((n) => [n.slot, n]));
+  $('send-info').textContent = by[1] ? numberInfo(by[1]) : '';
+  if (by.v) {
+    $('check-sends').checked = by.v.sends;
+    $('check-sends').parentElement.hidden = !by.v.enabled;
+  }
+  const html = ['2', '3'].filter((s) => by[s]).map((s) => {
+    const n = by[s];
+    const msg = n.state === 'ready' ? `Conectado no número ${formatPhone(n.me || '')}. ${numberInfo(n)}`
+      : n.state === 'qr' ? 'No celular, abra o WhatsApp, toque em Aparelhos conectados, depois em Conectar aparelho, e aponte para o código:'
+      : n.state === 'error' ? (n.error || 'Erro ao abrir o WhatsApp') + '. Toque em Reconectar.' : STATE_LABEL[n.state] || n.state;
+    return `<section class="conn-box"><h3>${esc(n.label)} <span class="opt">opcional</span></h3>
+      <p class="note">${n.enabled ? esc(msg) : 'Conecte outro celular para dividir as campanhas.'}</p>
+      ${n.enabled && n.state === 'qr' && n.qr ? `<img class="conn-qr" src="${esc(n.qr)}" alt="QR Code para conectar o ${esc(n.label)}">` : ''}
+      <div class="dlg-actions">${n.enabled
+        ? `<button class="soft" type="button" data-num="${s}" data-acao="reconectar">Reconectar</button><button class="soft danger" type="button" data-num="${s}" data-acao="trocar">Trocar número</button><button class="soft danger" type="button" data-num="${s}" data-acao="remover">Remover</button>`
+        : `<button class="primary" type="button" data-num="${s}" data-acao="conectar">Conectar ${esc(n.label)}</button>`}</div></section>`;
+  }).join('');
+  // Só redesenha quando muda, para não perder o foco a cada atualização.
+  if (html !== numbersHtml) $('conn-extras').innerHTML = numbersHtml = html;
+}
+async function numberAction(slot, acao) {
+  try { renderNumbers((await send(`/api/numeros/${slot}/${acao}`, 'POST')).numbers); } catch (err) { toast(err.message, true); }
+  refreshStatus();
+}
+$('conn-extras').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-num]');
+  if (!b) return;
+  const { num, acao } = b.dataset;
+  connAutoOpened = false; // foi aberta de propósito: não fecha sozinha
+  if (acao === 'trocar' || acao === 'remover') {
+    const ok = await confirmBox(acao === 'trocar' ? 'Trocar número' : 'Remover WhatsApp', acao === 'trocar' ? `Desconectar o WhatsApp ${num}? Você vai ler um QR Code novo com o outro celular.` : `Desconectar e remover o WhatsApp ${num}? As campanhas seguem pelos outros.`, 'Desconectar');
+    if (!$('dlg-conn').open) $('dlg-conn').showModal();
+    if (!ok) return;
+  }
+  numberAction(num, acao);
+});
+$('check-sends').onchange = (e) => numberAction('v', e.target.checked ? 'enviar' : 'nao_enviar');
+
 // ---- WhatsApp verificador ----
 function renderChecker(c) {
   checkerState = c;
@@ -169,7 +215,7 @@ function renderChecker(c) {
   qr.hidden = !(c.enabled && c.state === 'qr' && c.qr);
   if (!qr.hidden) qr.src = c.qr;
   $('check-msg').textContent = !c.enabled ? 'Não conectado.'
-    : c.state === 'qr' ? 'Leia este QR Code com o celular do número verificador (não use o número de envio):'
+    : c.state === 'qr' ? 'Leia este QR Code com o celular do número verificador (não use um número de envio):'
     : c.state === 'ready' ? '' : c.state === 'error' ? (c.error || 'Erro ao abrir') + '. Toque em Reconectar.' : STATE_LABEL[c.state] || c.state;
 }
 $('btn-check-connect').onclick = async () => {
@@ -200,7 +246,7 @@ function renderVerifyRun() {
   const ready = c.enabled && c.state === 'ready';
   $('v-checker').innerHTML = ready
     ? `<span class="pill ok">Verificador conectado</span> <b>${esc(c.profile?.name || '')}</b> <span class="note">${esc(formatPhone(c.me || ''))}</span>`
-    : `<span class="pill paused">Verificador ${c.enabled ? 'conectando' : 'não conectado'}</span> <span class="note">Use um número que você pode perder. Ele nunca envia mensagens.</span>`;
+    : `<span class="pill paused">Verificador ${c.enabled ? 'conectando' : 'não conectado'}</span> <span class="note">Use um número que você pode perder. </span>`;
   $('btn-v-conn').hidden = ready;
   const j = verifyJob;
   const pending = verifyItems.filter((i) => i.status === 'pending').length;
@@ -405,7 +451,7 @@ async function loadDashboard() {
   $('btn-resume').hidden = !d.paused;
   tickNext();
   $('warmup-note').textContent = d.warmup && d.warmupLevel < d.dailyLimit
-    ? `Aquecimento: hoje até ${d.warmupLevel} (sobe um pouco por dia até ${d.dailyLimit}).`
+    ? `Hoje até ${d.warmupLevel} (cada WhatsApp sobe um pouco por dia até ${d.dailyLimit}).`
     : '';
   $('today-windows').innerHTML = d.windows.map((w) => {
     const pct = w.quota ? Math.min(100, Math.round((w.sent / w.quota) * 100)) : 0;
@@ -1664,7 +1710,8 @@ async function loadSocial() {
   $('social-ads').innerHTML = r.adsUntil
     ? `<i class="fa-solid fa-bullhorn" aria-hidden="true"></i> Acesso aos anúncios ${r.adsUntil === 'sem prazo' ? 'sem prazo' : `até <b>${esc(r.adsUntil.split('-').reverse().join('/'))}</b>. Depois disso, gere um token novo e cole abaixo`}.`
     : r.accounts.length ? '<i class="fa-solid fa-bullhorn" aria-hidden="true"></i> Para ver os anúncios, cole um token novo (em "Configurar o app da Meta") marcando as contas de anúncio.' : '';
-  $('social-accounts').innerHTML = r.accounts.length ? r.accounts.map((a) => `<li><span class="post-avatar net ${a.network === 'instagram' ? 'ig' : 'fb'}" aria-hidden="true">${a.picture ? `<img src="${esc(a.picture)}" alt="">` : `<i class="fa-brands ${a.network === 'instagram' ? 'fa-instagram' : 'fa-facebook-f'}"></i>`}</span><span><b>${esc(a.username ? '@' + a.username : a.name)}</b><small>${a.network === 'instagram' ? `Instagram · ligado à Página ${esc(socialAccounts.find((x) => x.network === 'facebook' && x.ext_id === a.page_id)?.name || '')}` : 'Página do Facebook'}</small></span><button class="quiet danger" type="button" data-unlink="${a.id}">Desconectar</button></li>`).join('')
+  $('social-companies').innerHTML = r.companies.map((c) => `<li><span><b>${esc(c.name)}</b><small>${c.pages} Página(s) · ${c.instagram} Instagram · não vence</small></span><button class="quiet danger" type="button" data-company="${c.id}" aria-label="Remover ${esc(c.name)}">Remover</button></li>`).join('') || '<li class="empty-line">Nenhuma empresa ainda.</li>';
+  $('social-accounts').innerHTML = r.accounts.length ? r.accounts.map((a) => `<li><span class="post-avatar net ${a.network === 'instagram' ? 'ig' : 'fb'}" aria-hidden="true">${a.picture ? `<img src="${esc(a.picture)}" alt="">` : `<i class="fa-brands ${a.network === 'instagram' ? 'fa-instagram' : 'fa-facebook-f'}"></i>`}</span><span><b>${esc(a.username ? '@' + a.username : a.name)}</b><small>${a.network === 'instagram' ? `Instagram · ligado à Página ${esc(socialAccounts.find((x) => x.network === 'facebook' && x.ext_id === a.page_id)?.name || '')}` : 'Página do Facebook'}${a.company ? ` · ${esc(a.company)}, não vence` : ''}</small></span><button class="quiet danger" type="button" data-unlink="${a.id}">Desconectar</button></li>`).join('')
     : '<li class="empty-line">Nenhuma conta conectada.</li>';
 }
 $('form-social').onsubmit = async (e) => {
@@ -1674,6 +1721,24 @@ $('form-social').onsubmit = async (e) => {
     toast('App da Meta salvo. Agora toque em "Conectar com Facebook".');
     loadSocial();
   } catch (err) { toast(err.message, true); }
+};
+$('form-social-company').onsubmit = async (e) => {
+  e.preventDefault();
+  const b = e.submitter;
+  if (b) b.disabled = true;
+  try {
+    const name = $('soc-company').value.trim();
+    const r = await send('/api/social/token', 'POST', { token: $('soc-company-token').value, company: name });
+    e.target.reset();
+    $('social-company-add').open = false;
+    toast(`${name}: ${r.pages} Página(s) e ${r.instagram} Instagram sem vencimento`);
+    loadSocial();
+  } catch (err) { toast(err.message, true); } finally { if (b) b.disabled = false; }
+};
+$('social-companies').onclick = async (e) => {
+  const b = e.target.closest('[data-company]');
+  if (!b || !(await confirmBox('Remover empresa', 'As Páginas e os Instagrams dela saem do ZapFuse, e os posts programados neles não vão sair.', 'Remover'))) return;
+  try { await send(`/api/social/companies/${b.dataset.company}`, 'DELETE'); loadSocial(); } catch (err) { toast(err.message, true); }
 };
 $('form-social-token').onsubmit = async (e) => {
   e.preventDefault();

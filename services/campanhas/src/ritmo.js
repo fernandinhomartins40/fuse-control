@@ -5,6 +5,8 @@
 //   fica no nível reduzido por 3 dias, com ou sem plano.
 // - Distribuição: "equilibrada" (cada campanha ativa recebe a sua parte pelo peso; o que uma não usa vai para as outras)
 //   ou "em_ordem" (termina a mais antiga antes de começar a próxima). Cada campanha pode ter peso e máximo por dia.
+// - Cada WhatsApp (telefone) tem o seu limite: chip novo começa em 5 e sobe a cada dia bom, até o limite diário.
+//   O total do dia é a soma; um plano por data se divide entre eles na mesma proporção.
 // - Agendamentos e envios programados (grupos e pessoas) não contam no limite: só mensagens de campanha.
 const db = require('./db');
 const store = require('./store');
@@ -29,15 +31,45 @@ function sendingDays(cfg, from, count) {
 // Último dia com bloqueio do WhatsApp (código 463), se foi nos últimos dias.
 const lastStrikeDay = (cfg) => { const t = Math.max(0, ...(cfg.strikes || [])); return t ? dayKey(new Date(t)) : null; };
 
+// ---- Limite e saúde de cada WhatsApp ----
+const NEW_CHIP = 5;
+const inUse = (cfg) => Object.entries(cfg.nums || {}).filter(([, n]) => n.slot);
+const recentStrikes = (list) => (list || []).filter((t) => Date.now() - t < STRIKE_DAYS * 86400000);
+const numberLimit = (cfg, n, ahead = 0) =>
+  (!cfg.warmup && n.mature ? cfg.dailyLimit : Math.min(cfg.dailyLimit, n.level + ahead * cfg.warmupStep));
+// Parte de cada WhatsApp no dia: { telefone: mensagens }.
+function shares(cfg, day) {
+  const nums = inUse(cfg);
+  const sum = nums.reduce((a, [, n]) => a + numberLimit(cfg, n), 0) || 1;
+  const total = limitFor(cfg, day).limit;
+  return Object.fromEntries(nums.map(([k, n]) => [k, Math.ceil((total * numberLimit(cfg, n)) / sum)]));
+}
+// verde: pode subir o limite; amarelo: para de subir; vermelho: descansando depois de um bloqueio.
+function health(userId, cfg, key) {
+  const n = cfg.nums?.[key];
+  if (!n) return { color: 'green', why: '' };
+  if (n.until > Date.now()) return { color: 'red', why: 'Descansando por segurança; volta com metade do limite.' };
+  const s = store.numberStats(userId, key);
+  const why = recentStrikes(n.strikes).length ? 'O WhatsApp barrou este número há menos de 3 dias.'
+    : s.failedToday >= 2 ? `${s.failedToday} envios falharam hoje.`
+    : s.optouts >= 2 && s.optouts > s.sent * 0.05 ? 'Muita gente pedindo para sair.'
+    : s.sent >= 30 && s.replied < s.sent * 0.03 ? 'Quase ninguém está respondendo.' : '';
+  return { color: why ? 'yellow' : 'green', why };
+}
+
 // Limite de um dia e de onde ele vem. project: para dias futuros, simula o aquecimento subindo.
 function limitFor(cfg, day, { project = false, today = dayKey(new Date()) } = {}) {
   const plan = cfg.limitPlan || {};
+  const ahead = project && day > today ? Math.max(0, sendingDays(cfg, addDays(today, 1), 400).indexOf(day) + 1) : 0;
   let limit;
   let source;
   if (plan[day] != null) { limit = plan[day]; source = 'plano'; }
   else if (cfg.planAfter && cfg.limitPlanEnd && day > cfg.limitPlanEnd) { limit = cfg.planAfter; source = 'depois do plano'; }
-  else if (cfg.warmup && cfg.warmupLevel < cfg.dailyLimit) {
-    const ahead = project && day > today ? sendingDays(cfg, addDays(today, 1), 400).indexOf(day) + 1 : 0;
+  else if (inUse(cfg).length) {
+    const nums = inUse(cfg);
+    limit = nums.reduce((a, [, n]) => a + numberLimit(cfg, n, ahead), 0);
+    source = nums.length > 1 ? `soma de ${nums.length} WhatsApps` : limit < cfg.dailyLimit ? 'aquecimento' : 'limite fixo';
+  } else if (cfg.warmup && cfg.warmupLevel < cfg.dailyLimit) {
     limit = Math.min(cfg.dailyLimit, cfg.warmupLevel + Math.max(0, ahead) * cfg.warmupStep);
     source = 'aquecimento';
   } else { limit = cfg.dailyLimit; source = 'limite fixo'; }
@@ -170,6 +202,7 @@ function overview(userId) {
       'Agendamentos e envios programados (grupos e pessoas) não contam no limite: só mensagens de campanha.',
       'Campanha que não terminou continua sozinha no próximo dia de envio, com o limite daquele dia.',
       'Aumento máximo seguro por dia: +50% ou +10 (o maior); acima disso só com forcar.',
+      'Cada WhatsApp tem o seu limite: chip novo começa em 5 por dia e sobe a cada dia sem problema. Número barrado descansa e volta com metade; dois números barrados em 3 dias param tudo.',
       `Bloqueio do WhatsApp: o limite cai pela metade e fica assim por ${STRIKE_DAYS} dias, mesmo com plano.`,
       `A mesma pessoa só recebe outra campanha depois de ${cfg.cooldownDays} dias.`,
     ],
@@ -195,4 +228,4 @@ function configure(userId, a = {}) {
   return { ...overview(userId), ajustes_de_seguranca: ajustes.length ? ajustes : undefined };
 }
 
-module.exports = { configure, limitFor, applyPlan, campaignOrder, overview, sendingDays, dayKey, MAX_DAY };
+module.exports = { NEW_CHIP, inUse, recentStrikes, numberLimit, shares, health, configure, limitFor, applyPlan, campaignOrder, overview, sendingDays, dayKey, MAX_DAY };

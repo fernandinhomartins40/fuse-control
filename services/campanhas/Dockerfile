@@ -2,8 +2,10 @@
 # BASE_IMAGE e DEPS_IMAGE são passados pelo workflow com a tag do commit.
 ARG BASE_IMAGE=ghcr.io/fernandinhomartins40/para2026-whatsapp-base:latest
 ARG DEPS_IMAGE=ghcr.io/fernandinhomartins40/para2026-whatsapp-deps:latest
+ARG MOTOR_IMAGE=ghcr.io/fernandinhomartins40/para2026-whatsapp-motor:latest
 
 FROM ${DEPS_IMAGE} AS deps
+FROM ${MOTOR_IMAGE} AS motor
 
 FROM ${BASE_IMAGE}
 
@@ -12,7 +14,7 @@ ENV NODE_ENV=production \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     DATA_DIR=/app/data \
     PORT=3000 \
-    HEADLESS=true \
+    MOTOR_PATH=/usr/local/bin/zapfuse-motor \
     U2NET_HOME=/opt/u2net
 
 WORKDIR /app
@@ -32,6 +34,7 @@ COPY studio-video/package.json studio-video/package-lock.json ./studio-video/
 RUN cd studio-video && npm ci --no-audit --no-fund && npx remotion browser ensure && npm cache clean --force
 COPY studio-video ./studio-video
 
+COPY --from=motor /zapfuse-motor /usr/local/bin/zapfuse-motor
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json package-lock.json ./
 COPY src ./src

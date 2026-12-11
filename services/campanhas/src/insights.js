@@ -207,13 +207,19 @@ async function replyComment(userId, { rede, conta, comentario, texto }) {
 
 // ---------- Anúncios ----------
 const ACT_STATUS = { 1: 'ativa', 2: 'desativada', 3: 'pendente de pagamento', 7: 'em análise', 9: 'em carência', 100: 'encerrando', 101: 'encerrada' };
+// Todas as contas, de todas as empresas conectadas, cada uma com o token que a enxerga (nunca sai daqui para a tela).
+async function adAccountsTok(userId) {
+  const res = await Promise.allSettled(social.adTokens(userId).map(async (token) => ((await graph('/me/adaccounts', { token, params: { fields: 'id,name,account_status,currency,amount_spent,business_name', limit: '100' } })).data || []).map((a) => ({ ...a, token }))));
+  if (res.every((r) => r.status === 'rejected')) throw res[0].reason;
+  const byId = new Map();
+  for (const a of res.flatMap((r) => r.value || [])) if (!byId.has(a.id)) byId.set(a.id, a);
+  return [...byId.values()];
+}
 async function adAccounts(userId) {
-  const token = social.userToken(userId);
-  const r = await graph('/me/adaccounts', { token, params: { fields: 'id,name,account_status,currency,amount_spent,business_name', limit: '100' } });
-  return (r.data || []).map((a) => ({ id: a.id, nome: a.name, situacao: ACT_STATUS[a.account_status] || String(a.account_status), moeda: a.currency, gasto_total: Number(a.amount_spent || 0) / 100, empresa: a.business_name || undefined }));
+  return (await adAccountsTok(userId)).map((a) => ({ id: a.id, nome: a.name, situacao: ACT_STATUS[a.account_status] || String(a.account_status), moeda: a.currency, gasto_total: Number(a.amount_spent || 0) / 100, empresa: a.business_name || undefined }));
 }
 async function findAdAccount(userId, ref) {
-  const list = await adAccounts(userId);
+  const list = (await adAccountsTok(userId)).map((a) => ({ id: a.id, nome: a.name, moeda: a.currency, token: a.token }));
   if (!list.length) throw new Error('Nenhuma conta de anúncio liberada para o app. No token, marque as contas de anúncio.');
   const s = String(ref || '').trim().toLowerCase();
   if (!s) { if (list.length === 1) return list[0]; throw new Error(`há ${list.length} contas de anúncio: diga qual em "conta_anuncio" (${list.map((a) => a.nome).join(', ')})`); }
@@ -225,8 +231,8 @@ const PRESETS = ['today', 'yesterday', 'last_7d', 'last_14d', 'last_30d', 'last_
 const ACTION_LABEL = { link_click: 'cliques_no_link', landing_page_view: 'visitas_pagina', lead: 'leads', 'onsite_conversion.messaging_conversation_started_7d': 'conversas_iniciadas', purchase: 'compras', 'offsite_conversion.fb_pixel_purchase': 'compras_site', video_view: 'visualizacoes_video', post_engagement: 'engajamento', page_engagement: 'engajamento_pagina', 'onsite_conversion.post_save': 'salvamentos', like: 'curtidas_pagina', comment: 'comentarios' };
 const actions = (list) => Object.fromEntries((list || []).filter((a) => ACTION_LABEL[a.action_type]).map((a) => [ACTION_LABEL[a.action_type], Number(a.value)]));
 async function adInsights(userId, { conta_anuncio, nivel = 'campaign', periodo = 'last_30d', de, ate } = {}) {
-  const token = social.userToken(userId);
   const act = await findAdAccount(userId, conta_anuncio);
+  const token = act.token;
   const level = ['account', 'campaign', 'adset', 'ad'].includes(nivel) ? nivel : 'campaign';
   const params = { level, limit: '200', fields: 'campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,objective,spend,impressions,reach,frequency,clicks,inline_link_clicks,ctr,inline_link_click_ctr,cpc,cpm,actions,cost_per_action_type,purchase_roas' };
   if (de) params.time_range = JSON.stringify({ since: String(de).slice(0, 10), until: String(ate || new Date().toISOString()).slice(0, 10) });
@@ -246,14 +252,14 @@ async function adInsights(userId, { conta_anuncio, nivel = 'campaign', periodo =
   return { conta_anuncio: act.nome, moeda: act.moeda, nivel: level, periodo: de ? `${de} a ${ate || 'hoje'}` : params.date_preset, total: { ...total, gasto: Math.round(total.gasto * 100) / 100 }, linhas: rows };
 }
 async function adCampaigns(userId, { conta_anuncio } = {}) {
-  const token = social.userToken(userId);
   const act = await findAdAccount(userId, conta_anuncio);
+  const token = act.token;
   const r = await graph(`/${act.id}/campaigns`, { token, params: { fields: 'id,name,status,effective_status,objective,daily_budget,lifetime_budget,start_time,stop_time', limit: '200' } });
   return (r.data || []).map((c) => ({ id: c.id, nome: c.name, status: c.status, situacao: c.effective_status, objetivo: c.objective, orcamento_diario: c.daily_budget ? Number(c.daily_budget) / 100 : null, orcamento_total: c.lifetime_budget ? Number(c.lifetime_budget) / 100 : null, inicio: c.start_time, fim: c.stop_time || null }));
 }
 // Pausar/ativar e mudar o orçamento diário de uma campanha, conjunto ou anúncio (mexe em dinheiro: só quando pedido).
 async function adUpdate(userId, { id, status, orcamento_diario }) {
-  const token = social.userToken(userId);
+  const tokens = social.adTokens(userId);
   if (!/^\d+$/.test(String(id || ''))) throw new Error('Informe o id da campanha, do conjunto ou do anúncio');
   const params = {};
   if (status) { if (!['ACTIVE', 'PAUSED'].includes(status)) throw new Error('status: ACTIVE ou PAUSED'); params.status = status; }
@@ -263,6 +269,9 @@ async function adUpdate(userId, { id, status, orcamento_diario }) {
     params.daily_budget = String(Math.round(v * 100));
   }
   if (!Object.keys(params).length) throw new Error('Nada para mudar: informe status e/ou orcamento_diario');
+  // O token da empresa dona do anúncio é o que consegue ler o id.
+  let token = tokens[0];
+  if (tokens.length > 1) for (const t of tokens) { try { await graph(`/${id}`, { token: t, params: { fields: 'id' } }); token = t; break; } catch { /* de outra empresa */ } }
   await graph(`/${id}`, { method: 'POST', token, params });
   cache.clear();
   return { ok: true, id, ...params, daily_budget: undefined, orcamento_diario: orcamento_diario ?? undefined };

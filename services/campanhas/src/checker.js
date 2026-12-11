@@ -1,9 +1,10 @@
-// Verificação de números pelo WhatsApp verificador ("check-<id>"), que nunca envia mensagens.
+// Verificação de números pelo WhatsApp verificador ("check-<id>"). Conferir aqui nunca envia mensagens.
 // Fila própria (verify_queue): números colados ou trazidos dos contatos. Um por vez, devagar e com sorteio,
 // em segundo plano. Resultado: tem WhatsApp (com o nome que o WhatsApp mostrar, se houver) ou não tem.
 const db = require('./db');
 const wa = require('./whatsapp');
 const store = require('./store');
+const numeros = require('./numeros');
 
 const sql = db.raw;
 sql.exec(`
@@ -24,7 +25,7 @@ sql.exec(`
 const jobs = new Map();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const randInt = (min, max) => min + Math.floor(Math.random() * (max - min + 1));
-const checkerKey = (userId) => `check-${userId}`;
+const checkerKey = (userId) => numeros.key(userId, 'v');
 const getJob = (userId) => {
   const j = jobs.get(userId);
   return j ? { ...j, stop: undefined, pending: countPending(userId) } : null;

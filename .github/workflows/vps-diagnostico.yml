@@ -146,9 +146,9 @@ jobs:
             console.log(' Instagram no app com "fuse" no nome:', ig.filter((u) => /fuse/i.test(u)).map((u) => '@' + u).join(', ') || 'nenhum');
           })();
           JS
-          echo; echo "=== Arquivos de dados no container (sem as sessões do navegador) ===\"
+          echo; echo "=== Arquivos de dados no container (sem as sessões do navegador) ==="
           docker exec "$C" sh -c 'cd /app/data && find . \( -path ./wa-sessions -o -path ./wa-motor \) -prune -o -type f -printf "%TY-%Tm-%Td %10s %p\n" | sort' | head -60
-          docker exec "$C" sh -c 'du -sh /app/data/wa-motor/* /app/data/wa-sessions/* 2>/dev/null'
+          docker exec "$C" sh -c 'du -sh /app/data/wa-motor/* /app/data/wa-sessions/* 2>/dev/null; ls -la --time-style=full-iso /app/data/wa-motor/*'
           echo; echo "=== Outros bancos .db na VPS e volumes Docker ==="
           find / -xdev \( -name '*.db' -o -name '*.sqlite*' \) -size +10k -path '*para2026*' 2>/dev/null | head -20
           find /opt /root /home -xdev -name 'envios*.db*' 2>/dev/null | head -20

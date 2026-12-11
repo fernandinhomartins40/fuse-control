@@ -387,11 +387,21 @@ async fn main() {
     std::process::exit(0);
 }
 
+// Versão atual do WhatsApp Web, lida de connect.facebook.net (mesmo número, é a fonte que a biblioteca usa no navegador).
+// A fonte padrão (web.whatsapp.com/sw.js) responde 429 para o servidor e, sem ela, o QR Code nunca vem.
+async fn web_version() -> Option<(u32, u32, u32)> {
+    use whatsapp_rust::http::{HttpClient, HttpRequest, UreqHttpClient};
+    let req = HttpRequest::get("https://connect.facebook.net/en_US/sdk.js");
+    let res = tokio::time::timeout(Duration::from_secs(15), UreqHttpClient::new().execute(req)).await.ok()?.ok()?;
+    whatsapp_rust::version::parse_meta_sdk_js(std::str::from_utf8(&res.body).ok()?)
+}
+
 async fn start(db: &str) -> Res<()> {
     let acks = Arc::new(Acks { seen: Mutex::default(), bump: watch::channel(0).0 });
     let on_acks = acks.clone();
     let store = SqliteStore::open(db).await.map_err(text_err)?;
-    let bot = Bot::builder()
+    // shortcut: a versão vale enquanto o motor estiver aberto; ele reabre a cada publicação. Se um dia o WhatsApp recusar por versão antiga, buscar de novo.
+    let mut bot = Bot::builder()
         .with_backend(store)
         .with_transport_factory(TokioWebSocketTransportFactory::new().with_dialer(Dialer))
         .with_device_props(
@@ -402,10 +412,11 @@ async fn start(db: &str) -> Res<()> {
         .on_event(move |event, client| {
             let acks = on_acks.clone();
             async move { on_event(&event, &client, &acks).await }
-        })
-        .build()
-        .await
-        .map_err(text_err)?;
+        });
+    if let Some(v) = web_version().await {
+        bot = bot.with_version(v);
+    }
+    let bot = bot.build().await.map_err(text_err)?;
     let mut handle = bot.spawn();
     let client = handle.client();
     let mut lines = BufReader::new(tokio::io::stdin()).lines();

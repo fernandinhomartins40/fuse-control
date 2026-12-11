@@ -342,6 +342,23 @@ async fn run(client: &Arc<Client>, acks: &Acks, req: &Value) -> Res<Value> {
         "send" => {
             let to = get("to");
             let jid = if to.contains('@') { parse(&to).ok_or("destino inválido")? } else { Jid::pn(to) };
+            // Enquete nativa: comum (selectable = quantas pode marcar) ou quiz (correct = índice da certa).
+            if req["poll"].is_object() {
+                let p = &req["poll"];
+                let name = p["name"].as_str().unwrap_or("");
+                let options: Vec<String> = p["options"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|o| o.as_str().map(str::to_owned)).collect())
+                    .unwrap_or_default();
+                let polls = client.polls();
+                let created = match p["correct"].as_u64() {
+                    Some(i) => polls.create_quiz(jid, name, &options, i as usize).await,
+                    None => polls.create(jid, name, &options, p["selectable"].as_u64().unwrap_or(1) as u32).await,
+                }
+                .map_err(text_err)?;
+                acks.wait(&created.send_result().message_id.to_string()).await?;
+                return Ok(json!({}));
+            }
             let message = match req["text"].as_str() {
                 Some(t) => wa::Message::text(t),
                 None => file_message(client, req).await?,

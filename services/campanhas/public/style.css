@@ -139,6 +139,17 @@ label.check { display: flex; align-items: center; gap: 10px; color: var(--ink); 
 .wa-msg::after { content: ""; position: absolute; top: 0; right: -7px; border: 7px solid transparent; border-top-color: #d9fdd3; border-left-color: #d9fdd3; border-right: 0; border-bottom: 0; }
 .wa-msg + .wa-msg { border-top-right-radius: 8px; }
 .wa-msg + .wa-msg::after { display: none; }
+/* Enquete do WhatsApp na prévia */
+.wa-poll { min-width: 220px; display: grid; gap: 4px; }
+.wa-poll-q { font-size: 14.5px; }
+.wa-poll-hint { color: #667781; font-size: 12px; }
+.wa-poll ul { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; }
+.wa-poll li { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid rgba(11, 20, 26, .08); }
+.wa-poll li.right { color: #008069; font-weight: 600; }
+.wa-poll .dot { width: 16px; height: 16px; border-radius: 50%; border: 2px solid #8696a0; flex: none; }
+.wa-poll li.right .dot { border-color: #008069; background: #008069; }
+.c-body .wa-poll { margin-top: 6px; max-width: 100%; }
+.c-body .wa-poll::after { display: none; }
 .wa-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .wa-meta { float: right; display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: #667781; margin: 8px 0 -4px 10px; }
 .wa-ticks { color: #53bdeb; font-size: 11px; }

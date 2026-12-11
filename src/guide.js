@@ -5,7 +5,8 @@ const FORMAT_GUIDE = `# Formato do lote de envios (JSON)
   "lote": "Fuse à Prova - semana 50",          // nome livre, para achar/cancelar depois (opcional)
   "padrao": { "grupo": "Fuse à Prova" },        // vale para todos os envios que não disserem outro destino (opcional)
   "envios": [
-    { "quando": "2026-12-09 08:00", "texto": "Questão do dia: ...", "midias": ["questao-09.mp4"] },
+    { "quando": "2026-12-09 08:00", "texto": "Questão do dia: ...", "midias": ["questao-09.mp4"],
+      "enquete": { "pergunta": "Qual é a alternativa certa?", "opcoes": ["A", "B", "C", "D"], "resposta_certa": 3 } },
     { "quando": "2026-12-09 20:00", "texto": "Resposta: ...", "midias": ["resposta-09.jpg"] },
     { "quando": "2026-12-10 08:00", "para": "11999998888", "texto": "Oi {nome}! Lembrete da aula." }
   ]
@@ -18,7 +19,8 @@ Campos de cada envio:
 - texto: a mensagem. Aceita {periodo} (Bom dia/Boa tarde/Boa noite) e, para pessoas, {nome}.
 - midias: lista de arquivos. Cada item é o nome de um arquivo enviado junto com o lote, o nome de um arquivo da biblioteca, "#id" da biblioteca ou um link http(s) público (é baixado para a biblioteca).
 - midia_primeiro: true para mandar as mídias antes do texto (padrão: texto primeiro).
-Precisa de texto, de mídias ou dos dois.
+- enquete (só WhatsApp): enquete nativa, enviada logo depois do texto e das mídias. { "pergunta", "opcoes": [2 a 12 alternativas, até 100 caracteres cada], "varias_respostas": true para poder marcar mais de uma, "resposta_certa": número da alternativa (1 = primeira) ou o texto dela }. Com resposta_certa vira quiz: quem vota vê se acertou. Pode ir sozinha, sem texto.
+Precisa de texto, de mídias, de enquete, ou de uma combinação.
 
 Instagram e Facebook (contas conectadas em Ajustes > Instagram e Facebook):
 - rede: "instagram" ou "facebook" no lugar de grupo/para. "redes": ["instagram", "facebook"] cria um post em cada.

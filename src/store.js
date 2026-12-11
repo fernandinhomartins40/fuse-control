@@ -91,6 +91,7 @@ addColumn('campaigns', 'media_ids', "TEXT NOT NULL DEFAULT ''");
 addColumn('campaigns', 'weight', 'REAL NOT NULL DEFAULT 1'); // Ritmo Inteligente: parte do dia (peso)
 addColumn('campaigns', 'max_per_day', 'INTEGER'); // máximo desta campanha por dia (opcional)
 addColumn('schedule_items', 'media_id', 'INTEGER');
+addColumn('schedule_items', 'poll', 'TEXT'); // enquete do conteúdo (JSON, ver poll.js)
 
 // ---- Ajustes do envio automático ----
 const DEFAULTS = {
@@ -555,18 +556,20 @@ function saveSchedule(userId, id, input) {
 const deleteSchedule = (userId, id) => q('DELETE FROM schedules WHERE id = ? AND user_id = ?').run(id, userId).changes;
 const getScheduleItem = (userId, itemId) => q(`SELECT i.* FROM schedule_items i JOIN schedules s ON s.id = i.schedule_id WHERE i.id = ? AND s.user_id = ?`).get(itemId, userId);
 
-function addScheduleItem(userId, scheduleId, { text, image, mediaId }) {
+function addScheduleItem(userId, scheduleId, { text, image, mediaId, poll }) {
   if (!getSchedule(userId, scheduleId)) throw new Error('Agendamento não encontrado');
   const pos = q('SELECT COALESCE(MAX(position), 0) + 1 AS p FROM schedule_items WHERE schedule_id = ?').get(scheduleId).p;
-  const r = q('INSERT INTO schedule_items (schedule_id, position, text, image, media_id) VALUES (?, ?, ?, ?, ?)').run(scheduleId, pos, String(text || '').slice(0, 4000), image || null, mediaId || null);
+  const r = q('INSERT INTO schedule_items (schedule_id, position, text, image, media_id, poll) VALUES (?, ?, ?, ?, ?, ?)').run(scheduleId, pos, String(text || '').slice(0, 4000), image || null, mediaId || null, poll || null);
   return q('SELECT * FROM schedule_items WHERE id = ?').get(r.lastInsertRowid);
 }
-function updateScheduleItem(userId, itemId, { text, image, used }) {
+// poll: JSON da enquete; undefined mantém, null tira.
+function updateScheduleItem(userId, itemId, { text, image, used, poll }) {
   const it = getScheduleItem(userId, itemId);
   if (!it) throw new Error('Conteúdo não encontrado');
-  q('UPDATE schedule_items SET text = ?, image = ?, used_at = ? WHERE id = ?').run(
+  q('UPDATE schedule_items SET text = ?, image = ?, poll = ?, used_at = ? WHERE id = ?').run(
     typeof text === 'string' ? text.slice(0, 4000) : it.text,
     image !== undefined ? image : it.image,
+    poll !== undefined ? poll : it.poll,
     used === undefined ? it.used_at : used ? it.used_at || new Date().toISOString() : null,
     itemId,
   );

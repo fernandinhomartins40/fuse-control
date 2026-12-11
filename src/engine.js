@@ -13,6 +13,8 @@ const posts = require('./posts');
 const media = require('./media');
 const social = require('./social');
 const ritmo = require('./ritmo');
+// Enquete do envio: vem como texto JSON do banco ou já lida (posts.list).
+const pollOf = (v) => (typeof v === 'string' && v ? JSON.parse(v) : v || null);
 
 const TICK_MS = 15000;
 const randInt = (min, max) => min + Math.floor(Math.random() * (max - min + 1));
@@ -205,6 +207,7 @@ async function runSchedule(userId, s, now, st, { manual = false } = {}) {
       imagePath: image,
       files,
       imageFirst: false,
+      poll: pollOf(content.poll),
     });
     if (s.mode !== 'fixed') store.markScheduleContentUsed(content.id);
     if (!manual) store.markScheduleRun(s.id, today);
@@ -268,7 +271,7 @@ async function runPost(userId, p, st, { manual = false } = {}) {
   const isGroup = target.endsWith('@g.us');
   const contact = isGroup ? null : store.contactByPhone(userId, target);
   try {
-    const r = await client.sendMessage({ chatId: isGroup ? target : undefined, phone: isGroup ? undefined : target, template: p.text, listName: contact?.name || p.target_name, files, imageFirst: !!p.media_first });
+    const r = await client.sendMessage({ chatId: isGroup ? target : undefined, phone: isGroup ? undefined : target, template: p.text, listName: contact?.name || p.target_name, files, imageFirst: !!p.media_first, poll: pollOf(p.poll) });
     posts.markSent(p.id);
     st.postRetry.delete(p.id);
     store.logSend(userId, { kind: 'post', contactId: contact?.id, target, status: 'sent', message: r.text });

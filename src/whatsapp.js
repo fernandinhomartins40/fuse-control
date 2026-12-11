@@ -366,14 +366,15 @@ class WhatsAppClient {
   // Texto e imagem vão em duas mensagens separadas, na ordem escolhida (padrão: texto primeiro).
   // chatId: envio direto para um grupo (…@g.us); senão resolve o telefone.
   // files: [{ path, kind: image|video|audio|document, mime, name }] — mídias extras, na ordem dada.
-  async sendMessage({ phone, chatId, template, listName, imagePath, imageFirst = false, files = [] }) {
+  // poll: enquete { name, options, selectable, correct } (ver poll.js), enviada por último.
+  async sendMessage({ phone, chatId, template, listName, imagePath, imageFirst = false, files = [], poll = null }) {
     if (this.state !== 'ready') throw precheckError('WhatsApp não está conectado');
     if (this.busy) throw precheckError('Já existe um envio em andamento, aguarde');
     if (imagePath) {
       const ext = path.extname(imagePath).toLowerCase();
       files = [{ path: imagePath, kind: 'image', mime: MIME[ext] || 'image/jpeg', name: path.basename(imagePath) }, ...files];
     }
-    if (!String(template || '').trim() && !files.length) throw precheckError('Configure a mensagem e/ou a mídia antes de enviar');
+    if (!String(template || '').trim() && !files.length && !poll) throw precheckError('Configure a mensagem e/ou a mídia antes de enviar');
     this.busy = true;
     this.lastSeen = Date.now();
     const thumbs = [];
@@ -392,7 +393,8 @@ class WhatsAppClient {
         fileSteps.push({ path: path.resolve(f.path), kind: f.kind, mime: f.mime, name: f.name, ...preview });
       }
       const textStep = text ? [{ text }] : [];
-      for (const step of imageFirst ? [...fileSteps, ...textStep] : [...textStep, ...fileSteps]) {
+      const pollStep = poll ? [{ kind: 'enquete', poll }] : [];
+      for (const step of [...(imageFirst ? [...fileSteps, ...textStep] : [...textStep, ...fileSteps]), ...pollStep]) {
         await this.sendStep(to, step);
         await sleep(800);
       }

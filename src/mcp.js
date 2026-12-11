@@ -4,6 +4,7 @@
 const db = require('./db');
 const wa = require('./whatsapp');
 const posts = require('./posts');
+const poll = require('./poll');
 const media = require('./media');
 const engine = require('./engine');
 const ritmo = require('./ritmo');
@@ -45,13 +46,19 @@ const arr = (items, description) => ({ type: 'array', items, ...(description && 
 const FILTRO_CONTATOS = obj({ busca: str('Nome ou parte do número'), etiquetas: arr(str(), 'Tem qualquer uma destas'), todas_etiquetas: arr(str(), 'Tem todas estas'), sem_as_etiquetas: arr(str(), 'Não tem nenhuma destas'), sem_etiqueta: bool('Só quem não tem etiqueta'), situacao: { type: 'string', enum: ['sem_nome', 'respondeu', 'saiu', 'sem_whatsapp', 'quente', 'verificado', 'nao_verificado'] }, campanha: int('Só quem está nesta campanha (id)'), status_na_campanha: { type: 'string', enum: ['na_fila', 'enviado', 'falhou', 'respondeu'] }, fora_da_campanha: int('Só quem NÃO está nesta campanha'), criado_de: str('"AAAA-MM-DD"'), criado_ate: str('"AAAA-MM-DD"') });
 const MIDIAS = arr(str(), 'Nomes na biblioteca, "#id" ou links http(s) públicos (são baixados)');
 const DIAS = str('"todos", "seg-sab", "seg-sex", "dias uteis", "fim de semana", lista como "seg,qua,sex" ou dígitos 0-6 (0 = domingo)');
+const ENQUETE = obj({
+  pergunta: str('Até 255 caracteres'), opcoes: arr(str(), `Alternativas: de 2 a ${poll.MAX_OPTIONS}, até 100 caracteres cada`),
+  varias_respostas: bool('A pessoa pode marcar mais de uma (não vale para quiz)'),
+  resposta_certa: { description: 'Vira quiz: número da alternativa certa (1 = primeira) ou o texto dela. O WhatsApp mostra a quem votou se acertou.' },
+}, ['pergunta', 'opcoes']);
 const ENVIO = obj({
   quando: str('"AAAA-MM-DD HH:MM" (Brasília)'), grupo: str('Nome ou id do grupo'), para: str('Telefone com DDD'),
   rede: str('"instagram" ou "facebook" (post na rede em vez de WhatsApp)'), redes: arr(str(), 'Várias redes de uma vez: ["instagram","facebook"]'),
   conta: str('@usuario do Instagram ou nome da Página, se houver mais de uma conectada'), formato: str('"story" (só Instagram); vazio = post/Reels'),
   texto: str('Aceita {periodo} e, para pessoas, {nome}'), midias: MIDIAS, midia_primeiro: bool(),
+  enquete: { ...ENQUETE, description: 'Enquete ou quiz nativo do WhatsApp, enviado logo depois do texto e das mídias (só WhatsApp). Pode ir sozinho, sem texto.' },
 }, ['quando']);
-const CONTEUDO = obj({ texto: str(), midia: str('Nome na biblioteca ou "#id" (opcional)') });
+const CONTEUDO = obj({ texto: str(), midia: str('Nome na biblioteca ou "#id" (opcional)'), enquete: { ...ENQUETE, description: 'Enquete ou quiz do WhatsApp, enviado logo depois do texto e da mídia' } });
 const NUM = { type: 'number' };
 const MUDANCAS = arr(obj({
   camada: str('Nome da camada (campo "nome"); "Fundo" muda o fundo (cor ou src)'), pagina: int('Carrossel: só nesta página (1 = primeira); sem = todas'),
@@ -126,10 +133,10 @@ const TOOLS = [
   { name: 'renomear_midia', description: 'Renomeia uma mídia (mantém a extensão).', inputSchema: obj({ midia: str('Nome ou "#id"'), nome: str() }, ['midia', 'nome']) },
   { name: 'apagar_midia', description: 'Apaga uma mídia que não está em envio programado pendente.', inputSchema: obj({ midia: str('Nome ou "#id"') }, ['midia']) },
   // programados por data
-  { name: 'agendar_lote', description: 'Agenda vários envios com data e hora. Valida tudo antes; se houver erro nada é gravado. simular=true só valida.', inputSchema: obj({ lote: str('Nome do lote'), padrao: obj({ grupo: str(), para: str(), rede: str(), redes: arr(str()), conta: str(), formato: str(), midia_primeiro: bool() }), envios: arr(ENVIO), simular: bool() }, ['envios']) },
+  { name: 'agendar_lote', description: 'Agenda vários envios com data e hora. Valida tudo antes; se houver erro nada é gravado. simular=true só valida. No WhatsApp, cada envio pode levar uma "enquete" (comum ou quiz com resposta_certa), que sai logo depois do texto.', inputSchema: obj({ lote: str('Nome do lote'), padrao: obj({ grupo: str(), para: str(), rede: str(), redes: arr(str()), conta: str(), formato: str(), midia_primeiro: bool() }), envios: arr(ENVIO), simular: bool() }, ['envios']) },
   { name: 'listar_programados', description: 'Envios e posts programados por data (WhatsApp, Instagram e Facebook).', inputSchema: obj({ status: { type: 'string', enum: ['pending', 'sent', 'failed', 'canceled', 'all'] }, rede: { type: 'string', enum: ['whatsapp', 'instagram', 'facebook'] }, lote: str(), de: str('AAAA-MM-DD'), ate: str('AAAA-MM-DD') }) },
-  { name: 'postar_agora', description: 'Publica/envia na hora (sem esperar o motor) e devolve o link do post. Mesmos campos de um envio do lote, sem "quando": rede/redes + conta (Instagram/Facebook) ou grupo/para (WhatsApp).', inputSchema: obj({ rede: str('"instagram" ou "facebook"'), redes: arr(str()), conta: str(), formato: str('"story" (só Instagram)'), grupo: str(), para: str(), texto: str(), midias: MIDIAS }) },
-  { name: 'editar_programado', description: 'Muda texto/legenda, data e hora ou as mídias de um programado que ainda não saiu.', inputSchema: obj({ id: int(), texto: str(), quando: str('"AAAA-MM-DD HH:MM"'), midias: MIDIAS }, ['id']) },
+  { name: 'postar_agora', description: 'Publica/envia na hora (sem esperar o motor) e devolve o link do post. Mesmos campos de um envio do lote, sem "quando": rede/redes + conta (Instagram/Facebook) ou grupo/para (WhatsApp). No WhatsApp aceita "enquete" (comum ou quiz).', inputSchema: obj({ rede: str('"instagram" ou "facebook"'), redes: arr(str()), conta: str(), formato: str('"story" (só Instagram)'), grupo: str(), para: str(), texto: str(), midias: MIDIAS, enquete: ENQUETE }) },
+  { name: 'editar_programado', description: 'Muda texto/legenda, data e hora, as mídias ou a enquete de um programado que ainda não saiu. enquete: null tira a enquete.', inputSchema: obj({ id: int(), texto: str(), quando: str('"AAAA-MM-DD HH:MM"'), midias: MIDIAS, enquete: { ...ENQUETE, type: ['object', 'null'] } }, ['id']) },
   { name: 'listar_lotes', description: 'Lotes com contagem de pendentes, enviados e falhas.', inputSchema: obj({}) },
   { name: 'cancelar_programados', description: 'Cancela envios ainda não enviados, por ids ou lote inteiro.', inputSchema: obj({ ids: arr(int()), lote: str() }) },
   { name: 'enviar_programado_agora', description: 'Adianta um envio programado: manda agora.', inputSchema: obj({ id: int() }, ['id']) },
@@ -150,7 +157,7 @@ const TOOLS = [
   { name: 'status_campanha', description: 'Ativa (entra no envio automático) ou pausa uma campanha.', inputSchema: obj({ id: int(), status: { type: 'string', enum: ['active', 'paused'] } }, ['id', 'status']) },
   { name: 'apagar_campanha', description: 'Apaga uma campanha (os contatos continuam).', inputSchema: obj({ id: int() }, ['id']) },
   // contatos
-  { name: 'editar_conteudo_recorrente', description: 'Muda o texto de um conteúdo de um recorrente ou marca como já usado/não usado.', inputSchema: obj({ conteudo: int('id do conteúdo (listar_recorrentes)'), texto: str(), ja_usado: bool() }, ['conteudo']) },
+  { name: 'editar_conteudo_recorrente', description: 'Muda o texto ou a enquete de um conteúdo de um recorrente, ou marca como já usado/não usado. enquete: null tira a enquete.', inputSchema: obj({ conteudo: int('id do conteúdo (listar_recorrentes)'), texto: str(), enquete: { ...ENQUETE, type: ['object', 'null'] }, ja_usado: bool() }, ['conteudo']) },
   { name: 'apagar_conteudo_recorrente', description: 'Apaga um conteúdo de um recorrente.', inputSchema: obj({ conteudo: int() }, ['conteudo']) },
   { name: 'parar_verificacao', description: 'Pausa a verificação de números.', inputSchema: obj({}) },
   { name: 'limpar_verificacao', description: 'Tira da lista de verificação os números conferidos com WhatsApp, sem WhatsApp, ou todos (inclusive a fila; pare antes).', inputSchema: obj({ quais: { type: 'string', enum: ['com_whatsapp', 'sem_whatsapp', 'todos'] } }, ['quais']) },
@@ -274,7 +281,7 @@ const campaignView = (userId, c) => c && ({
 });
 const scheduleView = (userId, s) => ({
   id: s.id, nome: s.name, destino: s.target_name || s.target, horario: s.time, dias: s.days, modo: s.mode, ativo: !!s.active,
-  conteudos: store.scheduleItems(s.id).map((i) => ({ id: i.id, texto: i.text, midia: i.media_id ? media.get(userId, i.media_id)?.name : i.image || undefined, ja_enviado: !!i.used_at })),
+  conteudos: store.scheduleItems(s.id).map((i) => ({ id: i.id, texto: i.text, midia: i.media_id ? media.get(userId, i.media_id)?.name : i.image || undefined, enquete: poll.view(poll.fromJson(i.poll)), ja_enviado: !!i.used_at })),
 });
 
 const chatOut = (c) => ({ id: c.id, marca: c.brand_id, agente: c.engine, modelo: c.model || 'padrão', titulo: c.title, trabalhando: c.running, atualizada: c.updated_at });
@@ -533,7 +540,7 @@ async function callTool(user, name, a = {}) {
     }
     case 'listar_programados':
       return posts.list(uid, { status: a.status || 'pending', batch: a.lote, from: a.de, to: a.ate, net: { whatsapp: 'wa', instagram: 'ig', facebook: 'fb' }[a.rede], limit: 300 })
-        .map((p) => ({ id: p.id, lote: p.batch, quando: p.send_at, destino: p.target_name || p.target, formato: p.format || undefined, texto: p.text, midias: p.media.map((m) => m.name), status: p.status, erro: p.error, link: p.link || undefined }));
+        .map((p) => ({ id: p.id, lote: p.batch, quando: p.send_at, destino: p.target_name || p.target, formato: p.format || undefined, texto: p.text, midias: p.media.map((m) => m.name), enquete: poll.view(p.poll), status: p.status, erro: p.error, link: p.link || undefined }));
     case 'listar_lotes': return posts.batches(uid);
     case 'cancelar_programados': {
       const n = posts.cancel(uid, { ids: (a.ids || []).map(Number), batch: a.lote });
@@ -556,8 +563,8 @@ async function callTool(user, name, a = {}) {
       return out;
     }
     case 'editar_programado': {
-      const p = posts.update(uid, Number(a.id), { texto: a.texto, quando: a.quando, midias: a.midias });
-      return { id: p.id, quando: p.send_at, destino: p.target_name, texto: p.text, midias: p.media.map((m) => m.name) };
+      const p = posts.update(uid, Number(a.id), { texto: a.texto, quando: a.quando, midias: a.midias, enquete: a.enquete });
+      return { id: p.id, quando: p.send_at, destino: p.target_name, texto: p.text, midias: p.media.map((m) => m.name), enquete: poll.view(p.poll) };
     }
     case 'ver_pagina': return social.pageInfo(uid, a.pagina);
     case 'editar_info_pagina': {
@@ -576,7 +583,7 @@ async function callTool(user, name, a = {}) {
       const t = await targetOf(uid, a);
       if (!t.target) throw new Error('Informe "grupo" ou "para"');
       const s = store.saveSchedule(uid, null, { name: a.nome, target: t.target, targetName: t.targetName, time: a.horario, days: parseDays(a.dias) || '0123456', mode: a.modo, active: a.ativo !== false });
-      for (const c of a.conteudos || []) store.addScheduleItem(uid, s.id, { text: c.texto, mediaId: c.midia ? findMedia(uid, c.midia).id : null });
+      for (const c of a.conteudos || []) store.addScheduleItem(uid, s.id, { text: c.texto, mediaId: c.midia ? findMedia(uid, c.midia).id : null, poll: poll.toJson(poll.parsePoll(c.enquete)) });
       return scheduleView(uid, store.getSchedule(uid, s.id));
     }
     case 'editar_recorrente': {
@@ -588,8 +595,9 @@ async function callTool(user, name, a = {}) {
       const s = store.getSchedule(uid, Number(a.id));
       if (!s) throw new Error('Recorrente não encontrado');
       for (const c of a.conteudos || []) {
-        if (!String(c.texto || '').trim() && !c.midia) throw new Error('Cada conteúdo precisa de texto ou mídia');
-        store.addScheduleItem(uid, s.id, { text: c.texto, mediaId: c.midia ? findMedia(uid, c.midia).id : null });
+        const p = poll.parsePoll(c.enquete);
+        if (!String(c.texto || '').trim() && !c.midia && !p) throw new Error('Cada conteúdo precisa de texto, mídia ou enquete');
+        store.addScheduleItem(uid, s.id, { text: c.texto, mediaId: c.midia ? findMedia(uid, c.midia).id : null, poll: poll.toJson(p) });
       }
       return scheduleView(uid, store.getSchedule(uid, s.id));
     }
@@ -651,7 +659,7 @@ async function callTool(user, name, a = {}) {
       return { voltaram: store.resetItems(uid, Number(a.id), ids, !!a.todos) };
     }
     case 'enviar_da_campanha_agora': return { item: await engine.sendItemNow(uid, Number(a.item)) };
-    case 'editar_conteudo_recorrente': return store.updateScheduleItem(uid, Number(a.conteudo), { text: a.texto, used: a.ja_usado });
+    case 'editar_conteudo_recorrente': return store.updateScheduleItem(uid, Number(a.conteudo), { text: a.texto, used: a.ja_usado, poll: a.enquete === undefined ? undefined : poll.toJson(poll.parsePoll(a.enquete)) });
     case 'apagar_conteudo_recorrente': return { apagado: !!store.deleteScheduleItem(uid, Number(a.conteudo)) };
     case 'parar_verificacao': return checker.stop(uid);
     case 'limpar_verificacao': {

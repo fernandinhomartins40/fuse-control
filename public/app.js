@@ -1032,7 +1032,7 @@ function renderContents() {
     const isNext = s.mode === 'fixed' ? idx === 0 : !i.used_at && !nextMarked && (nextMarked = true);
     return `<li class="${i.used_at && s.mode !== 'fixed' ? 'used' : ''}">
       ${i.imageUrl ? `<img class="thumb" src="${esc(i.imageUrl)}" alt="">` : ''}
-      <div class="c-body"><p>${esc(i.text || '(só imagem)')}</p>
+      <div class="c-body"><p>${esc(i.text || (i.poll ? '' : '(só imagem)'))}</p>${i.poll ? pollBubble(i.poll) : ''}
         <small>${isNext ? '<b class="next-tag">Próximo</b>' : ''}${i.used_at && s.mode !== 'fixed' ? 'Já enviado' : ''}</small></div>
       <div class="c-actions"><button class="quiet" data-edit-content="${i.id}">Editar</button><button class="quiet danger" data-del-content="${i.id}">Apagar</button></div>
     </li>`;
@@ -1137,6 +1137,15 @@ function mediaBubble(m, meta) {
   return `<div class="wa-msg wa-doc"><span class="doc-ico" aria-hidden="true">${esc((m.name.split('.').pop() || 'doc').toUpperCase())}</span><span><b>${esc(m.name)}</b><small>${fmtSize(m.size)}</small></span>${meta}</div>`;
 }
 const NET = { ig: 'Instagram', fb: 'Facebook' };
+// Enquete do WhatsApp como aparece na conversa: pergunta, alternativas e, no quiz, a certa marcada.
+function pollBubble(poll, meta = '') {
+  if (typeof poll === 'string') { try { poll = JSON.parse(poll); } catch { return ''; } }
+  if (!poll) return '';
+  const quiz = poll.correct !== null && poll.correct !== undefined;
+  const hint = quiz ? 'Quiz: uma resposta' : poll.selectable === 1 ? 'Escolha uma opção' : 'Escolha uma ou mais opções';
+  return `<div class="wa-msg wa-poll"><b class="wa-poll-q">${esc(poll.name)}</b><small class="wa-poll-hint"><i class="fa-solid ${quiz ? 'fa-circle-question' : 'fa-square-poll-horizontal'}" aria-hidden="true"></i> ${hint}</small>
+    <ul>${poll.options.map((o, i) => `<li class="${quiz && i === poll.correct ? 'right' : ''}"><span class="dot" aria-hidden="true"></span>${esc(o)}${quiz && i === poll.correct ? ' <i class="fa-solid fa-check" aria-label="resposta certa"></i>' : ''}</li>`).join('')}</ul>${meta}</div>`;
+}
 function postCard(p) {
   const net = NET[String(p.target || '').split(':')[0]];
   if (net) return socialCard(p, net);
@@ -1150,7 +1159,7 @@ function postCard(p) {
   const bubbles = [];
   if (text.trim()) bubbles.push(`<div class="wa-msg"><span class="wa-text">${esc(text)}</span>${meta}</div>`);
   const media = p.media.map((m) => mediaBubble(m, meta));
-  const chat = p.media_first ? [...media, ...bubbles] : [...bubbles, ...media];
+  const chat = [...(p.media_first ? [...media, ...bubbles] : [...bubbles, ...media]), ...(p.poll ? [pollBubble(p.poll, meta)] : [])];
   return `<article class="post-card ${p.status}">
     <header>
       <b class="post-time">${esc(time)}</b>

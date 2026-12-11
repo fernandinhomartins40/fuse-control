@@ -31,7 +31,9 @@ async function call(app, method, path, body, timeout = 15_000) {
     throw fail(`sem resposta (${e.cause?.code || e.name})`, 0);
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw fail(data.error || `HTTP ${res.status}`, res.status);
+  // Alguns apps mandam o motivo em message/details (ex.: erro de validação do VeloMail).
+  const why = data.details?.map?.((d) => d.message).join('; ') || (/^(Error|Validation Error)$/.test(data.error) && data.message) || data.error;
+  if (!res.ok) throw fail(why || `HTTP ${res.status}`, res.status);
   return data;
 }
 

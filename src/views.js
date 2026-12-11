@@ -29,7 +29,7 @@ ${refresh ? '<meta http-equiv="refresh" content="60">' : ''}<title>${esc(title)}
 
 // Menu único do painel. Cada área nova acrescenta seu item aqui.
 const NAV = [
-  ['/', 'Visão geral', 'house'], ['/usuarios', 'Usuários', 'users'], ['/campanhas/', 'Campanhas', 'megaphone'], ['/metricas', 'Métricas', 'chart-no-axes-column'],
+  ['/', 'Visão geral', 'house'], ['/usuarios', 'Usuários', 'users'], ['/campanhas/', 'Campanhas', 'megaphone'], ['/fusai', 'Fusai e IAs', 'bot'], ['/metricas', 'Métricas', 'chart-no-axes-column'],
   ['/financeiro', 'Financeiro', 'wallet'], ['/dominios', 'Domínios', 'globe'], ['/esteira', 'Esteira', 'square-kanban'], ['/auditoria', 'Auditoria', 'scroll-text'], ['/chaves', 'Chaves', 'key-round'],
 ];
 const BRAND = '<img src="/static/emblema.webp" alt="" width="26" height="32">Fuse Control';
@@ -38,7 +38,7 @@ function header(active = '/', group = 'startups') {
   const base = prefix(group);
   // Campanhas só usa públicos de startups; Auditoria é uma tela só, com filtro de grupo; Chaves é uma só.
   const link = (href) => (href === '/campanhas/' ? href : href === '/auditoria' ? `/auditoria?grupo=${group}` : href === '/' ? base || '/' : base + href);
-  const nav = NAV.filter(([href]) => group === 'startups' || !['/campanhas/', '/chaves'].includes(href))
+  const nav = NAV.filter(([href]) => group === 'startups' || !['/campanhas/', '/fusai', '/chaves'].includes(href))
     .map(([href, label, ico]) => `<a href="${link(href)}"${href === active ? ' aria-current="page"' : ''}>${icon(ico)}${label}</a>`).join('');
   const panel = (g, href, label) => `<a href="${href}"${g === group ? ' aria-current="true"' : ''}>${label}</a>`;
   return `<header class="side"><a class="brand" href="${base || '/'}">${BRAND}</a>
@@ -104,7 +104,7 @@ function appHealth(app, state) {
 
 // Alertas: o texto vem do monitor; aqui ganham ícone, explicação em português e o botão que resolve.
 const CAUSES = { ENOTFOUND: 'o endereço não existe', ECONNREFUSED: 'o servidor recusou a conexão', TimeoutError: 'demorou demais para responder', ETIMEDOUT: 'demorou demais para responder' };
-const ALERT_ICON = { site: 'globe', reg: 'calendar-clock', ssl: 'shield-check', deploy: 'rocket', ctr: 'container', disk: 'server', mem: 'server', agent: 'server' };
+const ALERT_ICON = { site: 'globe', reg: 'calendar-clock', ssl: 'shield-check', deploy: 'rocket', ctr: 'container', ai: 'bot', disk: 'server', mem: 'server', agent: 'server' };
 function alertItem(a, state) {
   const [kind, ...rest] = a.key.split(':');
   const value = rest.join(':');
@@ -115,7 +115,7 @@ function alertItem(a, state) {
   const button = (href, label) => `<a class="btn ghost small" href="${esc(href)}" target="_blank" rel="noopener">${label}${icon('external-link')}</a>`;
   const action = kind === 'reg' ? button('https://hpanel.hostinger.com/domains', /não está registrado/.test(a.msg) ? 'Registrar domínio' : 'Renovar domínio')
     : kind === 'site' ? button(`https://${value}`, 'Abrir site')
-      : kind === 'deploy' && state.deploys[value] ? button(state.deploys[value].url, 'Ver no GitHub') : '';
+      : kind === 'ai' ? '<a class="btn ghost small" href="/fusai">Ver créditos</a>' : kind === 'deploy' && state.deploys[value] ? button(state.deploys[value].url, 'Ver no GitHub') : '';
   return `<li><span class="sign ${a.level}">${icon(ALERT_ICON[kind] || 'triangle-alert')}</span>
 <div><b>${app ? `<a class="name" href="/apps/${esc(app.id)}">${esc(app.name)}</a>` : kind === 'reg' ? `<a class="name" href="/dominios">${esc(value)}</a>` : 'Servidores'}</b>${esc(text)} <small>(visto há ${ago(Math.max(0, state.now - a.opened_at))})</small></div>${action}</li>`;
 }

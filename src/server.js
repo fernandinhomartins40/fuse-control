@@ -9,6 +9,7 @@ const monitor = require('./monitor');
 const views = require('./views');
 const applogo = require('./applogo');
 const domains = require('./domains');
+const ai = require('./ai');
 
 require('./secrets').load(db);
 
@@ -150,6 +151,7 @@ function loadState() {
     icons: new Set(db.prepare('SELECT app_id FROM icons').all().map((r) => r.app_id)),
     isCatalogued: (name, vps) => monitor.isCatalogued(name, vps, apps),
     domains: domains.all(db, apps),
+    ai: ai.problems(db),
     openAlerts: db.prepare("SELECT * FROM alerts WHERE closed_at IS NULL ORDER BY level = 'critical' DESC, opened_at").all(),
     closedAlerts: db.prepare('SELECT * FROM alerts WHERE closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT 200').all(),
   };
@@ -165,6 +167,7 @@ require('./routes/financeiro')(app, ctx);
 require('./routes/esteira')(app, ctx);
 require('./routes/dominios')(app, ctx);
 require('./routes/chaves')(app, ctx);
+require('./routes/fusai')(app, ctx);
 require('./routes/campanhas')(app, ctx);
 require('./routes/mcp')(app, ctx);
 
@@ -202,6 +205,7 @@ app.listen(PORT, () => {
     await domains.resolveIps(db);
     await monitor.checkRegistrations(db, domains.all(db, apps).map((d) => d.name));
   });
+  every(15 * 60_000, () => ai.refresh(db, apps.find((a) => a.id === 'fusai')));
   every(24 * 60 * 60_000, () => applogo.refresh(db, apps));
   every(60_000, evaluate);
 });

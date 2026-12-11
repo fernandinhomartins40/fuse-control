@@ -20,8 +20,8 @@ function registrable(host) {
 
 // Função pura: estado atual -> lista de problemas. Cada problema tem uma chave estável,
 // usada para abrir e fechar o alerta correspondente.
-function computeProblems({ reports, checks, deploys, registrations = {}, apps, vpsList, now, domains = [] }) {
-  const out = [];
+function computeProblems({ reports, checks, deploys, registrations = {}, apps, vpsList, now, domains = [], ai = [] }) {
+  const out = [...ai]; // os créditos das IAs já vêm avaliados (src/ai.js)
   const add = (key, level, msg) => out.push({ key, level, msg });
 
   for (const vps of vpsList) {

@@ -69,6 +69,18 @@ db.exec(`
     value BLOB NOT NULL,
     at INTEGER NOT NULL
   );
+  -- créditos das IAs da Fusai: última leitura, e o que o usuário informou
+  CREATE TABLE IF NOT EXISTS ai_credits (
+    provider_id TEXT PRIMARY KEY,
+    at INTEGER NOT NULL,
+    json TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS ai_manual (
+    provider_id TEXT PRIMARY KEY,
+    amount REAL,                    -- saldo em dólar no momento 'at'
+    at INTEGER NOT NULL,
+    low REAL                        -- avisar abaixo deste valor
+  );
   CREATE TABLE IF NOT EXISTS alerts (
     key TEXT NOT NULL,
     level TEXT NOT NULL,

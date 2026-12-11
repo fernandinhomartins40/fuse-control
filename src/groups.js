@@ -16,6 +16,7 @@ function ownsAlert(app, key) {
   if (kind === 'site' || kind === 'ssl') return app.domains.includes(value);
   if (kind === 'reg') return app.domains.some((d) => registrable(d) === value);
   if (kind === 'deploy') return app.repo === value;
+  if (kind === 'ai') return app.id === 'fusai';
   return false;
 }
 

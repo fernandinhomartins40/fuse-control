@@ -8,7 +8,7 @@ const keyOf = (app) => process.env[keyEnv(app)] || '';
 const sign = (key, ts, method, pathWithQuery, rawBody) =>
   crypto.createHmac('sha256', key).update(`${ts}\n${method}\n${pathWithQuery}\n${rawBody}`).digest('hex');
 
-async function call(app, method, path, body) {
+async function call(app, method, path, body, timeout = 15_000) {
   const key = keyOf(app);
   const fail = (msg, status) => Object.assign(new Error(msg), { status, appId: app.id });
   if (!app.connector || !key) throw fail('app sem conector configurado', 0);
@@ -25,7 +25,7 @@ async function call(app, method, path, body) {
         ...(rawBody ? { 'Content-Type': 'application/json' } : {}),
       },
       body: rawBody || undefined,
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(timeout),
     });
   } catch (e) {
     throw fail(`sem resposta (${e.cause?.code || e.name})`, 0);

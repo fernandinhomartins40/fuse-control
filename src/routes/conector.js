@@ -15,6 +15,9 @@ const STATUS = { active: ['ok', 'Ativo'], pending: ['warning', 'Aguardando'], bl
 const AUDIT_LABEL = {
   'user.approve': 'Aprovou usuário', 'user.block': 'Bloqueou usuário', 'user.unblock': 'Desbloqueou usuário', 'user.set_plan': 'Trocou plano', 'user.reset_access': 'Resetou acesso',
   'dominio.adicionar': 'Adicionou domínio', 'dominio.editar': 'Editou domínio', 'dominio.remover': 'Removeu domínio', 'chave.salvar': 'Salvou chave', 'chave.remover': 'Removeu chave',
+  'fusai.ia.chave': 'Fusai: ligou chave de IA', 'fusai.ia.saldo': 'Fusai: informou saldo de IA', 'fusai.ia.ligar': 'Fusai: ligou IA', 'fusai.ia.desligar': 'Fusai: desligou IA', 'fusai.modelo.criar': 'Fusai: criou modelo', 'fusai.modelo.editar': 'Fusai: editou modelo', 'fusai.modelo.excluir': 'Fusai: excluiu modelo',
+  'fusai.cliente.credito': 'Fusai: lançou crédito', 'fusai.cliente.suspender': 'Fusai: suspendeu cliente', 'fusai.cliente.reativar': 'Fusai: reativou cliente', 'fusai.cliente.preco': 'Fusai: mudou preço do cliente', 'fusai.cliente.cancelar_chave': 'Fusai: cancelou chave', 'fusai.pagamento.devolver': 'Fusai: devolveu pagamento',
+  'fusai.ajustes': 'Fusai: mudou ajustes', 'fusai.pacote.criar': 'Fusai: criou pacote', 'fusai.pacote.editar': 'Fusai: editou pacote', 'fusai.pacote.excluir': 'Fusai: excluiu pacote',
   'custo.criar': 'Criou custo', 'custo.editar': 'Editou custo', 'custo.remover': 'Removeu custo', 'esteira.atualizar': 'Atualizou a esteira', 'esteira.importar_github': 'Importou do GitHub',
 };
 const brl = (cents) => (Number(cents || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });

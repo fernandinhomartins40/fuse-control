@@ -1,5 +1,5 @@
 [
-  { "id": "fusai", "name": "FusAI", "repo": "fusai", "tipo": "startup", "vps": "A", "domains": ["fusai.com.br"], "containers": ["fuseai-"] },
+  { "id": "fusai", "name": "FusAI", "repo": "fusai", "tipo": "startup", "vps": "A", "domains": ["fusai.com.br"], "containers": ["fuseai-"], "connector": "https://api.fusai.com.br" },
   { "id": "fuse-acesso", "name": "Fuse Acesso", "repo": "fuse-acesso", "tipo": "startup", "vps": "A", "domains": ["acesso.fusai.com.br"], "containers": ["fuse-acesso"], "connector": "https://acesso.fusai.com.br" },
   { "id": "fuseaprova", "name": "Fuse Aprova", "repo": "fuseaprova", "tipo": "startup", "vps": "A", "domains": ["fuseaprova.com.br"], "containers": ["fuseaprova-"], "connector": "https://www.fuseaprova.com.br/api" },
   { "id": "kondify", "name": "Kondify", "repo": "Kondify", "tipo": "startup", "vps": "A", "domains": ["kondify.com.br"], "containers": ["kondify-"], "connector": "https://www.kondify.com.br/api" },

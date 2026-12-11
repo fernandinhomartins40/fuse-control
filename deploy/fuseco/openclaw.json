@@ -1,0 +1,92 @@
+{
+  "gateway": {
+    "mode": "local",
+    "port": 18789,
+    "bind": "lan",
+    "auth": {
+      "mode": "token"
+    },
+    "publicOrigin": "https://fuseco.fuseagencia.com.br"
+  },
+  "agents": {
+    "defaults": {
+      "model": {
+        "primary": "fusai/fuse/auto"
+      }
+    }
+  },
+  "models": {
+    "providers": {
+      "fusai": {
+        "baseUrl": "https://api.fusai.com.br/v1",
+        "apiKey": "${FUSECO_FUSAI_KEY}",
+        "api": "openai-completions",
+        "models": [
+          {
+            "id": "fuse/auto",
+            "name": "Fusai (DeepSeek e outras)"
+          }
+        ]
+      }
+    }
+  },
+  "mcp": {
+    "servers": {
+      "painel": {
+        "url": "http://web:3000/mcp",
+        "transport": "streamable-http",
+        "headers": {
+          "Authorization": "Bearer ${MCP_TOKEN}"
+        },
+        "toolFilter": {
+          "exclude": [
+            "buscar_usuarios",
+            "acao_usuario"
+          ]
+        }
+      }
+    }
+  },
+  "tools": {
+    "profile": "messaging",
+    "deny": [
+      "group:runtime",
+      "group:fs",
+      "group:ui",
+      "group:automation"
+    ]
+  },
+  "talk": {
+    "speechLocale": "pt-BR",
+    "provider": "openai",
+    "providers": {
+      "openai": {
+        "baseUrl": "http://kokoro:8880/v1",
+        "apiKey": "kokoro",
+        "modelId": "kokoro",
+        "voiceId": "pm_alex"
+      }
+    }
+  },
+  "tts": {
+    "provider": "openai",
+    "providers": {
+      "openai": {
+        "baseUrl": "http://kokoro:8880/v1",
+        "apiKey": "kokoro",
+        "model": "kokoro",
+        "speakerVoice": "pm_alex",
+        "responseFormat": "mp3"
+      }
+    }
+  },
+  "plugins": {
+    "entries": {
+      "device-pair": {
+        "config": {
+          "publicUrl": "wss://fuseco.fuseagencia.com.br"
+        }
+      }
+    }
+  }
+}

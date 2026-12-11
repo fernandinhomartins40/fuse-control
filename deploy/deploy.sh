@@ -24,7 +24,15 @@ printf 'AGENT_TOKEN=%s\nSETUP_TOKEN=%s\nGH_TOKEN=%s\nCAMPANHAS_URL=http://campan
 [ -n "${EXTRA_ENV_B64:-}" ] && printf '%s' "$EXTRA_ENV_B64" | base64 -d >> app.env
 # O serviço Campanhas recebe só o segredo do SSO (não os tokens do painel).
 printf 'CAMPANHAS_SSO_SECRET=%s\n' "$CAMPANHAS_SSO_SECRET" > campanhas.env
+# Fuseco (OpenClaw): só as chaves dele.
+grep -E '^(OPENCLAW_GATEWAY_TOKEN|FUSECO_FUSAI_KEY|MCP_TOKEN)=' app.env > fuseco.env || true
 umask 022
+
+# Configuração e personalidade do Fuseco a cada deploy; o resto do estado (aparelhos pareados, conversas) fica.
+mkdir -p /root/fuse-control/fuseco/workspace
+cp fuseco/openclaw.json /root/fuse-control/fuseco/openclaw.json
+cp fuseco/workspace/*.md /root/fuse-control/fuseco/workspace/
+chown -R 1000:1000 /root/fuse-control/fuseco
 
 [ -f images.env ] && cp images.env images.env.previous
 printf 'FUSE_CONTROL_IMAGE=%s\nCAMPANHAS_IMAGE=%s\n' "$FUSE_CONTROL_IMAGE" "$CAMPANHAS_IMAGE" > images.env

@@ -4,11 +4,28 @@
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-/root/fuse-control/deploy}"
+VPS_IP=72.60.10.108
+
+# Sites novos (hoje o do Fuseco): instala, testa e pede o certificado só na primeira vez.
+for HOST in fuseco.fuseagencia.com.br; do
+  CONF=$HOST.conf AVAIL=/etc/nginx/sites-available/$HOST.conf
+  [ -f "$AVAIL" ] && continue
+  ip=$(getent ahostsv4 "$HOST" | awk '{print $1}' | head -1 || true)
+  [ "$ip" = "$VPS_IP" ] || { echo "PENDENTE: $HOST ainda não aponta para $VPS_IP."; continue; }
+  install -m 644 "$APP_DIR/host-nginx/$CONF" "$AVAIL"
+  ln -sf "$AVAIL" "/etc/nginx/sites-enabled/$CONF"
+  nginx -t || { rm -f "/etc/nginx/sites-enabled/$CONF" "$AVAIL"; echo "ERRO: nginx de $HOST inválido."; exit 1; }
+  systemctl reload nginx
+  certbot --nginx --non-interactive --agree-tos --redirect --keep-until-expiring \
+    --register-unsafely-without-email --cert-name "$HOST" -d "$HOST"
+  nginx -t && systemctl reload nginx
+  echo "OK: https://$HOST"
+done
+
 HOST=painel.fuseagencia.com.br
 CONF=$HOST.conf
 AVAIL=/etc/nginx/sites-available/$CONF
 ENABLED=/etc/nginx/sites-enabled/$CONF
-VPS_IP=72.60.10.108
 
 ip=$(getent ahostsv4 "$HOST" | awk '{print $1}' | head -1 || true)
 if [ "$ip" != "$VPS_IP" ]; then

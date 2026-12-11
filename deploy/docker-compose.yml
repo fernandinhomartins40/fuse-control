@@ -50,6 +50,48 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # Fuseco (estilo Jarvis): OpenClaw, que o app do celular chama pela voz em wss://fuseco.fuseagencia.com.br.
+  # Só fala com o painel pelo MCP (http://web:3000/mcp) e com a Fusai; comandos e arquivos do servidor ficam bloqueados.
+  fuseco:
+    image: ghcr.io/openclaw/openclaw:latest
+    container_name: fuse-control-fuseco
+    restart: unless-stopped
+    env_file: fuseco.env
+    environment:
+      HOME: /home/node
+      OPENCLAW_HOME: /home/node
+      OPENCLAW_STATE_DIR: /home/node/.openclaw
+      OPENCLAW_CONFIG_PATH: /home/node/.openclaw/openclaw.json
+      OPENCLAW_WORKSPACE_DIR: /home/node/.openclaw/workspace
+      OPENCLAW_DISABLE_BONJOUR: "1"
+      TZ: America/Sao_Paulo
+    command: ["node", "dist/index.js", "gateway", "--bind", "lan", "--port", "18789"]
+    ports:
+      - "127.0.0.1:18789:18789"
+    volumes:
+      - /root/fuse-control/fuseco:/home/node/.openclaw
+    cap_drop: [NET_RAW, NET_ADMIN]
+    security_opt: ["no-new-privileges:true"]
+    init: true
+    mem_limit: 2g
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Voz do Fuseco: Kokoro (voz pm_alex, português), compatível com a API de voz da OpenAI. Sem porta publicada.
+  kokoro:
+    image: ghcr.io/remsky/kokoro-fastapi-cpu:latest
+    container_name: fuse-control-kokoro
+    restart: unless-stopped
+    mem_limit: 3g
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
 volumes:
   data:
   campanhas-data:

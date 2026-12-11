@@ -76,6 +76,22 @@ async function refresh(db, app) {
   })();
 }
 
+// E-mail (enviado pela Fusai ao dono): uma vez por problema, e de novo só se piorar. Um problema que some só é
+// esquecido depois de 1 dia, para um saldo no limite não gerar e-mail a cada leitura.
+async function notify(db, app, now = Date.now()) {
+  if (!app || !connector.appsWithConnector([app]).length) return;
+  const list = problems(db, now);
+  const sent = Object.fromEntries(db.prepare('SELECT * FROM ai_mailed').all().map((r) => [r.key, r]));
+  const fresh = list.filter((p) => !sent[p.key] || (p.level === 'critical' && sent[p.key].level !== 'critical'));
+  if (fresh.length) await connector.call(app, 'POST', '/notify', { lines: fresh.map((p) => { const t = p.msg.replace('FusAI: ', ''); return `${t[0].toUpperCase()}${t.slice(1)}.`; }) });
+  const open = new Set(list.map((p) => p.key));
+  const up = db.prepare('INSERT INTO ai_mailed (key, level, at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET at = excluded.at, level = excluded.level');
+  db.transaction(() => {
+    for (const p of list) up.run(p.key, sent[p.key]?.level === 'critical' ? 'critical' : p.level, now);
+    for (const r of Object.values(sent)) if (!open.has(r.key) && now - r.at > DAY) db.prepare('DELETE FROM ai_mailed WHERE key = ?').run(r.key);
+  })();
+}
+
 // Preço e contexto de um modelo, pela tabela pública da OpenRouter. Só uma sugestão: null se não achar.
 let catalog = { at: 0, list: [] };
 async function suggest(model) {
@@ -95,4 +111,4 @@ async function suggest(model) {
   };
 }
 
-module.exports = { PRESETS, assess, all, problems, refresh, suggest, usd };
+module.exports = { PRESETS, assess, all, problems, refresh, notify, suggest, usd };

@@ -5,43 +5,91 @@
   --paper: #f3f4fb; --ink: #0b1030; --ink-2: #585f85; --line: #e0e3f2;
   --lilac: #4b2bff; --lilac-soft: #ebe8ff; --sun: #8fb4ff; --sun-deep: #4f8cff;
   --display: Sora, system-ui, sans-serif; --body: Figtree, system-ui, sans-serif;
-  --r-lg: 16px; --side: 248px;
+  --r-lg: 16px; --side: 96px; --barra: 62px; --rodape: 0px;
 }
 body { font-size: 15px; }
 h1, h2, h3 { letter-spacing: -.02em; }
+.view-head { margin: 14px 0 18px; }
 .view-head h1 { font-size: 28px; }
 .primary { background: var(--lilac); border-radius: 11px; }
 .primary:hover:not(:disabled) { background: #3a1fd8; }
 .soft, .btn.soft { border-radius: 11px; }
+.card, .today-hero { border-radius: 18px; }
 
-/* Barra de seções no topo (o menu lateral é o do painel, injetado pelo proxy em #menu-painel) */
-.sidebar { position: sticky; inset: 0 auto auto 0; top: 0; width: auto; height: var(--barra); background: #fff; border: 0; border-bottom: 1px solid var(--line); flex-direction: row; align-items: center; padding: 0 36px; z-index: 15; }
-:root { --barra: 60px; }
-.side-top { display: none; padding: 0; }
+/* Barra de seções no topo (as áreas do painel ficam no trilho injetado pelo proxy em #menu-painel) */
+.sidebar { position: sticky; inset: 0 auto auto 0; top: 0; width: auto; height: var(--barra); background: rgba(255, 255, 255, .92); backdrop-filter: blur(10px); border: 0; border-bottom: 1px solid var(--line); flex-direction: row; align-items: center; padding: 0 36px; z-index: 15; }
+.side-top { display: none; }
 .side-nav { flex: 1; flex-direction: row; align-items: center; gap: 2px; padding: 0; margin: 0 -12px; overflow: visible; min-width: 0; }
-.side-nav a, .nav-group summary { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 7px 11px; border-radius: 10px; color: var(--ink-2); font-weight: 500; white-space: nowrap; cursor: pointer; list-style: none; }
+.side-nav a, .nav-group summary { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 7px 13px; border-radius: 999px; color: var(--ink-2); font-weight: 600; font-size: 14.5px; white-space: nowrap; cursor: pointer; list-style: none; }
 .nav-group summary::-webkit-details-marker { display: none; }
 .nav-group summary::after { content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); }
 .side-nav a:hover, .nav-group summary:hover { background: var(--paper); color: var(--ink); }
-.side-nav a[aria-current="page"], .nav-group:has(a[aria-current="page"]) > summary { background: var(--lilac-soft); color: var(--lilac); font-weight: 600; }
+/* Seção aberta: o mesmo degradê da área Campanhas no trilho */
+.side-nav a[aria-current="page"], .nav-group:has(a[aria-current="page"]) > summary { background: linear-gradient(140deg, #d6249f, #ff5a5f); color: #fff; }
+.side-nav a[aria-current="page"] .brand { color: #fff; background: none; -webkit-background-clip: border-box; background-clip: border-box; }
 .nav-group { position: relative; margin: 0; display: block; }
-.nav-pop { position: absolute; top: calc(100% + 8px); left: 0; min-width: 230px; background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 6px; box-shadow: 0 16px 40px rgba(11, 16, 48, .16); }
+.nav-pop { position: absolute; top: calc(100% + 8px); left: 0; min-width: 230px; background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 6px; box-shadow: 0 16px 40px rgba(11, 16, 48, .16); display: flex; flex-direction: column; gap: 2px; }
+.nav-pop a { border-radius: 10px; }
 .side-nav .status-chip { margin: 0 12px 0 auto; max-width: 210px; min-height: 38px; font-size: 14px; border-width: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
-.main { padding-left: 36px; padding-right: 36px; padding-top: 24px; max-width: 1440px; margin: 0; }
+.main { padding: 24px 36px 72px; max-width: 1560px; margin: 0; }
 .media-detail { top: calc(var(--barra) + 12px); max-height: calc(100dvh - var(--barra) - 24px); }
+.settings-nav, .net-preview { top: calc(var(--barra) + 16px); }
 @media (min-width: 901px) { .sx { height: calc(100dvh - var(--barra)); } }
-@media (max-width: 1240px) and (min-width: 901px) { .sx { grid-template-columns: 272px minmax(0, 1fr) 300px; } .side-nav .status-chip { justify-content: flex-start; } .sidebar { padding: 0 20px; } .side-nav a, .nav-group summary { padding: 7px 7px; font-size: 14px; } .nav-group .brand { display: none; } .nav-pop .brand { display: inline-block; } .side-nav .status-chip { max-width: 130px; } }
+@media (max-width: 1240px) and (min-width: 901px) { .sx { grid-template-columns: 272px minmax(0, 1fr) 300px; } }
 
+/* Abaixo de 1240px as seções não cabem com submenus: viram uma faixa única que rola para o lado (fuse.js abre os grupos). */
+body.secoes-soltas .sidebar { padding: 0; }
+body.secoes-soltas .side-nav { margin: 0; padding: 0 16px; overflow-x: auto; scrollbar-width: none; height: 100%; }
+body.secoes-soltas .side-nav::-webkit-scrollbar { display: none; }
+body.secoes-soltas .nav-group { display: flex; flex: none; }
+body.secoes-soltas .nav-group::details-content { display: contents; }
+body.secoes-soltas .nav-group summary { display: none; }
+body.secoes-soltas .nav-pop { position: static; display: flex; flex-direction: row; gap: 2px; min-width: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+body.secoes-soltas .side-nav a { flex: none; }
+body.secoes-soltas .side-nav .status-chip { order: -1; margin: 0 6px 0 0; flex: none; max-width: 170px; }
+
+/* Início: canais coloridos */
+.channels { grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); }
+.channel { border: 0; padding: 22px; box-shadow: 0 0 0 1px var(--line); }
+.channel::before { height: 6px; }
+.channel.wa { background: linear-gradient(165deg, #dcfae8, #fff 58%); }
+.channel.ig { background: linear-gradient(165deg, #ffe3f1, #fff 58%); }
+.channel.fb { background: linear-gradient(165deg, #e0edff, #fff 58%); }
+.channel:hover { box-shadow: 0 0 0 2px var(--ink); }
+
+/* Barra de progresso: o gráfico das Métricas também usa a classe .bar e a deformava. */
+.bar:has(> span:not(.tip)) { flex: none; height: 8px; min-height: 0; background: #e4e6f5; border-radius: 999px; overflow: hidden; outline: 0; }
+.bar:has(> span:not(.tip)):hover { background: #e4e6f5; }
+.bar > span:not(.tip) { display: block; height: 100%; width: 0; background: var(--lilac); border-radius: inherit; }
+
+@media (max-width: 900px) and (min-width: 561px) { .today-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .today-grid .wide-card { grid-column: 1 / -1; } }
 @media (max-width: 900px) {
-  .sidebar { display: block; height: auto; position: sticky; padding: 8px 16px; }
-  .side-top { display: block; }
-  .menu-btn { width: 100%; justify-content: center; border-radius: 11px; }
-  .side-nav { display: none; }
-  body.menu-open .side-nav { display: flex; flex-direction: column; align-items: stretch; margin: 8px 0 4px; max-height: calc(100dvh - 160px); overflow-y: auto; }
-  .nav-pop { position: static; border: 0; box-shadow: none; padding: 0 0 0 14px; }
-  .side-nav .status-chip { margin: 8px 0 0; max-width: none; justify-content: center; }
-  .main { padding-left: 16px; padding-right: 16px; }
+  .sidebar { display: block; }
+  .side-nav { display: flex; }
+  .main { padding: 18px 16px 72px; }
+  .net-tabs { flex-wrap: nowrap; }
+  /* Ações em lote só aparecem quando há algo marcado */
+  .batch-bar > button:disabled { display: none; }
+  .list-tools select { flex: 1 1 160px; max-width: none; }
 }
-/* O menu do painel vira barra no topo abaixo de 820px; entre 821 e 900 ele ainda é lateral. */
+@media (max-width: 560px) {
+  .view-head h1 { font-size: 24px; }
+  /* Botões do topo numa fila que rola, o principal primeiro */
+  .view-head .head-actions { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -12px; padding: 2px 12px; width: calc(100% + 24px); }
+  .view-head .head-actions::-webkit-scrollbar { display: none; }
+  .head-actions > button, .head-actions > a { flex: none; }
+  .head-actions > .primary { order: -1; }
+  .list-tools input[type=search] { flex-basis: 100%; }
+  .list-tools .tabs { width: 100%; }
+  .card, .today-hero { border-radius: 16px; }
+  .main { padding-left: 12px; padding-right: 12px; }
+}
+/* O trilho do painel vira barra embaixo abaixo de 820px: nada fixo pode ficar escondido atrás dela. */
 @media (min-width: 821px) { body { padding-left: var(--side); } }
-@media (max-width: 820px) { body { padding-left: 0; } }
+@media (max-width: 820px) {
+  :root { --rodape: calc(66px + env(safe-area-inset-bottom)); }
+  body { padding-left: 0; padding-bottom: var(--rodape); }
+  #toast { bottom: calc(var(--rodape) + 14px); }
+  .save-bar { bottom: var(--rodape); }
+  body.studio-mode .main { padding-bottom: var(--rodape); }
+}

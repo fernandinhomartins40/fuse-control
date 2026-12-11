@@ -60,7 +60,7 @@ test('telas: cada painel mostra só o seu grupo; rateio sobre a VPS toda; esteir
       assert.ok(c.includes('Cliente Um') && !c.includes('Startup Um'), `clientes ${p}`);
     }
     assert.match(await get('/clientes/usuarios'), /0 de 1 apps/);
-    assert.ok(!views.overviewPage(stateFor(loadState(), 'clientes')).includes('Startup Um'));
+    assert.ok(!require('../src/dashboard').overviewPage(stateFor(loadState(), 'clientes'), { p: require('../src/pulse').read(db, inGroup(apps, 'clientes')), credits: [], costs: 0, audit: [], analysis: null, campaigns: null }).includes('Startup Um'));
 
     // VPS 100,00 -> 3/4 startups (75,00) e 1/4 cliente (25,00); geral e custo direto só em startups.
     const cost = (html) => html.match(/Custo mensal<\/span><b>R\$\s?([\d.,]+)/)[1];

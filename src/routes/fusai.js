@@ -2,7 +2,6 @@
 const connector = require('../connector');
 const ai = require('../ai');
 
-const TABS = [['', 'IAs e créditos'], ['/modelos', 'Modelos e preços'], ['/clientes', 'Clientes'], ['/pagamentos', 'Pagamentos'], ['/uso', 'Uso'], ['/ajustes', 'Pacotes e ajustes']];
 const LEVEL = { ok: ['ok', 'Tranquilo'], warning: ['warning', 'Comprar logo'], critical: ['critical', 'Precisa de você'], unknown: ['', 'Informe o saldo'] };
 const PAY = { PENDING: ['warning', 'Esperando'], CONFIRMED: ['ok', 'Pago'], RECEIVED: ['ok', 'Pago'], EXPIRED: ['', 'Venceu'], REFUNDED: ['', 'Devolvido'], FAILED: ['critical', 'Falhou'], CANCELED: ['', 'Cancelado'] };
 const USAGE = { SUCCESS: ['ok', 'Certo'], UPSTREAM_ERROR: ['critical', 'Erro da IA'], CLIENT_ERROR: ['warning', 'Erro do cliente'], INSUFFICIENT_FUNDS: ['warning', 'Sem saldo'], RATE_LIMITED: ['warning', 'Limite atingido'] };
@@ -59,9 +58,9 @@ module.exports = (app, ctx) => {
   const render = (res, tab, body, { title = 'Fusai', sub = 'O site é a vitrine. Aqui você administra as IAs, os preços e os clientes.', back = '' } = {}) => {
     const msg = flash ? `<p class="notice ${flash.bad ? 'critical' : 'ok'}" role="${flash.bad ? 'alert' : 'status'}">${esc(flash.text)}</p>` : '';
     flash = null;
-    res.send(views.page('Fusai, Fuse Control', `${views.header('/fusai')}<main>${back}
+    res.send(views.page('Fusai, Fuse Control', `${views.header(`/fusai${tab}`)}<main>${back}
 <div class="head"><div><h1>${title}</h1><p>${sub}</p></div><a class="btn ghost" href="https://fusai.com.br" target="_blank" rel="noopener">${icon('external-link')}Abrir o site</a></div>
-<nav class="chips tabs" aria-label="Fusai">${TABS.map(([p, l]) => `<a class="pill" href="/fusai${p}"${p === tab ? ' aria-current="true"' : ''}>${l}</a>`).join('')}</nav>${msg}${body}</main>`));
+${msg}${body}</main>`));
   };
   const problem = (ico, title, text) => `<div class="card calm"><span class="sign">${icon(ico)}</span><div><h3>${title}</h3><p class="muted">${text}</p></div></div>`;
 

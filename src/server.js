@@ -10,6 +10,10 @@ const views = require('./views');
 const applogo = require('./applogo');
 const domains = require('./domains');
 const ai = require('./ai');
+const pulse = require('./pulse');
+const assistant = require('./assistant');
+const finance = require('./finance');
+const { overviewPage } = require('./dashboard');
 
 require('./secrets').load(db);
 
@@ -31,7 +35,7 @@ app.use((req, res, next) => {
     'X-Frame-Options': 'DENY',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'same-origin',
-    'Content-Security-Policy': "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'",
+    'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'",
   });
   next();
 });
@@ -169,9 +173,23 @@ require('./routes/dominios')(app, ctx);
 require('./routes/chaves')(app, ctx);
 require('./routes/fusai')(app, ctx);
 require('./routes/campanhas')(app, ctx);
+require('./routes/assistente')(app, ctx);
 require('./routes/mcp')(app, ctx);
 
-app.get(groups.both('/'), requireLogin, (req, res) => res.send(views.overviewPage(groups.stateFor(loadState(), groups.groupOfReq(req)))));
+app.get(groups.both('/'), requireLogin, async (req, res) => {
+  const group = groups.groupOfReq(req);
+  const all = loadState();
+  const state = groups.stateFor(all, group);
+  const { perApp, general } = finance.allocateCosts(db.prepare('SELECT * FROM costs').all(), apps, all.reports); // rateio sobre todos os apps da VPS
+  res.send(overviewPage(state, {
+    p: pulse.read(db, state.apps, state.now),
+    credits: ai.all(db, state.now),
+    costs: state.apps.reduce((s, a) => s + perApp[a.id], 0) + (group === 'startups' ? general : 0),
+    analysis: assistant.analysisItems(db, state.now),
+    audit: group === 'startups' ? db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 5').all() : [],
+    campaigns: group === 'startups' ? await pulse.campaigns() : null,
+  }));
+});
 app.get('/apps/:id', requireLogin, (req, res) => {
   const a = apps.find((x) => x.id === req.params.id);
   if (!a) return res.status(404).send('App não encontrado');
@@ -205,7 +223,17 @@ app.listen(PORT, () => {
     await domains.resolveIps(db);
     await monitor.checkRegistrations(db, domains.all(db, apps).map((d) => d.name));
   });
-  every(15 * 60_000, () => ai.refresh(db, apps.find((a) => a.id === 'fusai')));
+  every(15 * 60_000, async () => {
+    const fusai = apps.find((a) => a.id === 'fusai');
+    await ai.refresh(db, fusai).catch((e) => console.error('créditos das IAs:', e.message));
+    await ai.notify(db, fusai);
+  });
+  every(30 * 60_000, () => pulse.collect(db, apps));
+  // Análise automática a cada 6 horas; a conta parte da última, para um reinício do painel não gastar crédito à toa.
+  every(20 * 60_000, () => {
+    const last = assistant.lastAnalysis(db);
+    if (assistant.hasKey() && (!last || Date.now() - last.at > 6 * 3600_000) && db.prepare('SELECT 1 FROM pulse LIMIT 1').get()) return assistant.analyze(db, loadState());
+  });
   every(24 * 60 * 60_000, () => applogo.refresh(db, apps));
   every(60_000, evaluate);
 });

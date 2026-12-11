@@ -18,7 +18,7 @@ const AUDIT_LABEL = {
   'fusai.ia.chave': 'Fusai: ligou chave de IA', 'fusai.ia.saldo': 'Fusai: informou saldo de IA', 'fusai.ia.ligar': 'Fusai: ligou IA', 'fusai.ia.desligar': 'Fusai: desligou IA', 'fusai.modelo.criar': 'Fusai: criou modelo', 'fusai.modelo.editar': 'Fusai: editou modelo', 'fusai.modelo.excluir': 'Fusai: excluiu modelo',
   'fusai.cliente.credito': 'Fusai: lançou crédito', 'fusai.cliente.suspender': 'Fusai: suspendeu cliente', 'fusai.cliente.reativar': 'Fusai: reativou cliente', 'fusai.cliente.preco': 'Fusai: mudou preço do cliente', 'fusai.cliente.cancelar_chave': 'Fusai: cancelou chave', 'fusai.pagamento.devolver': 'Fusai: devolveu pagamento',
   'fusai.ajustes': 'Fusai: mudou ajustes', 'fusai.pacote.criar': 'Fusai: criou pacote', 'fusai.pacote.editar': 'Fusai: editou pacote', 'fusai.pacote.excluir': 'Fusai: excluiu pacote',
-  'custo.criar': 'Criou custo', 'custo.editar': 'Editou custo', 'custo.remover': 'Removeu custo', 'esteira.atualizar': 'Atualizou a esteira', 'esteira.importar_github': 'Importou do GitHub',
+  'custo.criar': 'Criou custo', 'custo.editar': 'Editou custo', 'custo.remover': 'Removeu custo', 'esteira.atualizar': 'Atualizou a esteira', 'esteira.importar_github': 'Importou do GitHub', 'assistente.limpar': 'Apagou a conversa do assistente',
 };
 const brl = (cents) => (Number(cents || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const num = (n) => Number(n || 0).toLocaleString('pt-BR');
@@ -225,3 +225,5 @@ ${pages > 1 ? `<div class="chips">${pageNo > 1 ? `<a class="btn ghost small" hre
 </main>`));
   });
 };
+
+module.exports.AUDIT_LABEL = AUDIT_LABEL;

@@ -75,11 +75,37 @@ db.exec(`
     at INTEGER NOT NULL,
     json TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS ai_mailed (
+    key TEXT PRIMARY KEY,           -- alerta já avisado por e-mail
+    level TEXT NOT NULL,
+    at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS ai_manual (
     provider_id TEXT PRIMARY KEY,
     amount REAL,                    -- saldo em dólar no momento 'at'
     at INTEGER NOT NULL,
     low REAL                        -- avisar abaixo deste valor
+  );
+  -- números dos apps ligados (src/pulse.js): última leitura e evolução por dia
+  CREATE TABLE IF NOT EXISTS pulse (
+    app_id TEXT PRIMARY KEY,
+    at INTEGER NOT NULL,            -- 0 = nunca leu
+    json TEXT NOT NULL,
+    error TEXT
+  );
+  CREATE TABLE IF NOT EXISTS pulse_daily (
+    app_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    signups INTEGER NOT NULL,
+    revenue_cents INTEGER NOT NULL,
+    PRIMARY KEY (app_id, day)
+  );
+  -- conversa e análises do assistente
+  CREATE TABLE IF NOT EXISTS assistant (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at INTEGER NOT NULL,
+    role TEXT NOT NULL,             -- user | assistant | erro | analise
+    text TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS alerts (
     key TEXT NOT NULL,

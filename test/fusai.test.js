@@ -30,7 +30,7 @@ test('crédito das IAs: sem saldo pela API, desconta o gasto do valor informado'
 
 function setup(t, reply) {
   const db = new Database(':memory:');
-  db.exec('CREATE TABLE ai_credits (provider_id TEXT PRIMARY KEY, at INTEGER, json TEXT); CREATE TABLE ai_manual (provider_id TEXT PRIMARY KEY, amount REAL, at INTEGER, low REAL)');
+  db.exec('CREATE TABLE ai_credits (provider_id TEXT PRIMARY KEY, at INTEGER, json TEXT); CREATE TABLE ai_mailed (key TEXT PRIMARY KEY, level TEXT, at INTEGER); CREATE TABLE ai_manual (provider_id TEXT PRIMARY KEY, amount REAL, at INTEGER, low REAL)');
   process.env.FUSE_KEY_FUSAI = 'k'.repeat(40);
   const real = global.fetch;
   t.after(() => { global.fetch = real; delete process.env.FUSE_KEY_FUSAI; });
@@ -55,6 +55,27 @@ test('créditos: guarda a leitura, mantém o último saldo numa falha e vira ale
   assert.deepStrictEqual([alert.key, alert.level], ['ai:p1', 'critical']);
   assert.match(alert.msg, /FusAI: crédito da DeepSeek acabando: US\$ 1,00/);
   assert.ok(ai.problems(db, Date.now() + DAY).some((x) => x.key === 'ai:sem-dados'));
+});
+
+test('e-mail: um por problema, outro só se piorar; falha no envio tenta de novo', async (t) => {
+  let amount = 4, down = true;
+  const { db, calls, fusai } = setup(t, ({ path }) => (path.endsWith('/notify') ? { status: down ? 502 : 200 } : { body: { providers: [ia({ balance: { amount, currency: 'USD' }, spentUsd: { d3: 0, d7: 0, d30: 0 } })] } }));
+  const mails = () => calls.filter((c) => c.path.endsWith('/notify')).length;
+  const round = async () => { await ai.refresh(db, fusai); await ai.notify(db, fusai).catch(() => {}); };
+  await round();
+  assert.strictEqual(mails(), 1);
+  down = false;
+  await round();
+  await round();
+  assert.strictEqual(mails(), 2, 'repetiu só porque o primeiro falhou');
+  amount = 0;
+  await round();
+  assert.strictEqual(mails(), 3, 'acabou: avisa de novo');
+  amount = 4;
+  await round();
+  amount = 0;
+  await round();
+  assert.strictEqual(mails(), 3, 'oscilar não gera mais e-mail');
 });
 
 test('adicionar IA: só liga depois que a própria IA aceita a chave; a chave não aparece na auditoria', async (t) => {

@@ -1,6 +1,7 @@
 // Chaves: o usuário cola aqui as chaves dos serviços externos. O painel testa, guarda criptografado e nunca mostra de volta.
 const secrets = require('../secrets');
 const domains = require('../domains');
+const assistant = require('../assistant');
 const connector = require('../connector');
 
 module.exports = (app, ctx) => {
@@ -36,6 +37,20 @@ module.exports = (app, ctx) => {
       note: 'Com essas permissões, a chave só consegue ler. Ela não altera nada no seu código.',
       test: () => [`https://api.github.com/repos/${owner}/fuse-control/actions/runs?per_page=1`, { Accept: 'application/vnd.github+json', 'User-Agent': 'fuse-control' }],
       after: (token) => monitor.checkDeploys(db, apps, token, owner),
+    },
+    FUSAI_API_KEY: {
+      name: 'Assistente', of: 'do assistente',
+      why: 'Liga a conversa e a análise automática do assistente, usando a IA da sua própria Fusai.',
+      steps: [
+        `Abra ${ext('https://www.fusai.com.br/app/projetos', 'seus projetos na Fusai')} e entre na sua conta.`,
+        'Crie um projeto chamado <b>Fuse Control</b> (ou abra um que já tenha).',
+        'Dentro dele, abra <b>Chaves</b>, crie uma chave secreta e copie o código, que começa com <b>fai_live_</b>.',
+        'Confira se a conta tem crédito: cada conversa gasta alguns centavos.',
+        'Cole no campo abaixo e clique em Testar e salvar.',
+      ],
+      note: 'O assistente só recebe números dos apps, avisos e domínios. Nomes, e-mails e telefones dos seus usuários não são enviados. A análise automática roda até 4 vezes por dia.',
+      test: () => [`${assistant.URL_API}/models`, { Accept: 'application/json' }],
+      after: () => assistant.analyze(db, ctx.loadState()),
     },
   };
   const ERRORS = {

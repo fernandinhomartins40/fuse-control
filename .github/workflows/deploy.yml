@@ -34,6 +34,25 @@ jobs:
       - name: Teste da volta automática do deploy
         run: bash .github/scripts/testes/deploy.test.sh
 
+  # Testes da API do módulo Campanhas (contatos, envio e o acesso pelo SSO do painel).
+  test-campanhas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: services/campanhas
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: services/campanhas/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+
   build:
     needs: test
     runs-on: ubuntu-latest
@@ -68,7 +87,7 @@ jobs:
   # Módulo Campanhas (fork do Zap Fuse em services/campanhas): mesmas 4 etapas do repositório original
   # (base com Chromium do Playwright, node_modules compilado, motor do WhatsApp em Rust e app), com imagens próprias no GHCR.
   build-campanhas:
-    needs: test
+    needs: [test, test-campanhas]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:

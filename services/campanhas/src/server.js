@@ -27,7 +27,6 @@ const arte = require('./arte');
 const BASE_PATH = (process.env.BASE_PATH || '').replace(/\/$/, '');
 const PANEL_URL = (process.env.PANEL_URL || '').replace(/\/$/, '');
 const baseUrl = (req) => `${req.protocol}://${req.get('host')}${BASE_PATH}`;
-outreach.start();
 
 const PORT = Number(process.env.PORT) || 3000;
 const UPLOAD_DIR = path.join(db.DATA_DIR, 'uploads');
@@ -914,11 +913,17 @@ app.post('/api/studio/remove-bg', wrap(async (req, res) => res.json(await arte.r
 
 app.get('/api/history', (req, res) => res.json({ history: db.history(req.user.id) }));
 
-engine.start();
+// Rodando direto (node src/server.js) sobe tudo; importado pelos testes, só entrega o app, sem ciclos nem porta.
+if (require.main === module) {
+  outreach.start();
+  engine.start();
 
-app.listen(PORT, () => {
-  console.log(`Aplicação rodando em http://localhost:${PORT}`);
-});
+  app.listen(PORT, () => {
+    console.log(`Aplicação rodando em http://localhost:${PORT}`);
+  });
 
-process.on('SIGTERM', async () => { await wa.stopAll(); process.exit(0); });
-process.on('SIGINT', async () => { await wa.stopAll(); process.exit(0); });
+  process.on('SIGTERM', async () => { await wa.stopAll(); process.exit(0); });
+  process.on('SIGINT', async () => { await wa.stopAll(); process.exit(0); });
+}
+
+module.exports = app;

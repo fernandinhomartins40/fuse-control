@@ -23,7 +23,7 @@ const CSS_HREF = `/static/painel.css?v=${crypto.createHash('sha256').update(fs.r
 
 function page(title, body, { refresh = false, poll = 0, app = true } = {}) {
   return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-${poll ? `<meta http-equiv="refresh" content="${poll}">` : ''}${refresh ? '<script src="/static/painel.js" defer></script>' : ''}<title>${esc(title)}</title><meta name="robots" content="noindex"><meta name="theme-color" content="#070b1a">
+${poll ? `<meta http-equiv="refresh" content="${poll}">` : ''}${refresh ? '<script src="/static/painel.js" defer></script>' : ''}${app ? '<script src="/static/fuseco.js" defer></script>' : ''}<title>${esc(title)}</title><meta name="robots" content="noindex"><meta name="theme-color" content="#070b1a">
 <link rel="icon" href="/static/favicon-32.png"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png"><link rel="stylesheet" href="${CSS_HREF}"></head><body${app ? ' class="app"' : ''}>${body}</body></html>`;
 }
 
@@ -36,7 +36,7 @@ const AREAS = [
   { id: 'fusai', label: 'Fusai', icon: 'bot', pages: [['/fusai', 'IAs e créditos'], ['/fusai/modelos', 'Modelos e preços'], ['/fusai/clientes', 'Clientes'], ['/fusai/pagamentos', 'Pagamentos'], ['/fusai/uso', 'Uso'], ['/fusai/ajustes', 'Pacotes e ajustes']] },
   { id: 'velomail', label: 'VeloMail', icon: 'mail', pages: [['/velomail', 'Visão geral'], ['/velomail/contas', 'Contas'], ['/velomail/planos', 'Planos'], ['/velomail/usuarios', 'Usuários'], ['/velomail/entregabilidade', 'Entregabilidade'], ['/velomail/auditoria', 'Auditoria'], ['/velomail/startups', 'Minhas startups']] },
   { id: 'estrutura', label: 'Estrutura', icon: 'server', pages: [['/dominios', 'Domínios'], ['/esteira', 'Esteira'], ['/auditoria', 'Auditoria'], ['/chaves', 'Chaves']] },
-  { id: 'assistente', label: 'Assistente', icon: 'sparkles', pages: [['/assistente', 'Assistente']] },
+  { id: 'assistente', label: 'Fuseco', icon: 'sparkles', pages: [['/assistente', 'Fuseco']] },
 ];
 const STARTUPS_ONLY = ['/campanhas/', '/fusai', '/velomail', '/chaves']; // o resto existe nos dois painéis
 const BRAND = '<img src="/static/emblema.webp" alt="" width="26" height="32">Fuse Control';

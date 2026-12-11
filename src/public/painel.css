@@ -252,6 +252,18 @@ details.fold>summary{cursor:pointer;padding:14px 18px;font-weight:600;border-rad
   table.stack tr{padding:12px 16px;border-top:1px solid var(--line)}table.stack td{border:0;padding:3px 0;text-align:left!important}
   table.stack td[data-l]{display:flex;justify-content:space-between;gap:16px}table.stack td[data-l]::before{content:attr(data-l);color:var(--quiet);font-weight:400}
 }
+/* Fuseco: botão da voz e balão do que ele disse */
+.fuseco{position:fixed;z-index:30;right:20px;bottom:20px;display:flex;gap:10px;align-items:center;min-height:48px;padding:6px 16px 6px 6px;border-radius:999px;background:#0b1024;color:#fff;font-size:14px;box-shadow:0 12px 30px -12px rgba(76,29,149,.7)}
+.fuseco:hover{background:#151b3a}
+.fuseco i{width:36px;height:36px;border-radius:50%;background:conic-gradient(from 200deg,#ff4fa3,#7c3aed,#1f7dff,#ff4fa3);opacity:.45}
+.fuseco[data-s=ouvindo] i{opacity:1;animation:fuseco-ar 2.4s ease-in-out infinite}
+.fuseco[data-s=atento] i{opacity:1;box-shadow:0 0 0 5px rgba(233,164,255,.45);animation:fuseco-ar .8s ease-in-out infinite}
+.fuseco[data-s=pensando] i{opacity:1;animation:fuseco-gira 1s linear infinite}
+@keyframes fuseco-ar{50%{transform:scale(.86)}}
+@keyframes fuseco-gira{to{transform:rotate(360deg)}}
+.fuseco-fala{position:fixed;z-index:30;right:20px;bottom:80px;max-width:min(380px,calc(100vw - 40px));margin:0;padding:12px 16px;border-radius:16px 16px 4px 16px;background:#fff;color:var(--ink);border:1px solid var(--line);box-shadow:0 14px 36px -16px rgba(11,16,36,.45);font-size:14.5px;line-height:1.45}
+.proposal{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:12px;border-color:#d9c9ff;background:#f7f3ff}.proposal p{margin:0}
+@media (max-width:820px){.fuseco{bottom:86px;right:12px;padding-right:6px}.fuseco span{display:none}.fuseco-fala{bottom:144px;right:12px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 .tabs{margin-bottom:12px}.tabs a{text-decoration:none;padding:7px 14px}.tabs a:hover{background:#dfe2f5}.tabs a[aria-current]{background:var(--ink);color:#fff}
 td details form{min-width:240px;padding-top:6px}td details summary{cursor:pointer}

@@ -15,6 +15,7 @@ const obj = (properties, required = []) => ({ type: 'object', properties, requir
 
 function buildTools(ctx) {
   const { db, apps, audit, loadState } = ctx;
+  const actor = ctx.actor || ACTOR; // quem aparece na auditoria
   const findApp = (id) => {
     const a = apps.find((x) => x.id === id);
     if (!a) throw new Error(`app "${id}" não existe; use listar_apps`);
@@ -84,13 +85,13 @@ function buildTools(ctx) {
       run: async ({ app_id, user_id, action, reason, plan }) => {
         const a = findApp(app_id);
         if (!reason || reason.trim().length < 3) throw new Error('motivo obrigatório');
-        const body = { action, reason, actor: ACTOR, ...(plan ? { plan } : {}) };
+        const body = { action, reason, actor, ...(plan ? { plan } : {}) };
         try {
           const out = await connector.call(a, 'POST', `/users/${encodeURIComponent(user_id)}/actions`, body);
-          audit({ actor: ACTOR, action: `usuario.${action}`, appId: a.id, target: user_id, reason, detail: { plan, ok: true } });
+          audit({ actor, action: `usuario.${action}`, appId: a.id, target: user_id, reason, detail: { plan, ok: true } });
           return out;
         } catch (e) {
-          audit({ actor: ACTOR, action: `usuario.${action}`, appId: a.id, target: user_id, reason, detail: { plan, erro: e.message } });
+          audit({ actor, action: `usuario.${action}`, appId: a.id, target: user_id, reason, detail: { plan, erro: e.message } });
           throw e;
         }
       },
@@ -139,7 +140,7 @@ function buildTools(ctx) {
         if (!row) throw new Error(`"${repo}" não está na esteira`);
         db.prepare('UPDATE pipeline SET etapa = ?, proxima_acao = COALESCE(?, proxima_acao), atualizado_em = ? WHERE repo = ?')
           .run(etapa, proxima_acao ?? null, Date.now(), repo);
-        audit({ actor: ACTOR, action: 'esteira.mover', target: repo, detail: { de: row.etapa, para: etapa, proxima_acao } });
+        audit({ actor, action: 'esteira.mover', target: repo, detail: { de: row.etapa, para: etapa, proxima_acao } });
         return { ok: true, repo, de: row.etapa, para: etapa };
       },
     },

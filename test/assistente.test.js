@@ -86,3 +86,34 @@ test('análise: lê os itens da lista e some depois de um dia', () => {
   assert.deepStrictEqual(assistant.analysisItems(db, NOW).items, ['Renove **x.com**', 'Olhe o disco']);
   assert.strictEqual(assistant.analysisItems(db, NOW + 2 * DAY), null);
 });
+
+test('Fuseco: lê com ferramentas sozinho e só muda algo depois do "pode"', async (t) => {
+  const Database = require('better-sqlite3');
+  const assistant = require('../src/assistant');
+  const db = new Database(':memory:');
+  db.exec('CREATE TABLE assistant (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, role TEXT, text TEXT)');
+  const ran = [];
+  const tools = {
+    esteira: { description: 'lista', inputSchema: {}, run: () => { ran.push('esteira'); return [{ repo: 'garfeed', etapa: 'beta' }]; } },
+    mover_esteira: { description: 'move', inputSchema: {}, run: (a) => { ran.push('mover'); return { repo: a.repo, de: 'beta', para: a.etapa }; } },
+    buscar_usuarios: { description: 'pessoal', inputSchema: {}, run: () => { throw new Error('não pode'); } },
+  };
+  const replies = [
+    { tool_calls: [{ id: '1', function: { name: 'esteira', arguments: '{}' } }] },
+    { tool_calls: [{ id: '2', function: { name: 'mover_esteira', arguments: '{"repo":"garfeed","etapa":"producao"}' } }] },
+    { content: 'Vou mover o Garfeed para produção. Posso?' },
+  ];
+  const sent = [];
+  const real = global.fetch;
+  t.after(() => { global.fetch = real; delete process.env.FUSAI_API_KEY; });
+  process.env.FUSAI_API_KEY = 'x';
+  global.fetch = async (url, opts) => { sent.push(JSON.parse(opts.body)); return new Response(JSON.stringify({ choices: [{ message: replies.shift() }] })); };
+  const text = await assistant.converse(db, [{ role: 'user', content: 'manda o garfeed pra produção' }], tools);
+  assert.strictEqual(text, 'Vou mover o Garfeed para produção. Posso?');
+  assert.deepStrictEqual(ran, ['esteira'], 'leu sozinho, ainda não moveu');
+  assert.deepStrictEqual(sent[0].tools.map((x) => x.function.name), ['esteira', 'mover_esteira'], 'ferramenta de dado pessoal nunca vai para a IA');
+  assert.match(assistant.describe(assistant.pending(db)), /Mover garfeed para producao/);
+  assert.match(await assistant.confirm(db, tools), /garfeed foi de beta para producao/);
+  assert.deepStrictEqual(ran, ['esteira', 'mover']);
+  assert.strictEqual(await assistant.confirm(db, tools), null, 'não executa duas vezes');
+});

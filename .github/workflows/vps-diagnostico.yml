@@ -38,6 +38,8 @@ jobs:
           free -m; nproc; df -h / | tail -1
           docker stats --no-stream --format '{{.MemUsage}}' | sort -hr | head -8
           docker exec "$C" sh -c 'for p in /proc/[0-9]*; do k=$(tr "\\0" "\\n" < $p/cmdline 2>/dev/null | sed -n "s/.*wa-motor.\([^/]*\).*/WhatsApp \1/p" | head -1); m=$(awk "/^Pss:/{print \$2}" $p/smaps_rollup 2>/dev/null); n=$(cat $p/comm 2>/dev/null); echo "${k:-$n}|${m:-0}"; done' | awk -F"|" '{s[$1]+=$2} END{for(k in s) if(s[k]>5000) print " ", k, int(s[k]/1024) " MB"}'
+          echo; echo "=== Motor do WhatsApp: teste do QR Code numa sessão descartável (só os nomes dos eventos) ==="
+          docker exec "$C" sh -c 'ps -eo pid,lstart,args 2>/dev/null | grep [z]apfuse-motor; D=$(mktemp -d); (sleep 20) | timeout 40 zapfuse-motor $D/t.db 2>&1 | grep -oE "\"ev\":\"[a-z_]+\"|panicked" ; rm -rf $D'
           echo; echo "=== Versões ==="
           docker exec "$C" node -e "const v=(p)=>JSON.parse(require('fs').readFileSync('node_modules/'+p+'/package.json')).version; console.log('node', process.version, 'playwright', v('playwright'))"
           echo; echo "=== Últimas falhas e envios (sem telefone nem texto) ==="

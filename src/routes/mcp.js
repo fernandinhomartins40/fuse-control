@@ -102,7 +102,7 @@ function buildTools(ctx) {
         const to = new Date(), from = new Date(Date.now() - dias * 86_400_000);
         const list = connected(grupo);
         if (!list.length) return { aviso: 'nenhum app com conector configurado ainda' };
-        return settle(list, async (a) => connector.call(a, 'GET', `/metrics/summary?from=${from.toISOString()}&to=${to.toISOString()}`));
+        return settle(list, async (a) => connector.call(a, 'GET', `/metrics/summary?${new URLSearchParams({ from: from.toISOString(), to: to.toISOString() })}`));
       },
     },
     financeiro: {

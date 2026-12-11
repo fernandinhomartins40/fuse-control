@@ -158,7 +158,7 @@ ${Object.entries(extra || {}).map(([k, v]) => `<p class="kv"><span>${esc(k)}</sp
     const iso = (days) => new Date(Date.now() - days * 86_400_000).toISOString();
     const to = new Date().toISOString();
     const results = await fanOut(group, 'metrics', async (a) => {
-      const [d7, d30] = await Promise.all([7, 30].map((d) => connector.call(a, 'GET', `/metrics/summary?from=${iso(d)}&to=${to}`)));
+      const [d7, d30] = await Promise.all([7, 30].map((d) => connector.call(a, 'GET', `/metrics/summary?${new URLSearchParams({ from: iso(d), to })}`)));
       return { d7, d30 };
     });
     const total = { s7: 0, s30: 0, dau: 0, mau: 0, paying: 0, rev: 0 };

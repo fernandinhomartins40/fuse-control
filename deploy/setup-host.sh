@@ -18,6 +18,24 @@ fi
 
 if [ -f "$AVAIL" ] && grep -q "managed by Certbot" "$AVAIL"; then
   echo "Site já configurado com HTTPS."
+  # Envio de vídeos e fotos no Campanhas: só muda os dois limites, sem tocar no que o certbot escreveu.
+  tmp=$(mktemp)
+  sed -e 's/client_max_body_size 2m;/client_max_body_size 200m;/' -e 's/proxy_read_timeout 30s;/proxy_read_timeout 300s;/' "$AVAIL" > "$tmp"
+  if ! cmp -s "$tmp" "$AVAIL"; then
+    mkdir -p /root/backups-nginx
+    bak="/root/backups-nginx/$CONF.$(date +%s)"
+    cp -p "$AVAIL" "$bak"
+    cat "$tmp" > "$AVAIL"
+    if nginx -t; then
+      systemctl reload nginx
+    else
+      cp -p "$bak" "$AVAIL"
+      rm -f "$tmp"
+      echo "ERRO: configuração inválida; voltei para a anterior."
+      exit 1
+    fi
+  fi
+  rm -f "$tmp"
 else
   install -m 644 "$APP_DIR/host-nginx/$CONF" "$AVAIL"
   ln -sf "$AVAIL" "$ENABLED"

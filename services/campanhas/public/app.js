@@ -188,7 +188,7 @@ function renderNumbers(list) {
   if (html !== numbersHtml) $('conn-extras').innerHTML = numbersHtml = html;
 }
 async function numberAction(slot, acao) {
-  try { renderNumbers((await send(`/api/numeros/${slot}/${acao}`, 'POST')).numbers); } catch (err) { toast(err.message, true); }
+  try { renderNumbers((await send(`api/numeros/${slot}/${acao}`, 'POST')).numbers); } catch (err) { toast(err.message, true); }
   refreshStatus();
 }
 $('conn-extras').addEventListener('click', async (e) => {
@@ -1728,7 +1728,7 @@ $('form-social-company').onsubmit = async (e) => {
   if (b) b.disabled = true;
   try {
     const name = $('soc-company').value.trim();
-    const r = await send('/api/social/token', 'POST', { token: $('soc-company-token').value, company: name });
+    const r = await send('api/social/token', 'POST', { token: $('soc-company-token').value, company: name });
     e.target.reset();
     $('social-company-add').open = false;
     toast(`${name}: ${r.pages} Página(s) e ${r.instagram} Instagram sem vencimento`);
@@ -1738,7 +1738,7 @@ $('form-social-company').onsubmit = async (e) => {
 $('social-companies').onclick = async (e) => {
   const b = e.target.closest('[data-company]');
   if (!b || !(await confirmBox('Remover empresa', 'As Páginas e os Instagrams dela saem do ZapFuse, e os posts programados neles não vão sair.', 'Remover'))) return;
-  try { await send(`/api/social/companies/${b.dataset.company}`, 'DELETE'); loadSocial(); } catch (err) { toast(err.message, true); }
+  try { await send(`api/social/companies/${b.dataset.company}`, 'DELETE'); loadSocial(); } catch (err) { toast(err.message, true); }
 };
 $('form-social-token').onsubmit = async (e) => {
   e.preventDefault();

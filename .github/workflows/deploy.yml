@@ -63,12 +63,12 @@ jobs:
       - id: out
         run: echo "image=${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}" >> "$GITHUB_OUTPUT"
 
-  # Módulo Campanhas (fork do Zap Fuse em services/campanhas): mesmas 3 etapas do repositório original
-  # (base com Chromium do Playwright, node_modules compilado e app), com imagens próprias no GHCR.
+  # Módulo Campanhas (fork do Zap Fuse em services/campanhas): mesmas 4 etapas do repositório original
+  # (base com Chromium do Playwright, node_modules compilado, motor do WhatsApp em Rust e app), com imagens próprias no GHCR.
   build-campanhas:
     needs: test
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write
@@ -110,6 +110,17 @@ jobs:
           tags: ${{ steps.image.outputs.name }}-deps:sha-${{ github.sha }}
           cache-from: type=gha,scope=campanhas-deps
           cache-to: type=gha,mode=max,scope=campanhas-deps
+      # Compilar leva uns 15 min; sem mudança em motor/, sai do cache no GHCR.
+      - name: Motor do WhatsApp (Rust)
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ env.CTX }}/motor
+          file: ${{ env.CTX }}/docker/motor.Dockerfile
+          push: true
+          provenance: false
+          tags: ${{ steps.image.outputs.name }}-motor:sha-${{ github.sha }}
+          cache-from: type=registry,ref=${{ steps.image.outputs.name }}-motor:buildcache
+          cache-to: type=registry,ref=${{ steps.image.outputs.name }}-motor:buildcache,mode=max
       - id: build
         name: App
         uses: docker/build-push-action@v6
@@ -124,6 +135,7 @@ jobs:
           build-args: |
             BASE_IMAGE=${{ steps.image.outputs.name }}-base:sha-${{ github.sha }}
             DEPS_IMAGE=${{ steps.image.outputs.name }}-deps:sha-${{ github.sha }}
+            MOTOR_IMAGE=${{ steps.image.outputs.name }}-motor:sha-${{ github.sha }}
       - id: out
         run: echo "image=${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}" >> "$GITHUB_OUTPUT"
 

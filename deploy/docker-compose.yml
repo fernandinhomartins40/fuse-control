@@ -31,19 +31,16 @@ services:
     env_file: campanhas.env
     environment:
       - PORT=3000
-      - HEADLESS=true
       - DATA_DIR=/app/data
       - TZ=America/Sao_Paulo
       - DEFAULT_COUNTRY_CODE=55
       - BASE_PATH=/campanhas
       - PANEL_URL=http://web:3000
       - ALLOW_REGISTRATION=false
-      # Um Chromium por número conectado (~300-400 MB cada).
-      - MAX_BROWSERS=2
       - IDLE_MINUTES=15
     volumes:
       - campanhas-data:/app/data
-    # Chromium precisa de /dev/shm maior que os 64 MB padrão.
+    # O navegador que desenha artes e vídeos precisa de /dev/shm maior que os 64 MB padrão.
     shm_size: "1g"
     mem_limit: 2560m
     stop_grace_period: 30s

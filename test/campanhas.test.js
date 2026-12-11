@@ -120,3 +120,10 @@ test('proxy: exige login, assina SSO, tira cookie e header falso, reescreve redi
     close();
   }
 });
+
+test('tela do Zap Fuse só usa endereços relativos (um "/api" absoluto sairia de /campanhas)', () => {
+  const dir = path.join(__dirname, '../services/campanhas/public');
+  for (const f of fs.readdirSync(dir).filter((n) => /\.(js|html)$/.test(n))) {
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, f), 'utf8'), /["'`(=]\/(api|auth|mcp|vendor)\b/, f);
+  }
+});

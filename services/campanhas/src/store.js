@@ -92,6 +92,9 @@ addColumn('campaigns', 'weight', 'REAL NOT NULL DEFAULT 1'); // Ritmo Inteligent
 addColumn('campaigns', 'max_per_day', 'INTEGER'); // máximo desta campanha por dia (opcional)
 addColumn('schedule_items', 'media_id', 'INTEGER');
 addColumn('schedule_items', 'poll', 'TEXT'); // enquete do conteúdo (JSON, ver poll.js)
+// Opções nativas do WhatsApp (JSON, ver nativo.js): menções, fixar, voz, figurinha, localização, contato, evento...
+addColumn('schedule_items', 'extras', 'TEXT');
+addColumn('campaigns', 'extras', 'TEXT');
 
 // ---- Ajustes do envio automático ----
 const DEFAULTS = {
@@ -302,9 +305,9 @@ const campaignStats = `
 const listCampaigns = (userId) => q(`${campaignStats} WHERE c.user_id = ? ORDER BY c.status = 'done', c.id DESC`).all(userId);
 const getCampaign = (userId, id) => q(`${campaignStats} WHERE c.user_id = ? AND c.id = ?`).get(userId, id);
 
-function createCampaign(userId, { name, text = '', image = null, imageFirst = false, status = 'paused', mediaIds = '' }) {
-  const r = q('INSERT INTO campaigns (user_id, name, text, image, image_first, status, media_ids) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(userId, String(name || 'Nova campanha').trim().slice(0, 80) || 'Nova campanha', String(text || '').slice(0, 4000), image, imageFirst ? 1 : 0, status, cleanMediaIds(userId, mediaIds));
+function createCampaign(userId, { name, text = '', image = null, imageFirst = false, status = 'paused', mediaIds = '', extras = null }) {
+  const r = q('INSERT INTO campaigns (user_id, name, text, image, image_first, status, media_ids, extras) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(userId, String(name || 'Nova campanha').trim().slice(0, 80) || 'Nova campanha', String(text || '').slice(0, 4000), image, imageFirst ? 1 : 0, status, cleanMediaIds(userId, mediaIds), extras);
   return getCampaign(userId, r.lastInsertRowid);
 }
 
@@ -318,9 +321,10 @@ function updateCampaign(userId, id, fields) {
     image_first: fields.imageFirst !== undefined ? (fields.imageFirst ? 1 : 0) : c.image_first,
     status: ['active', 'paused', 'done'].includes(fields.status) ? fields.status : c.status,
     media_ids: fields.mediaIds !== undefined ? cleanMediaIds(userId, fields.mediaIds) : c.media_ids,
+    extras: fields.extras !== undefined ? fields.extras : c.extras,
   };
-  q('UPDATE campaigns SET name = ?, text = ?, image = ?, image_first = ?, status = ?, media_ids = ? WHERE id = ? AND user_id = ?')
-    .run(next.name, next.text, next.image, next.image_first, next.status, next.media_ids, id, userId);
+  q('UPDATE campaigns SET name = ?, text = ?, image = ?, image_first = ?, status = ?, media_ids = ?, extras = ? WHERE id = ? AND user_id = ?')
+    .run(next.name, next.text, next.image, next.image_first, next.status, next.media_ids, next.extras, id, userId);
   return getCampaign(userId, id);
 }
 
@@ -556,20 +560,21 @@ function saveSchedule(userId, id, input) {
 const deleteSchedule = (userId, id) => q('DELETE FROM schedules WHERE id = ? AND user_id = ?').run(id, userId).changes;
 const getScheduleItem = (userId, itemId) => q(`SELECT i.* FROM schedule_items i JOIN schedules s ON s.id = i.schedule_id WHERE i.id = ? AND s.user_id = ?`).get(itemId, userId);
 
-function addScheduleItem(userId, scheduleId, { text, image, mediaId, poll }) {
+function addScheduleItem(userId, scheduleId, { text, image, mediaId, poll, extras }) {
   if (!getSchedule(userId, scheduleId)) throw new Error('Agendamento não encontrado');
   const pos = q('SELECT COALESCE(MAX(position), 0) + 1 AS p FROM schedule_items WHERE schedule_id = ?').get(scheduleId).p;
-  const r = q('INSERT INTO schedule_items (schedule_id, position, text, image, media_id, poll) VALUES (?, ?, ?, ?, ?, ?)').run(scheduleId, pos, String(text || '').slice(0, 4000), image || null, mediaId || null, poll || null);
+  const r = q('INSERT INTO schedule_items (schedule_id, position, text, image, media_id, poll, extras) VALUES (?, ?, ?, ?, ?, ?, ?)').run(scheduleId, pos, String(text || '').slice(0, 4000), image || null, mediaId || null, poll || null, extras || null);
   return q('SELECT * FROM schedule_items WHERE id = ?').get(r.lastInsertRowid);
 }
 // poll: JSON da enquete; undefined mantém, null tira.
-function updateScheduleItem(userId, itemId, { text, image, used, poll }) {
+function updateScheduleItem(userId, itemId, { text, image, used, poll, extras }) {
   const it = getScheduleItem(userId, itemId);
   if (!it) throw new Error('Conteúdo não encontrado');
-  q('UPDATE schedule_items SET text = ?, image = ?, poll = ?, used_at = ? WHERE id = ?').run(
+  q('UPDATE schedule_items SET text = ?, image = ?, poll = ?, extras = ?, used_at = ? WHERE id = ?').run(
     typeof text === 'string' ? text.slice(0, 4000) : it.text,
     image !== undefined ? image : it.image,
     poll !== undefined ? poll : it.poll,
+    extras !== undefined ? extras : it.extras,
     used === undefined ? it.used_at : used ? it.used_at || new Date().toISOString() : null,
     itemId,
   );

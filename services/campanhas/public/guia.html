@@ -37,7 +37,7 @@
     <p class="lead">Tudo o que dá para fazer, sem precisar perguntar para ninguém.</p>
     <nav class="toc" aria-label="Neste guia">
       <a href="#visao">Visão geral</a><a href="#lote">Lote de envios</a><a href="#midia">Mídias</a><a href="#recorrentes">Recorrentes</a>
-      <a href="#redes">Instagram e Facebook</a><a href="#campanhas">Campanhas</a><a href="#verificar">Verificar números</a><a href="#api">API</a><a href="#mcp">IA (MCP)</a>
+      <a href="#nativo">Funções do WhatsApp</a><a href="#redes">Instagram e Facebook</a><a href="#campanhas">Campanhas</a><a href="#verificar">Verificar números</a><a href="#api">API</a><a href="#mcp">IA (MCP)</a>
     </nav>
 
     <h2 id="visao">Visão geral</h2>
@@ -93,6 +93,22 @@
       <li>Documentos: pdf, doc, docx, xls, xlsx, ppt, pptx, txt, zip</li>
     </ul>
     <p>Use nomes simples e únicos, como <code>questao-14.mp4</code>. Se subir outro arquivo com o mesmo nome, o lote usa o mais recente.</p>
+
+    <h2 id="nativo">Funções nativas do WhatsApp</h2>
+    <p>Cada envio (no lote, num recorrente ou pela IA) pode usar recursos do próprio WhatsApp. Basta pôr o campo no envio:</p>
+    <ul>
+      <li><code>"enquete"</code>: enquete ou <b>quiz</b> (com <code>"resposta_certa"</code>, quem vota vê se acertou). Os votos chegam ao painel: resultado, % de acerto e ranking.</li>
+      <li><code>"fixar": "24h"</code> (ou <code>"7d"</code>, <code>"30d"</code>): fixa a mensagem no topo do grupo.</li>
+      <li><code>"mencionar_todos": true</code> ou <code>"mencionar": ["43999998888"]</code>: marca pessoas (avisa até quem silenciou).</li>
+      <li><code>"voz": true</code>: áudio como mensagem de voz. <code>"figurinha": true</code>: imagem como figurinha. <code>"visualizacao_unica": true</code>: foto/vídeo que some depois de visto.</li>
+      <li><code>"localizacao"</code>, <code>"contato"</code> e <code>"evento"</code> (com "Vou / Não vou" e lembrete do WhatsApp).</li>
+      <li><code>"acao_grupo"</code>: abrir ou fechar o grupo, travar os dados, trocar nome/descrição ou ligar mensagens temporárias no horário do envio.</li>
+      <li><code>"rede": "status"</code> publica no Status do WhatsApp; <code>"canal": "Nome"</code> publica num Canal do WhatsApp.</li>
+      <li>O primeiro link do texto ganha o cartão com título e imagem do site (<code>"previa_link": false</code> tira). Antes de cada envio aparece "digitando...".</li>
+    </ul>
+    <pre>{ "quando": "2026-12-15 08:05", "grupo": "Turma", "enquete": { "pergunta": "Qual a certa?", "opcoes": ["A) 30", "B) 32", "C) 36"], "resposta_certa": 2 } }
+{ "quando": "2026-12-15 22:00", "grupo": "Turma", "acao_grupo": { "fechar": true } }</pre>
+    <p>Depois de enviado, a IA pode editar (até 15 minutos), apagar para todos, reagir e fixar. Também cria e administra grupos (nome, descrição, foto, convite, pedidos de entrada e participantes, de 5 em 5).</p>
 
     <h2 id="recorrentes">Recorrentes</h2>
     <p>Para algo que sai sempre no mesmo horário (ex.: todo dia às 8h), crie um <b>recorrente</b> e cadastre a lista de conteúdos. A cada dia sai o próximo da lista. Também pode ser "sempre a mesma mensagem" ou "recomeça quando acabar". Para muitos conteúdos de uma vez, separe cada um com uma linha só com <code>---</code>.</p>

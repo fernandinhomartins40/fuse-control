@@ -25,7 +25,19 @@ use whatsapp_rust::{ProfilePictureRequest, ProfilePictureTarget, ProfilePictureT
 
 use whatsapp_rust_tokio_transport::{BoxedStream, StreamDialer, TokioTransportError, TokioWebSocketTransportFactory};
 
+mod extra;
+
 type Res<T> = Result<T, String>;
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+fn unhex(s: &str) -> Res<Vec<u8>> {
+    if s.len() % 2 != 0 {
+        return Err("hex inválido".into());
+    }
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(text_err)).collect()
+}
 
 // Avisos da biblioteca na saída de erros, sem números longos (os logs do servidor podem ser públicos). Só liga com MOTOR_LOG (ex.: debug).
 struct Log;
@@ -159,6 +171,23 @@ fn kind_and_text(m: &wa::Message) -> Option<(&'static str, String)> {
 
 async fn on_message(client: &Client, info: &MessageInfo, message: &wa::Message) {
     let src = &info.source;
+    // Voto em enquete: vai cifrado para o servidor, que guarda a chave da enquete e pede para abrir (op "vote_decrypt").
+    if let Some(u) = message.get_base_message().poll_update_message.as_option()
+        && let (Some(key), Some(vote)) = (u.poll_creation_message_key.as_option(), u.vote.as_option())
+    {
+        let voter = if src.is_from_me { client.pn().map(|j| Jid::pn(user(&j))) } else { Some(src.sender.clone()) };
+        let phone = match (&voter, src.sender_alt.as_ref().filter(|a| a.is_pn())) {
+            (_, Some(a)) => Some(user(a)),
+            (Some(v), None) => phone_of(client, v).await,
+            _ => None,
+        };
+        out(json!({
+            "ev": "voto", "chat": src.chat.to_string(), "poll": key.id, "voter": voter.map(|v| v.to_string()), "phone": phone,
+            "name": (!info.push_name.is_empty()).then(|| info.push_name.to_string()),
+            "payload": hex(vote.enc_payload.as_deref().unwrap_or_default()), "iv": hex(vote.enc_iv.as_deref().unwrap_or_default()),
+        }));
+        return;
+    }
     let name = (!src.is_from_me && !info.push_name.is_empty()).then(|| info.push_name.to_string());
     let person = src.chat.is_pn() || src.chat.is_lid();
     // Quem é a outra pessoa: em conversa individual, o contato; em grupo, quem escreveu.
@@ -272,6 +301,59 @@ fn thumb(img: &DynamicImage) -> Option<Vec<u8>> {
     jpeg(&img.thumbnail(100, 100), 60).ok()
 }
 
+// Texto, com prévia de link quando o servidor manda título/descrição/imagem do site.
+async fn text_message(client: &Client, text: &str, preview: &Value) -> wa::Message {
+    if !preview.is_object() {
+        return wa::Message::text(text);
+    }
+    let mut x = wa::message::ExtendedTextMessage::default();
+    x.text = Some(text.to_owned());
+    x.matched_text = preview["url"].as_str().map(str::to_owned);
+    x.title = preview["title"].as_str().map(str::to_owned);
+    x.description = preview["description"].as_str().map(str::to_owned);
+    if let Some(p) = preview["image"].as_str()
+        && let Ok(bytes) = tokio::fs::read(p).await
+        && let Ok(img) = image::load_from_memory(&bytes)
+    {
+        x.jpeg_thumbnail = thumb(&img);
+    }
+    let _ = client;
+    let mut m = wa::Message::default();
+    m.extended_text_message = whatsapp_rust::waproto::protobuf::MessageField::some(x);
+    m
+}
+
+// Menções (aparecem em azul e avisam a pessoa) e visualização única.
+fn mark(m: &mut wa::Message, req: &Value) {
+    let mentions: Vec<String> = req["mentions"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+    if !mentions.is_empty() {
+        if let Some(text) = m.conversation.take() {
+            let mut x = wa::message::ExtendedTextMessage::default();
+            x.text = Some(text);
+            m.extended_text_message = whatsapp_rust::waproto::protobuf::MessageField::some(x);
+        }
+        let ci = || {
+            let mut c = wa::ContextInfo::default();
+            c.mentioned_jid = mentions.clone();
+            whatsapp_rust::waproto::protobuf::MessageField::some(c)
+        };
+        if let Some(x) = m.extended_text_message.as_option_mut() {
+            x.context_info = ci();
+        } else if let Some(x) = m.image_message.as_option_mut() {
+            x.context_info = ci();
+        } else if let Some(x) = m.video_message.as_option_mut() {
+            x.context_info = ci();
+        }
+    }
+    if req["view_once"].as_bool() == Some(true) {
+        if let Some(x) = m.image_message.as_option_mut() {
+            x.view_once = Some(true);
+        } else if let Some(x) = m.video_message.as_option_mut() {
+            x.view_once = Some(true);
+        }
+    }
+}
+
 // Monta a mensagem de um arquivo. O que o celular não abre direto (vídeo que não é MP4, áudio WAV...) vai como documento.
 async fn file_message(client: &Client, step: &Value) -> Res<wa::Message> {
     let get = |k: &str| step[k].as_str().unwrap_or("").to_owned();
@@ -319,8 +401,41 @@ async fn file_message(client: &Client, step: &Value) -> Res<wa::Message> {
         "audio/ogg" => Some("audio/ogg; codecs=opus"),
         _ => None,
     };
+    if kind == "sticker" {
+        // Figurinha: a imagem vira WEBP 512x512 com fundo transparente.
+        let webp = tokio::task::spawn_blocking(move || -> Res<Vec<u8>> {
+            let img = image::load_from_memory(&bytes).map_err(text_err)?.resize(512, 512, image::imageops::FilterType::Lanczos3).to_rgba8();
+            let mut canvas = image::RgbaImage::new(512, 512);
+            image::imageops::overlay(&mut canvas, &img, ((512 - img.width()) / 2) as i64, ((512 - img.height()) / 2) as i64);
+            let mut buf = Cursor::new(Vec::new());
+            image::codecs::webp::WebPEncoder::new_lossless(&mut buf)
+                .encode(canvas.as_raw(), 512, 512, image::ExtendedColorType::Rgba8)
+                .map_err(text_err)?;
+            Ok(buf.into_inner())
+        })
+        .await
+        .map_err(text_err)??;
+        let up = up(webp, MediaType::Sticker).await?;
+        let mut m = wa::Message::default();
+        let mut x = wa::message::StickerMessage::default();
+        x.url = Some(up.url);
+        x.direct_path = Some(up.direct_path);
+        x.media_key = Some(up.media_key.to_vec());
+        x.file_sha256 = Some(up.file_sha256.to_vec());
+        x.file_enc_sha256 = Some(up.file_enc_sha256.to_vec());
+        x.file_length = Some(up.file_length);
+        x.media_key_timestamp = Some(up.media_key_timestamp);
+        x.mimetype = Some("image/webp".into());
+        x.width = Some(512);
+        x.height = Some(512);
+        m.sticker_message = whatsapp_rust::waproto::protobuf::MessageField::some(x);
+        return Ok(m);
+    }
     if let (true, Some(audio)) = (kind == "audio", audio) {
-        let options = AudioOptions::default().with_mimetype(audio).with_ptt(false);
+        // Mensagem de voz (bolinha do microfone) só em OGG/Opus; o servidor converte antes.
+        let ptt = step["ptt"].as_bool() == Some(true) && audio.starts_with("audio/ogg");
+        let mut options = AudioOptions::default().with_mimetype(audio).with_ptt(ptt);
+        options.duration_seconds = step["seconds"].as_u64().map(|s| s as u32);
         return Ok(audio_message(up(bytes, MediaType::Audio).await?, options));
     }
     let options = DocumentOptions::default().with_mimetype(mime).with_file_name(name.clone()).with_title(name);
@@ -342,6 +457,13 @@ async fn run(client: &Arc<Client>, acks: &Acks, req: &Value) -> Res<Value> {
         "send" => {
             let to = get("to");
             let jid = if to.contains('@') { parse(&to).ok_or("destino inválido")? } else { Jid::pn(to) };
+            // "Digitando..." (ou "gravando áudio...") alguns segundos antes, como uma pessoa.
+            if let Some(ms) = req["typing"].as_u64().filter(|&ms| ms > 0) {
+                let cs = client.chatstate();
+                let _ = if req["ptt"].as_bool() == Some(true) { cs.send_recording(&jid).await } else { cs.send_composing(&jid).await };
+                tokio::time::sleep(Duration::from_millis(ms.min(15000))).await;
+                let _ = cs.send_paused(&jid).await;
+            }
             // Enquete nativa: comum (selectable = quantas pode marcar) ou quiz (correct = índice da certa).
             if req["poll"].is_object() {
                 let p = &req["poll"];
@@ -350,22 +472,50 @@ async fn run(client: &Arc<Client>, acks: &Acks, req: &Value) -> Res<Value> {
                     .as_array()
                     .map(|a| a.iter().filter_map(|o| o.as_str().map(str::to_owned)).collect())
                     .unwrap_or_default();
+                // Canal: enquete aberta (sem cifra e sem quiz).
+                if req["to"].as_str().unwrap_or("").ends_with("@newsletter") {
+                    let sent = client.newsletter().send_poll(&jid, name, &options, p["selectable"].as_u64().unwrap_or(1).min(1) as u32).await.map_err(text_err)?;
+                    return Ok(json!({"id": sent.message_id.to_string()}));
+                }
                 let polls = client.polls();
                 let created = match p["correct"].as_u64() {
                     Some(i) => polls.create_quiz(jid, name, &options, i as usize).await,
                     None => polls.create(jid, name, &options, p["selectable"].as_u64().unwrap_or(1) as u32).await,
                 }
                 .map_err(text_err)?;
-                acks.wait(&created.send_result().message_id.to_string()).await?;
-                return Ok(json!({}));
+                let id = created.send_result().message_id.to_string();
+                acks.wait(&id).await?;
+                return Ok(json!({"id": id, "secret": hex(created.secret().as_bytes()), "creator": created.creator().to_string()}));
             }
-            let message = match req["text"].as_str() {
-                Some(t) => wa::Message::text(t),
-                None => file_message(client, req).await?,
+            let mut message = if req["location"].is_object() {
+                let l = &req["location"];
+                let mut m = wa::Message::default();
+                let mut x = wa::message::LocationMessage::default();
+                x.degrees_latitude = l["lat"].as_f64();
+                x.degrees_longitude = l["lng"].as_f64();
+                x.name = l["name"].as_str().map(str::to_owned);
+                x.address = l["address"].as_str().map(str::to_owned);
+                m.location_message = whatsapp_rust::waproto::protobuf::MessageField::some(x);
+                m
+            } else if req["contact"].is_object() {
+                let c = &req["contact"];
+                let (name, phone) = (c["name"].as_str().unwrap_or(""), c["phone"].as_str().unwrap_or(""));
+                let mut m = wa::Message::default();
+                let mut x = wa::message::ContactMessage::default();
+                x.display_name = Some(name.to_owned());
+                x.vcard = Some(format!("BEGIN:VCARD\nVERSION:3.0\nFN:{name}\nTEL;type=CELL;type=VOICE;waid={phone}:+{phone}\nEND:VCARD"));
+                m.contact_message = whatsapp_rust::waproto::protobuf::MessageField::some(x);
+                m
+            } else if let Some(t) = req["text"].as_str() {
+                text_message(client, t, &req["preview"]).await
+            } else {
+                file_message(client, req).await?
             };
+            mark(&mut message, req);
             let sent = client.send_message(jid, message).await.map_err(text_err)?;
-            acks.wait(&sent.message_id.to_string()).await?;
-            Ok(json!({}))
+            let id = sent.message_id.to_string();
+            acks.wait(&id).await?;
+            Ok(json!({"id": id}))
         }
         "groups" => {
             let list = client.groups().list_participating().await.map_err(text_err)?;
@@ -383,11 +533,22 @@ async fn run(client: &Arc<Client>, acks: &Acks, req: &Value) -> Res<Value> {
             }
             Ok(json!({"name": meta.subject, "phones": phones}))
         }
+        // Abre um voto com a chave da enquete (guardada pelo servidor) e devolve os sha256 das alternativas escolhidas.
+        "vote_decrypt" => {
+            let (payload, iv, secret) = (unhex(&get("payload"))?, unhex(&get("iv"))?, unhex(&get("secret"))?);
+            let (creator, voter) = (parse(&get("creator")).ok_or("criador inválido")?, parse(&get("voter")).ok_or("votante inválido")?);
+            let ct = whatsapp_rust::PollVoteCiphertext { enc_payload: &payload, enc_iv: &iv };
+            let hashes = client.polls().decrypt_vote_raw(ct, &secret, &get("poll"), &creator, &voter).await.map_err(text_err)?;
+            Ok(json!(hashes.iter().map(|h| hex(h)).collect::<Vec<_>>()))
+        }
         "logout" => {
             let _ = client.logout().await;
             Ok(json!({}))
         }
-        op => Err(format!("pedido desconhecido: {op}")),
+        op => match extra::run(client, acks, op, req).await {
+            Some(r) => r,
+            None => Err(format!("pedido desconhecido: {op}")),
+        },
     }
 }
 

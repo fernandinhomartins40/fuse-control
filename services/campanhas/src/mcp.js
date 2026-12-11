@@ -5,6 +5,8 @@ const db = require('./db');
 const wa = require('./whatsapp');
 const posts = require('./posts');
 const poll = require('./poll');
+const nativo = require('./nativo');
+const waClient = (uid) => wa.get(uid);
 const media = require('./media');
 const engine = require('./engine');
 const ritmo = require('./ritmo');
@@ -46,6 +48,19 @@ const arr = (items, description) => ({ type: 'array', items, ...(description && 
 const FILTRO_CONTATOS = obj({ busca: str('Nome ou parte do número'), etiquetas: arr(str(), 'Tem qualquer uma destas'), todas_etiquetas: arr(str(), 'Tem todas estas'), sem_as_etiquetas: arr(str(), 'Não tem nenhuma destas'), sem_etiqueta: bool('Só quem não tem etiqueta'), situacao: { type: 'string', enum: ['sem_nome', 'respondeu', 'saiu', 'sem_whatsapp', 'quente', 'verificado', 'nao_verificado'] }, campanha: int('Só quem está nesta campanha (id)'), status_na_campanha: { type: 'string', enum: ['na_fila', 'enviado', 'falhou', 'respondeu'] }, fora_da_campanha: int('Só quem NÃO está nesta campanha'), criado_de: str('"AAAA-MM-DD"'), criado_ate: str('"AAAA-MM-DD"') });
 const MIDIAS = arr(str(), 'Nomes na biblioteca, "#id" ou links http(s) públicos (são baixados)');
 const DIAS = str('"todos", "seg-sab", "seg-sex", "dias uteis", "fim de semana", lista como "seg,qua,sex" ou dígitos 0-6 (0 = domingo)');
+// Opções nativas do WhatsApp num envio (ver nativo.js e guia_formato).
+const NUM = { type: 'number' };
+const OPCOES = {
+  mencionar_todos: bool('Grupo: marca todos (avisa até quem silenciou). Use pouco.'), mencionar: arr(str(), 'Telefones a marcar'),
+  fixar: { type: 'string', enum: ['24h', '7d', '30d'], description: 'Fixa a mensagem no topo da conversa (no grupo, o número precisa ser admin)' },
+  voz: bool('Áudios vão como mensagem de voz (gravada)'), figurinha: bool('Imagens vão como figurinha'), visualizacao_unica: bool('Foto/vídeo de visualização única'),
+  previa_link: bool('false = sem o cartão do link (padrão: mostra)'),
+  localizacao: obj({ latitude: NUM, longitude: NUM, nome: str(), endereco: str() }, ['latitude', 'longitude']),
+  contato: obj({ nome: str(), telefone: str() }, ['nome', 'telefone']),
+  evento: obj({ nome: str(), descricao: str(), inicio: str('"AAAA-MM-DD HH:MM"'), fim: str('"AAAA-MM-DD HH:MM"'), local: str(), link: str('Link da chamada/aula') }, ['nome']),
+  acao_grupo: obj({ fechar: bool('true = só admins enviam; false = todos'), travar: bool('true = só admins mudam nome/foto/descrição'), nome: str(), descricao: str(), mensagens_temporarias: { type: 'string', enum: ['off', '24h', '7d', '90d'] } }),
+};
+const NULLABLE = Object.fromEntries(Object.entries(OPCOES).map(([k, v]) => [k, { ...v, type: [].concat(v.type || 'string', 'null') }]));
 const ENQUETE = obj({
   pergunta: str('Até 255 caracteres'), opcoes: arr(str(), `Alternativas: de 2 a ${poll.MAX_OPTIONS}, até 100 caracteres cada`),
   varias_respostas: bool('A pessoa pode marcar mais de uma (não vale para quiz)'),
@@ -53,13 +68,14 @@ const ENQUETE = obj({
 }, ['pergunta', 'opcoes']);
 const ENVIO = obj({
   quando: str('"AAAA-MM-DD HH:MM" (Brasília)'), grupo: str('Nome ou id do grupo'), para: str('Telefone com DDD'),
-  rede: str('"instagram" ou "facebook" (post na rede em vez de WhatsApp)'), redes: arr(str(), 'Várias redes de uma vez: ["instagram","facebook"]'),
+  rede: str('"instagram", "facebook" ou "status" (Status do WhatsApp) em vez de grupo/pessoa'), redes: arr(str(), 'Várias redes de uma vez: ["instagram","facebook"]'),
   conta: str('@usuario do Instagram ou nome da Página, se houver mais de uma conectada'), formato: str('"story" (só Instagram); vazio = post/Reels'),
   texto: str('Aceita {periodo} e, para pessoas, {nome}'), midias: MIDIAS, midia_primeiro: bool(),
   enquete: { ...ENQUETE, description: 'Enquete ou quiz nativo do WhatsApp, enviado logo depois do texto e das mídias (só WhatsApp). Pode ir sozinho, sem texto.' },
+  canal: str('Canal do WhatsApp (nome ou id de listar_canais) no lugar de grupo/para'),
+  ...OPCOES,
 }, ['quando']);
-const CONTEUDO = obj({ texto: str(), midia: str('Nome na biblioteca ou "#id" (opcional)'), enquete: { ...ENQUETE, description: 'Enquete ou quiz do WhatsApp, enviado logo depois do texto e da mídia' } });
-const NUM = { type: 'number' };
+const CONTEUDO = obj({ texto: str(), midia: str('Nome na biblioteca ou "#id" (opcional)'), enquete: { ...ENQUETE, description: 'Enquete ou quiz do WhatsApp, enviado logo depois do texto e da mídia' }, ...OPCOES });
 const MUDANCAS = arr(obj({
   camada: str('Nome da camada (campo "nome"); "Fundo" muda o fundo (cor ou src)'), pagina: int('Carrossel: só nesta página (1 = primeira); sem = todas'),
   texto: str(), cor: { description: 'Cor "#RRGGBB" ou degradê' }, fonte: str(), tamanho: NUM, peso: NUM, alinhamento: str('esquerda, centro, direita, justificado'),
@@ -71,6 +87,17 @@ const TOOLS = [
   { name: 'painel', description: 'Estado de hoje: WhatsApp conectado (número), saúde do número, envios de campanha, agendamentos e programados do dia, pausas e últimos eventos.', inputSchema: obj({}) },
   { name: 'historico', description: 'Últimos envios feitos (campanha, programado, recorrente), com situação e erro.', inputSchema: obj({ limite: int('Padrão 50, máx. 300') }) },
   { name: 'listar_grupos', description: 'Grupos do WhatsApp conectado (id, nome, participantes).', inputSchema: obj({}) },
+  // funções nativas do WhatsApp
+  { name: 'listar_canais', description: 'Canais do WhatsApp que este número segue ou administra (id, nome, seguidores, papel). Para publicar: envio com "canal".', inputSchema: obj({}) },
+  { name: 'listar_enquetes', description: 'Enquetes e quizzes enviados, com quantos votaram e a % de acerto.', inputSchema: obj({ grupo: str('Nome ou id do grupo (opcional)'), limite: int() }) },
+  { name: 'resultado_enquete', description: 'Resultado de uma enquete/quiz: votos por alternativa, % de acerto e quem votou em quê.', inputSchema: obj({ programado: int('id do programado que levou a enquete'), enquete: str('ou o id da enquete (listar_enquetes)') }) },
+  { name: 'ranking_quiz', description: 'Quem mais acertou os quizzes de um grupo num período. enviar=true manda o ranking no grupo.', inputSchema: obj({ grupo: str(), de: str('"AAAA-MM-DD"'), ate: str('"AAAA-MM-DD"'), limite: int('Quantos no ranking (padrão 10)'), enviar: bool(), titulo: str('Primeira linha da mensagem') }, ['grupo']) },
+  { name: 'mensagem_enviada', description: 'Age numa mensagem já enviada por um programado: editar o texto (até 15 min depois do envio), apagar para todos, reagir com emoji, fixar ou desafixar.', inputSchema: obj({ programado: int(), acao: { type: 'string', enum: ['editar', 'apagar', 'reagir', 'fixar', 'desafixar'] }, texto: str('Novo texto (editar)'), emoji: str('Reagir; vazio tira a reação'), duracao: { type: 'string', enum: ['24h', '7d', '30d'] }, parte: int('Qual mensagem do envio (1 = primeira; padrão: o texto). apagar sem parte apaga todas') }, ['programado', 'acao']) },
+  { name: 'criar_grupo', description: 'Cria um grupo do WhatsApp com este número como admin.', inputSchema: obj({ nome: str(), telefones: arr(str(), 'Participantes (com DDD)'), descricao: str() }, ['nome']) },
+  { name: 'configurar_grupo', description: 'Muda nome, descrição ou foto e abre/fecha o grupo agora (o número precisa ser admin). Para fazer num horário, agende um envio com acao_grupo.', inputSchema: obj({ grupo: str(), nome: str(), descricao: str(), foto: str('Imagem da biblioteca'), fechar: bool('true = só admins enviam'), travar: bool('true = só admins mudam os dados'), mensagens_temporarias: { type: 'string', enum: ['off', '24h', '7d', '90d'] } }, ['grupo']) },
+  { name: 'convite_grupo', description: 'Link de convite do grupo (novo_link=true cancela o antigo e cria outro).', inputSchema: obj({ grupo: str(), novo_link: bool() }, ['grupo']) },
+  { name: 'pedidos_grupo', description: 'Quem pediu para entrar no grupo (quando a aprovação de entrada está ligada).', inputSchema: obj({ grupo: str() }, ['grupo']) },
+  { name: 'membros_grupo', description: 'Adiciona, remove, promove a admin, rebaixa, aprova ou recusa pedidos de entrada. Vai de 5 em 5 com pausa (adicionar muita gente de uma vez bloqueia o número).', inputSchema: obj({ grupo: str(), acao: { type: 'string', enum: ['adicionar', 'remover', 'promover', 'rebaixar', 'aprovar', 'recusar'] }, telefones: arr(str()) }, ['grupo', 'acao', 'telefones']) },
   { name: 'foto_perfil_pagina', description: 'Troca a foto de perfil de uma Página do Facebook por uma foto da biblioteca (suba antes com subir_midia_*). Quadrada, mínimo 320x320.', inputSchema: obj({ pagina: str('Nome da Página (listar_redes)'), midia: str('Nome na biblioteca ou "#id"') }, ['pagina', 'midia']) },
   { name: 'capa_pagina', description: 'Troca a capa de uma Página do Facebook por uma foto da biblioteca. Tamanho recomendado 1640x624 (mínimo 400x150).', inputSchema: obj({ pagina: str('Nome da Página (listar_redes)'), midia: str('Nome na biblioteca ou "#id"') }, ['pagina', 'midia']) },
   { name: 'ver_pagina', description: 'Informações de uma Página do Facebook: nome, sobre, descrição, site, telefone, curtidas, seguidores, foto e capa.', inputSchema: obj({ pagina: str('Nome da Página (listar_redes)') }, ['pagina']) },
@@ -133,10 +160,10 @@ const TOOLS = [
   { name: 'renomear_midia', description: 'Renomeia uma mídia (mantém a extensão).', inputSchema: obj({ midia: str('Nome ou "#id"'), nome: str() }, ['midia', 'nome']) },
   { name: 'apagar_midia', description: 'Apaga uma mídia que não está em envio programado pendente.', inputSchema: obj({ midia: str('Nome ou "#id"') }, ['midia']) },
   // programados por data
-  { name: 'agendar_lote', description: 'Agenda vários envios com data e hora. Valida tudo antes; se houver erro nada é gravado. simular=true só valida. No WhatsApp, cada envio pode levar uma "enquete" (comum ou quiz com resposta_certa), que sai logo depois do texto.', inputSchema: obj({ lote: str('Nome do lote'), padrao: obj({ grupo: str(), para: str(), rede: str(), redes: arr(str()), conta: str(), formato: str(), midia_primeiro: bool() }), envios: arr(ENVIO), simular: bool() }, ['envios']) },
+  { name: 'agendar_lote', description: 'Agenda vários envios com data e hora. Valida tudo antes; se houver erro nada é gravado. simular=true só valida. No WhatsApp, cada envio pode levar "enquete" (comum ou quiz) e opções nativas: mencionar_todos, fixar, voz, figurinha, visualizacao_unica, localizacao, contato, evento e acao_grupo (abrir/fechar o grupo no horário). rede "status" = Status do WhatsApp; canal = Canal do WhatsApp. Leia guia_formato.', inputSchema: obj({ lote: str('Nome do lote'), padrao: obj({ grupo: str(), para: str(), rede: str(), redes: arr(str()), conta: str(), formato: str(), midia_primeiro: bool() }), envios: arr(ENVIO), simular: bool() }, ['envios']) },
   { name: 'listar_programados', description: 'Envios e posts programados por data (WhatsApp, Instagram e Facebook).', inputSchema: obj({ status: { type: 'string', enum: ['pending', 'sent', 'failed', 'canceled', 'all'] }, rede: { type: 'string', enum: ['whatsapp', 'instagram', 'facebook'] }, lote: str(), de: str('AAAA-MM-DD'), ate: str('AAAA-MM-DD') }) },
-  { name: 'postar_agora', description: 'Publica/envia na hora (sem esperar o motor) e devolve o link do post. Mesmos campos de um envio do lote, sem "quando": rede/redes + conta (Instagram/Facebook) ou grupo/para (WhatsApp). No WhatsApp aceita "enquete" (comum ou quiz).', inputSchema: obj({ rede: str('"instagram" ou "facebook"'), redes: arr(str()), conta: str(), formato: str('"story" (só Instagram)'), grupo: str(), para: str(), texto: str(), midias: MIDIAS, enquete: ENQUETE }) },
-  { name: 'editar_programado', description: 'Muda texto/legenda, data e hora, as mídias ou a enquete de um programado que ainda não saiu. enquete: null tira a enquete.', inputSchema: obj({ id: int(), texto: str(), quando: str('"AAAA-MM-DD HH:MM"'), midias: MIDIAS, enquete: { ...ENQUETE, type: ['object', 'null'] } }, ['id']) },
+  { name: 'postar_agora', description: 'Publica/envia na hora (sem esperar o motor) e devolve o link do post. Mesmos campos de um envio do lote, sem "quando": rede/redes + conta (Instagram/Facebook) ou grupo/para (WhatsApp). No WhatsApp aceita "enquete" (comum ou quiz), as opções nativas (mencionar_todos, fixar, voz, figurinha, localizacao, contato, evento...), rede "status" e "canal".', inputSchema: obj({ rede: str('"instagram" ou "facebook"'), redes: arr(str()), conta: str(), formato: str('"story" (só Instagram)'), grupo: str(), para: str(), texto: str(), midias: MIDIAS, enquete: ENQUETE, canal: str('Canal do WhatsApp'), ...OPCOES }) },
+  { name: 'editar_programado', description: 'Muda texto/legenda, data e hora, as mídias ou a enquete de um programado que ainda não saiu. enquete: null tira a enquete.', inputSchema: obj({ id: int(), texto: str(), quando: str('"AAAA-MM-DD HH:MM"'), midias: MIDIAS, enquete: { ...ENQUETE, type: ['object', 'null'] }, ...NULLABLE }, ['id']) },
   { name: 'listar_lotes', description: 'Lotes com contagem de pendentes, enviados e falhas.', inputSchema: obj({}) },
   { name: 'cancelar_programados', description: 'Cancela envios ainda não enviados, por ids ou lote inteiro.', inputSchema: obj({ ids: arr(int()), lote: str() }) },
   { name: 'enviar_programado_agora', description: 'Adianta um envio programado: manda agora.', inputSchema: obj({ id: int() }, ['id']) },
@@ -151,13 +178,13 @@ const TOOLS = [
   // campanhas
   { name: 'listar_campanhas', description: 'Campanhas com contagens (na fila, enviados, falhas, respostas).', inputSchema: obj({}) },
   { name: 'ver_campanha', description: 'Detalhes de uma campanha, mídias e os primeiros da fila.', inputSchema: obj({ id: int() }, ['id']) },
-  { name: 'criar_campanha', description: 'Cria campanha (texto com {periodo}/{nome}, mídias) e já define o público. Fica pausada, a não ser que ativar=true.', inputSchema: obj({ nome: str(), texto: str(), midias: MIDIAS, midia_primeiro: bool(), etiquetas: arr(str(), 'Contatos com qualquer destas etiquetas entram'), todos_contatos: bool(), telefones: str('Um por linha, com ou sem nome; também entram nos contatos'), ativar: bool() }, ['nome']) },
-  { name: 'editar_campanha', description: 'Altera nome, texto, mídias (lista completa) ou a ordem de uma campanha.', inputSchema: obj({ id: int(), nome: str(), texto: str(), midias: MIDIAS, midia_primeiro: bool() }, ['id']) },
+  { name: 'criar_campanha', description: 'Cria campanha (texto com {periodo}/{nome}, mídias) e já define o público. Fica pausada, a não ser que ativar=true.', inputSchema: obj({ nome: str(), texto: str(), midias: MIDIAS, midia_primeiro: bool(), etiquetas: arr(str(), 'Contatos com qualquer destas etiquetas entram'), todos_contatos: bool(), telefones: str('Um por linha, com ou sem nome; também entram nos contatos'), ativar: bool(), voz: OPCOES.voz, figurinha: OPCOES.figurinha, visualizacao_unica: OPCOES.visualizacao_unica, previa_link: OPCOES.previa_link, localizacao: OPCOES.localizacao, contato: OPCOES.contato }, ['nome']) },
+  { name: 'editar_campanha', description: 'Altera nome, texto, mídias (lista completa), a ordem ou as opções do WhatsApp (voz, figurinha, visualização única, prévia de link, localização, contato; null tira) de uma campanha.', inputSchema: obj({ id: int(), nome: str(), texto: str(), midias: MIDIAS, midia_primeiro: bool(), voz: NULLABLE.voz, figurinha: NULLABLE.figurinha, visualizacao_unica: NULLABLE.visualizacao_unica, previa_link: NULLABLE.previa_link, localizacao: NULLABLE.localizacao, contato: NULLABLE.contato }, ['id']) },
   { name: 'publico_campanha', description: 'Coloca mais gente na campanha (por etiquetas, todos, telefones ou filtro, ex.: quem respondeu a campanha 2). reenviar=true volta para a fila quem já recebeu esta campanha.', inputSchema: obj({ id: int(), etiquetas: arr(str()), todos_contatos: bool(), telefones: str(), filtro: FILTRO_CONTATOS, reenviar: bool() }, ['id']) },
   { name: 'status_campanha', description: 'Ativa (entra no envio automático) ou pausa uma campanha.', inputSchema: obj({ id: int(), status: { type: 'string', enum: ['active', 'paused'] } }, ['id', 'status']) },
   { name: 'apagar_campanha', description: 'Apaga uma campanha (os contatos continuam).', inputSchema: obj({ id: int() }, ['id']) },
   // contatos
-  { name: 'editar_conteudo_recorrente', description: 'Muda o texto ou a enquete de um conteúdo de um recorrente, ou marca como já usado/não usado. enquete: null tira a enquete.', inputSchema: obj({ conteudo: int('id do conteúdo (listar_recorrentes)'), texto: str(), enquete: { ...ENQUETE, type: ['object', 'null'] }, ja_usado: bool() }, ['conteudo']) },
+  { name: 'editar_conteudo_recorrente', description: 'Muda o texto ou a enquete de um conteúdo de um recorrente, ou marca como já usado/não usado. enquete: null tira a enquete.', inputSchema: obj({ conteudo: int('id do conteúdo (listar_recorrentes)'), texto: str(), enquete: { ...ENQUETE, type: ['object', 'null'] }, ja_usado: bool(), ...NULLABLE }, ['conteudo']) },
   { name: 'apagar_conteudo_recorrente', description: 'Apaga um conteúdo de um recorrente.', inputSchema: obj({ conteudo: int() }, ['conteudo']) },
   { name: 'parar_verificacao', description: 'Pausa a verificação de números.', inputSchema: obj({}) },
   { name: 'limpar_verificacao', description: 'Tira da lista de verificação os números conferidos com WhatsApp, sem WhatsApp, ou todos (inclusive a fila; pare antes).', inputSchema: obj({ quais: { type: 'string', enum: ['com_whatsapp', 'sem_whatsapp', 'todos'] } }, ['quais']) },
@@ -219,6 +246,12 @@ async function groupsOf(userId) {
   const c = wa.get(userId);
   return c.state === 'ready' ? c.listGroups() : null;
 }
+// Canais só são buscados quando algum envio usa "canal" (e o WhatsApp está conectado).
+async function channelsOf(userId, data) {
+  const used = data?.padrao?.canal !== undefined || [].concat(data?.envios || []).some((e) => e?.canal !== undefined);
+  const c = wa.get(userId);
+  return used && c.state === 'ready' ? c.action('channels', {}).then((l) => l.map((x) => ({ id: x.id, name: x.name }))).catch(() => null) : null;
+}
 async function targetOf(userId, { grupo, para }) {
   if (grupo) {
     const groups = await groupsOf(userId);
@@ -277,11 +310,11 @@ function audience(userId, campaignId, { etiquetas, todos_contatos: all, telefone
 const campaignView = (userId, c) => c && ({
   id: c.id, nome: c.name, status: c.status, texto: c.text, midia_primeiro: !!c.image_first,
   midias: String(c.media_ids || '').split(',').filter(Boolean).map((id) => media.get(userId, Number(id))?.name).filter(Boolean),
-  imagem_antiga: c.image || undefined, total: c.total, na_fila: c.pending, enviados: c.sent, falhas: c.failed, respostas: c.replied,
+  imagem_antiga: c.image || undefined, opcoes: nativo.view(c.extras), total: c.total, na_fila: c.pending, enviados: c.sent, falhas: c.failed, respostas: c.replied,
 });
 const scheduleView = (userId, s) => ({
   id: s.id, nome: s.name, destino: s.target_name || s.target, horario: s.time, dias: s.days, modo: s.mode, ativo: !!s.active,
-  conteudos: store.scheduleItems(s.id).map((i) => ({ id: i.id, texto: i.text, midia: i.media_id ? media.get(userId, i.media_id)?.name : i.image || undefined, enquete: poll.view(poll.fromJson(i.poll)), ja_enviado: !!i.used_at })),
+  conteudos: store.scheduleItems(s.id).map((i) => ({ id: i.id, texto: i.text, midia: i.media_id ? media.get(userId, i.media_id)?.name : i.image || undefined, enquete: poll.view(poll.fromJson(i.poll)), opcoes: nativo.view(i.extras), ja_enviado: !!i.used_at })),
 });
 
 const chatOut = (c) => ({ id: c.id, marca: c.brand_id, agente: c.engine, modelo: c.model || 'padrão', titulo: c.title, trabalhando: c.running, atualizada: c.updated_at });
@@ -363,6 +396,89 @@ async function callTool(user, name, a = {}) {
     case 'historico':
       return db.raw.prepare('SELECT created_at AS quando, kind AS tipo, phone AS destino, status, error AS erro, substr(message, 1, 120) AS texto FROM send_log WHERE user_id = ? ORDER BY id DESC LIMIT ?')
         .all(uid, Math.min(Number(a.limite) || 50, 300));
+    // ---- Funções nativas do WhatsApp ----
+    case 'listar_canais': return (await waClient(uid).action('channels', {})).map((c) => ({ id: c.id, nome: c.name, seguidores: c.followers, papel: c.role || 'seguidor' }));
+    case 'listar_enquetes': {
+      const g = a.grupo ? await targetOf(uid, { grupo: a.grupo }).catch(() => ({ target: a.grupo })) : null;
+      return nativo.list(uid, { chat: g?.target, limit: Math.min(Number(a.limite) || 30, 200) });
+    }
+    case 'resultado_enquete': return nativo.result(uid, a.enquete || a.programado);
+    case 'ranking_quiz': {
+      const g = await targetOf(uid, { grupo: a.grupo });
+      const r = nativo.ranking(uid, g.target, { from: a.de, to: a.ate, limit: Math.min(Number(a.limite) || 10, 50) });
+      if (a.enviar) {
+        if (!r.ranking.length) throw new Error('Ninguém respondeu os quizzes nesse período: nada enviado');
+        await waClient(uid).sendMessage({ chatId: g.target, template: nativo.rankingText(r, a.titulo) });
+        store.event(uid, 'ok', `Ranking do quiz enviado para ${g.targetName} pela IA.`);
+      }
+      return { grupo: g.targetName, ...r, enviado: !!a.enviar };
+    }
+    case 'mensagem_enviada': {
+      const p = posts.get(uid, Number(a.programado));
+      if (!p || p.status !== 'sent') throw new Error('Programado não encontrado ou ainda não enviado');
+      if (!p.wa_ids.length) throw new Error('Este envio é de antes desta função (não guardei as mensagens) ou foi para rede social');
+      if (p.target === 'st:status' && a.acao !== 'apagar') throw new Error('No Status só dá para apagar');
+      const chat = p.target === 'st:status' ? 'status@broadcast' : p.target.replace(/^nl:/, '');
+      const pick = a.parte ? p.wa_ids[Number(a.parte) - 1] : (a.acao === 'editar' ? p.wa_ids.find((m) => m.kind === 'texto') : p.wa_ids[0]);
+      if (!pick && !(a.acao === 'apagar' && !a.parte)) throw new Error('Essa parte do envio não existe');
+      const c = waClient(uid);
+      if (a.acao === 'editar') {
+        if (pick.kind !== 'texto') throw new Error('Só dá para editar mensagem de texto');
+        if (!String(a.texto || '').trim()) throw new Error('Informe o novo "texto"');
+        await c.action('edit', { chat, id: pick.id, text: a.texto });
+      } else if (a.acao === 'apagar') {
+        for (const m of a.parte ? [pick] : p.wa_ids) await c.action('revoke', { chat, id: m.id });
+      } else if (a.acao === 'reagir') await c.action('react', { chat, id: pick.id, emoji: a.emoji || '' });
+      else await c.action('pin', { chat, id: pick.id, days: a.acao === 'desafixar' ? 0 : nativo.PIN[a.duracao || '24h'] });
+      store.event(uid, 'info', `Mensagem do programado #${p.id}: ${a.acao} (pela IA).`);
+      return { ok: true, acao: a.acao };
+    }
+    case 'criar_grupo': {
+      const phones = (a.telefones || []).map((t) => require('./phone').normalizePhone(t)).filter(Boolean);
+      const r = await waClient(uid).action('group_create', { name: a.nome, members: phones, description: a.descricao });
+      store.event(uid, 'ok', `Grupo "${a.nome}" criado pela IA.`);
+      return { id: r.id, nome: r.name || a.nome, participantes: phones.length };
+    }
+    case 'configurar_grupo': {
+      const g = await targetOf(uid, { grupo: a.grupo });
+      const c = waClient(uid);
+      const x = nativo.parseExtras({ acao_grupo: Object.fromEntries(['fechar', 'travar', 'nome', 'descricao', 'mensagens_temporarias'].filter((k) => a[k] !== undefined).map((k) => [k, a[k]])) }, { group: true });
+      if (!x && !a.foto) throw new Error('Diga o que mudar');
+      const feito = [];
+      if (x?.group) {
+        const gr = x.group;
+        if (gr.name) { await c.action('group_subject', { chat: g.target, name: gr.name }); feito.push('nome'); }
+        if (gr.description !== undefined) { await c.action('group_description', { chat: g.target, description: gr.description }); feito.push('descrição'); }
+        if (gr.closed !== undefined || gr.locked !== undefined || gr.ephemeral !== undefined) { await c.action('group_settings', { chat: g.target, closed: gr.closed, locked: gr.locked, ephemeral: gr.ephemeral }); feito.push('ajustes'); }
+      }
+      if (a.foto) { const m = findMedia(uid, a.foto); await c.action('group_picture', { chat: g.target, path: media.fullPath(uid, m) }); feito.push('foto'); }
+      store.event(uid, 'info', `Grupo ${g.targetName}: ${feito.join(', ')} mudado(s) pela IA.`);
+      return { grupo: g.targetName, mudou: feito };
+    }
+    case 'convite_grupo': {
+      const g = await targetOf(uid, { grupo: a.grupo });
+      return { grupo: g.targetName, link: (await waClient(uid).action('group_invite', { chat: g.target, reset: !!a.novo_link })).link };
+    }
+    case 'pedidos_grupo': {
+      const g = await targetOf(uid, { grupo: a.grupo });
+      const list = await waClient(uid).action('group_requests', { chat: g.target });
+      return list.map((r) => ({ telefone: r.phone || undefined, nome: (r.phone && store.contactByPhone(uid, r.phone)?.name) || undefined, id: r.jid }));
+    }
+    case 'membros_grupo': {
+      const g = await targetOf(uid, { grupo: a.grupo });
+      const action = { adicionar: 'add', remover: 'remove', promover: 'promote', rebaixar: 'demote', aprovar: 'approve', recusar: 'reject' }[a.acao];
+      if (!action) throw new Error('acao inválida');
+      const who = (a.telefones || []).map((t) => require('./phone').normalizePhone(t)).filter(Boolean);
+      if (!who.length) throw new Error('Informe telefones com DDD');
+      if (who.length > 50) throw new Error('No máximo 50 de cada vez');
+      const out = [];
+      for (let i = 0; i < who.length; i += 5) {
+        if (i) await new Promise((r) => setTimeout(r, 5000));
+        out.push(...(await waClient(uid).action('group_members', { chat: g.target, action, members: who.slice(i, i + 5) }, 90000)).result);
+      }
+      store.event(uid, 'info', `Grupo ${g.targetName}: ${a.acao} ${who.length} pessoa(s) pela IA.`);
+      return { grupo: g.targetName, resultado: out };
+    }
     case 'listar_grupos': {
       const g = await groupsOf(uid);
       if (!g) throw new Error('O WhatsApp de envio não está conectado');
@@ -534,13 +650,13 @@ async function callTool(user, name, a = {}) {
 
     case 'agendar_lote': {
       const { simular, ...data } = a;
-      const r = await posts.importBatch(uid, data, { groups: await groupsOf(uid).catch(() => null), dryRun: !!simular });
+      const r = await posts.importBatch(uid, data, { groups: await groupsOf(uid).catch(() => null), channels: await channelsOf(uid, data), dryRun: !!simular });
       if (r.created && !r.dryRun) store.event(uid, 'info', `Lote "${r.batch}": ${r.created} envio(s) programado(s) pela IA.`);
       return r;
     }
     case 'listar_programados':
       return posts.list(uid, { status: a.status || 'pending', batch: a.lote, from: a.de, to: a.ate, net: { whatsapp: 'wa', instagram: 'ig', facebook: 'fb' }[a.rede], limit: 300 })
-        .map((p) => ({ id: p.id, lote: p.batch, quando: p.send_at, destino: p.target_name || p.target, formato: p.format || undefined, texto: p.text, midias: p.media.map((m) => m.name), enquete: poll.view(p.poll), status: p.status, erro: p.error, link: p.link || undefined }));
+        .map((p) => ({ id: p.id, lote: p.batch, quando: p.send_at, destino: p.target_name || p.target, formato: p.format || undefined, texto: p.text, midias: p.media.map((m) => m.name), enquete: poll.view(p.poll), opcoes: nativo.view(p.extras), mensagens: p.wa_ids.length || undefined, status: p.status, erro: p.error, link: p.link || undefined }));
     case 'listar_lotes': return posts.batches(uid);
     case 'cancelar_programados': {
       const n = posts.cancel(uid, { ids: (a.ids || []).map(Number), batch: a.lote });
@@ -551,7 +667,7 @@ async function callTool(user, name, a = {}) {
       const pad = (n) => String(n).padStart(2, '0');
       const d = new Date(Date.now() + 2 * 60000); // 2 min à frente: o motor não pega o mesmo post enquanto ele é publicado aqui
       const envio = { ...a, quando: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` };
-      const r = await posts.importBatch(uid, { lote: 'Postado agora', envios: [envio] }, { groups: await groupsOf(uid).catch(() => null) });
+      const r = await posts.importBatch(uid, { lote: 'Postado agora', envios: [envio] }, { groups: await groupsOf(uid).catch(() => null), channels: await channelsOf(uid, { envios: [envio] }) });
       if (!r.ok) throw new Error(r.errors.join(' | '));
       const out = [];
       for (const id of r.ids) {
@@ -563,8 +679,8 @@ async function callTool(user, name, a = {}) {
       return out;
     }
     case 'editar_programado': {
-      const p = posts.update(uid, Number(a.id), { texto: a.texto, quando: a.quando, midias: a.midias, enquete: a.enquete });
-      return { id: p.id, quando: p.send_at, destino: p.target_name, texto: p.text, midias: p.media.map((m) => m.name), enquete: poll.view(p.poll) };
+      const p = posts.update(uid, Number(a.id), { texto: a.texto, quando: a.quando, midias: a.midias, enquete: a.enquete, ...posts.pickExtras(a) });
+      return { id: p.id, quando: p.send_at, destino: p.target_name, texto: p.text, midias: p.media.map((m) => m.name), enquete: poll.view(p.poll), opcoes: nativo.view(p.extras) };
     }
     case 'ver_pagina': return social.pageInfo(uid, a.pagina);
     case 'editar_info_pagina': {
@@ -583,7 +699,7 @@ async function callTool(user, name, a = {}) {
       const t = await targetOf(uid, a);
       if (!t.target) throw new Error('Informe "grupo" ou "para"');
       const s = store.saveSchedule(uid, null, { name: a.nome, target: t.target, targetName: t.targetName, time: a.horario, days: parseDays(a.dias) || '0123456', mode: a.modo, active: a.ativo !== false });
-      for (const c of a.conteudos || []) store.addScheduleItem(uid, s.id, { text: c.texto, mediaId: c.midia ? findMedia(uid, c.midia).id : null, poll: poll.toJson(poll.parsePoll(c.enquete)) });
+      for (const c of a.conteudos || []) store.addScheduleItem(uid, s.id, { text: c.texto, mediaId: c.midia ? findMedia(uid, c.midia).id : null, poll: poll.toJson(poll.parsePoll(c.enquete)), extras: nativo.toJson(nativo.parseExtras(posts.pickExtras(c), { group: t.target.endsWith('@g.us') })) });
       return scheduleView(uid, store.getSchedule(uid, s.id));
     }
     case 'editar_recorrente': {
@@ -596,8 +712,9 @@ async function callTool(user, name, a = {}) {
       if (!s) throw new Error('Recorrente não encontrado');
       for (const c of a.conteudos || []) {
         const p = poll.parsePoll(c.enquete);
-        if (!String(c.texto || '').trim() && !c.midia && !p) throw new Error('Cada conteúdo precisa de texto, mídia ou enquete');
-        store.addScheduleItem(uid, s.id, { text: c.texto, mediaId: c.midia ? findMedia(uid, c.midia).id : null, poll: poll.toJson(p) });
+        const x = nativo.parseExtras(posts.pickExtras(c), { group: s.target.endsWith('@g.us') });
+        if (!String(c.texto || '').trim() && !c.midia && !p && !nativo.sendsSomething(x)) throw new Error('Cada conteúdo precisa de texto, mídia, enquete ou outra coisa para enviar');
+        store.addScheduleItem(uid, s.id, { text: c.texto, mediaId: c.midia ? findMedia(uid, c.midia).id : null, poll: poll.toJson(p), extras: nativo.toJson(x) });
       }
       return scheduleView(uid, store.getSchedule(uid, s.id));
     }
@@ -616,7 +733,7 @@ async function callTool(user, name, a = {}) {
       return { ...campaignView(uid, c), primeiros_da_fila: fila };
     }
     case 'criar_campanha': {
-      const c = store.createCampaign(uid, { name: a.nome, text: a.texto || '', imageFirst: !!a.midia_primeiro, mediaIds: await mediaIds(uid, a.midias) });
+      const c = store.createCampaign(uid, { name: a.nome, text: a.texto || '', imageFirst: !!a.midia_primeiro, mediaIds: await mediaIds(uid, a.midias), extras: nativo.toJson(nativo.parseExtras(posts.pickExtras(a), { group: false })) });
       const pub = audience(uid, c.id, a);
       if (a.ativar) {
         if (!store.getCampaign(uid, c.id).pending) throw new Error('Campanha criada, mas sem ninguém na fila: não ativei');
@@ -628,6 +745,12 @@ async function callTool(user, name, a = {}) {
     case 'editar_campanha': {
       const fields = { name: a.nome, text: a.texto, imageFirst: a.midia_primeiro };
       if (a.midias !== undefined) fields.mediaIds = await mediaIds(uid, a.midias);
+      const changed = posts.pickExtras(a);
+      if (Object.keys(changed).length) {
+        const merged = { ...nativo.view(store.getCampaign(uid, Number(a.id))?.extras), ...changed };
+        for (const k of Object.keys(merged)) if (merged[k] === null) delete merged[k];
+        fields.extras = nativo.toJson(nativo.parseExtras(merged, { group: false }));
+      }
       return campaignView(uid, store.updateCampaign(uid, Number(a.id), fields));
     }
     case 'publico_campanha': return audience(uid, Number(a.id), a);
@@ -659,7 +782,18 @@ async function callTool(user, name, a = {}) {
       return { voltaram: store.resetItems(uid, Number(a.id), ids, !!a.todos) };
     }
     case 'enviar_da_campanha_agora': return { item: await engine.sendItemNow(uid, Number(a.item)) };
-    case 'editar_conteudo_recorrente': return store.updateScheduleItem(uid, Number(a.conteudo), { text: a.texto, used: a.ja_usado, poll: a.enquete === undefined ? undefined : poll.toJson(poll.parsePoll(a.enquete)) });
+    case 'editar_conteudo_recorrente': {
+      const changed = posts.pickExtras(a);
+      let extras;
+      if (Object.keys(changed).length) {
+        const cur = store.getScheduleItem(uid, Number(a.conteudo));
+        if (!cur) throw new Error('Conteúdo não encontrado');
+        const merged = { ...nativo.view(cur.extras), ...changed };
+        for (const k of Object.keys(merged)) if (merged[k] === null) delete merged[k];
+        extras = nativo.toJson(nativo.parseExtras(merged));
+      }
+      return store.updateScheduleItem(uid, Number(a.conteudo), { text: a.texto, used: a.ja_usado, poll: a.enquete === undefined ? undefined : poll.toJson(poll.parsePoll(a.enquete)), extras });
+    }
     case 'apagar_conteudo_recorrente': return { apagado: !!store.deleteScheduleItem(uid, Number(a.conteudo)) };
     case 'parar_verificacao': return checker.stop(uid);
     case 'limpar_verificacao': {

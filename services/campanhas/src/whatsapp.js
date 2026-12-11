@@ -180,6 +180,8 @@ class WhatsAppClient {
             if (/^\d{7,15}$/.test(phone)) putRow.run(this.key, phone, cleanName(r.name), r.saved ? 1 : 0, r.chat ? 1 : 0);
           }
         })();
+      case 'voto':
+        return void module.exports.onVote?.(this, m);
       case 'in':
         // O verificador só escuta respostas se também envia.
         if (this.key.startsWith('check-') && db.getSetting(Number(this.key.slice(6)), 'checker_send') !== '1') return;
@@ -346,11 +348,12 @@ class WhatsAppClient {
 
   // Manda um passo (texto ou arquivo) e espera o servidor do WhatsApp confirmar.
   async sendStep(to, step) {
+    let result;
     // Sem confirmação no prazo, desiste em vez de travar a fila. Arquivo grande ganha mais tempo.
     const limit = Math.min(600000, 90000 + Math.round((step.path ? fs.statSync(step.path).size : 0) / 1048576) * 4000);
     const kind = step.kind || 'texto';
     try {
-      await this.request('send', { to, ...step }, limit);
+      result = await this.request('send', { to, ...step }, limit);
       console.log(`[envio ${this.key}] ${kind} confirmado`);
     } catch (err) {
       console.log(`[envio ${this.key}] ${kind} falhou: ${hideNumbers(err.message)}`);
@@ -361,23 +364,27 @@ class WhatsAppClient {
       if (err.message === 'sem_confirmacao') throw new Error('A mensagem não foi confirmada pelo WhatsApp');
       throw err;
     }
+    return result;
   }
 
   // Texto e imagem vão em duas mensagens separadas, na ordem escolhida (padrão: texto primeiro).
-  // chatId: envio direto para um grupo (…@g.us); senão resolve o telefone.
+  // chatId: envio direto para um grupo (…@g.us) ou canal (…@newsletter); senão resolve o telefone.
   // files: [{ path, kind: image|video|audio|document, mime, name }] — mídias extras, na ordem dada.
-  // poll: enquete { name, options, selectable, correct } (ver poll.js), enviada por último.
-  async sendMessage({ phone, chatId, template, listName, imagePath, imageFirst = false, files = [], poll = null }) {
+  // poll: enquete { name, options, selectable, correct } (ver poll.js), enviada depois das mídias.
+  // extras: opções nativas (ver nativo.js): menções, fixar, voz, figurinha, visualização única, prévia de link,
+  //   localização, contato e evento. Devolve { text, ids: [{ kind, id }], poll: { id, secret, creator } }.
+  async sendMessage({ phone, chatId, template, listName, imagePath, imageFirst = false, files = [], poll = null, extras = null }) {
     if (this.state !== 'ready') throw precheckError('WhatsApp não está conectado');
     if (this.busy) throw precheckError('Já existe um envio em andamento, aguarde');
+    const x = extras || {};
     if (imagePath) {
       const ext = path.extname(imagePath).toLowerCase();
       files = [{ path: imagePath, kind: 'image', mime: MIME[ext] || 'image/jpeg', name: path.basename(imagePath) }, ...files];
     }
-    if (!String(template || '').trim() && !files.length && !poll) throw precheckError('Configure a mensagem e/ou a mídia antes de enviar');
+    if (!String(template || '').trim() && !files.length && !poll && !x.location && !x.contact && !x.event) throw precheckError('Configure a mensagem e/ou a mídia antes de enviar');
     this.busy = true;
     this.lastSeen = Date.now();
-    const thumbs = [];
+    const temps = [];
     try {
       let to = chatId;
       if (!to) {
@@ -385,27 +392,107 @@ class WhatsAppClient {
         if (!r.exists) throw Object.assign(new Error('Número inválido ou sem WhatsApp'), { code: 'no_whatsapp' });
         to = r.phone || phone; // já com o número corrigido pelo WhatsApp (ex.: 9º dígito)
       }
+      const isGroup = String(to).endsWith('@g.us');
       const text = renderText(template, listName);
+      // Menções: todos do grupo (avisa até quem silenciou) e/ou telefones escolhidos.
+      let mentions = (x.mentions || []).map((p) => `${p}@s.whatsapp.net`);
+      if (x.mentionAll && isGroup) {
+        const g = await this.request('members', { group: to });
+        mentions = [...new Set([...mentions, ...g.phones.filter(Boolean).map((p) => `${p}@s.whatsapp.net`)])];
+      }
       const fileSteps = [];
       for (const f of files) {
-        const preview = f.kind === 'video' ? await videoPreview(f.path) : {};
-        if (preview.thumb) thumbs.push(preview.thumb);
-        fileSteps.push({ path: path.resolve(f.path), kind: f.kind, mime: f.mime, name: f.name, ...preview });
+        let step = { path: path.resolve(f.path), kind: f.kind, mime: f.mime, name: f.name };
+        if (f.kind === 'video') {
+          const preview = await videoPreview(f.path);
+          if (preview.thumb) temps.push(preview.thumb);
+          step = { ...step, ...preview };
+        }
+        if (f.kind === 'audio' && x.voice) {
+          const v = await toVoice(f.path);
+          if (v) { temps.push(v.path); step = { ...step, path: v.path, mime: 'audio/ogg', seconds: v.seconds, ptt: true }; }
+        }
+        if (f.kind === 'image' && x.sticker) step.kind = 'sticker';
+        if (x.viewOnce && (f.kind === 'image' || f.kind === 'video')) step.view_once = true;
+        fileSteps.push(step);
       }
-      const textStep = text ? [{ text }] : [];
-      const pollStep = poll ? [{ kind: 'enquete', poll }] : [];
-      for (const step of [...(imageFirst ? [...fileSteps, ...textStep] : [...textStep, ...fileSteps]), ...pollStep]) {
-        await this.sendStep(to, step);
+      const textStep = [];
+      if (text) {
+        const preview = x.preview === false || String(to).endsWith('@newsletter') ? null : await nativo().linkPreview(text);
+        if (preview?.image) temps.push(preview.image);
+        textStep.push({ text, ...(preview && { preview }), ...(mentions.length && { mentions }) });
+      } else if (mentions.length && fileSteps[0] && fileSteps[0].kind !== 'sticker') fileSteps[0].mentions = mentions;
+      const tail = [
+        ...(x.location ? [{ kind: 'localização', location: x.location }] : []),
+        ...(x.contact ? [{ kind: 'contato', contact: x.contact }] : []),
+        ...(poll ? [{ kind: 'enquete', poll }] : []),
+      ];
+      const steps = [...(imageFirst ? [...fileSteps, ...textStep] : [...textStep, ...fileSteps]), ...tail];
+      const ids = [];
+      let pollSent = null;
+      for (const [i, step] of steps.entries()) {
+        // "Digitando..." antes da primeira mensagem, como uma pessoa (não em canal).
+        if (i === 0 && !String(to).endsWith('@newsletter')) step.typing = 1200 + Math.floor(Math.random() * 1800);
+        const r = await this.sendStep(to, step);
+        if (r?.id) ids.push({ kind: step.poll ? 'enquete' : step.text ? 'texto' : step.kind, id: r.id });
+        if (step.poll && r?.secret) pollSent = r;
         await sleep(800);
       }
-      return { text };
+      if (x.event) {
+        const r = await this.request('event', { chat: to, ...x.event }, 90000);
+        ids.push({ kind: 'evento', id: r.id });
+      }
+      // Fixa a primeira mensagem (no grupo, precisa ser admin; se não der, o envio continua valendo).
+      if (x.pin && ids[0]) await this.request('pin', { chat: to, id: ids[0].id, days: x.pin }).catch((err) => console.log(`[envio ${this.key}] não fixou: ${err.message}`));
+      return { text, to, ids, poll: pollSent };
     } finally {
-      for (const t of thumbs) fs.rmSync(t, { force: true });
+      for (const t of temps) fs.rmSync(t, { force: true });
       this.busy = false;
       this.lastSeen = Date.now();
     }
   }
+
+  // Ações em mensagens já enviadas e no grupo (ver motor/src/extra.rs).
+  action(op, args, timeoutMs = 60000) {
+    if (this.state !== 'ready') return Promise.reject(precheckError('WhatsApp não está conectado'));
+    this.lastSeen = Date.now();
+    return this.request(op, args, timeoutMs);
+  }
+
+  // Status do WhatsApp: vê quem está na agenda do celular (contatos salvos). Texto sozinho ou uma mídia por vez.
+  async postStatus({ text = '', files = [] }) {
+    if (this.state !== 'ready') throw precheckError('WhatsApp não está conectado');
+    const recipients = db.raw.prepare('SELECT phone FROM wa_book WHERE client = ? AND saved = 1').all(this.key).map((r) => `${r.phone}@s.whatsapp.net`);
+    if (!recipients.length) throw precheckError('Ainda não sei quem são os contatos salvos deste WhatsApp (abra a agenda no celular ou espere sincronizar)');
+    if (this.me) recipients.push(`${this.me}@s.whatsapp.net`);
+    const ids = [];
+    const items = files.length ? files : [null];
+    for (const [i, f] of items.entries()) {
+      const step = f ? { path: path.resolve(f.path), kind: f.kind, mime: f.mime, name: f.name } : {};
+      if (f?.kind === 'video') Object.assign(step, await videoPreview(f.path));
+      const r = await this.request('status', { ...step, ...(i === 0 && text ? { text } : {}), recipients }, 180000);
+      if (step.thumb) fs.rmSync(step.thumb, { force: true });
+      ids.push({ kind: f ? f.kind : 'texto', id: r.id });
+      await sleep(1500);
+    }
+    return { text, ids };
+  }
 }
+
+// Áudio -> mensagem de voz (OGG/Opus mono), com a duração. Sem ffmpeg, vai como áudio comum.
+function toVoice(file) {
+  if (!ffmpegDir) return Promise.resolve(null);
+  const out = path.join(os.tmpdir(), `zf-voz-${process.pid}-${Date.now()}.ogg`);
+  return new Promise((resolve) => {
+    execFile(path.join(ffmpegDir, 'ffmpeg' + EXE), ['-y', '-i', file, '-vn', '-ac', '1', '-ar', '48000', '-c:a', 'libopus', '-b:a', '32k', out],
+      { timeout: 60000, env: { ...process.env, LD_LIBRARY_PATH: ffmpegDir } }, (err, _out, stderr) => {
+        const d = String(stderr).match(/Duration: (\d+):(\d+):(\d+)/);
+        resolve(!err && fs.existsSync(out) ? { path: out, seconds: d ? d[1] * 3600 + d[2] * 60 + Number(d[3]) : undefined } : null);
+      });
+  });
+}
+// Carregado na hora: nativo.js usa o banco, que já foi aberto antes do primeiro envio.
+const nativo = () => require('./nativo');
 
 // ---- Gerenciador: um cliente por chave ----
 const clients = new Map();

@@ -27,6 +27,11 @@ if (-not (Test-Path $tokenFile)) {
 # Só o usuário lê a chave.
 icacls $tokenFile /inheritance:r /grant:r "$($env:USERNAME):(R,W)" | Out-Null
 
+# As contas do Claude Code guardadas (login de cada uma) também só o usuário lê.
+$contas = Join-Path $home_ 'contas'
+New-Item -ItemType Directory -Force $contas | Out-Null
+icacls $contas /inheritance:r /grant:r "$($env:USERNAME):(OI)(CI)F" | Out-Null
+
 # 3. Começa com o Windows e volta sozinho se cair
 $action = New-ScheduledTaskAction -Execute $py -Argument ('"' + (Join-Path $home_ 'fuse-remoto.py') + '"')
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME

@@ -121,6 +121,8 @@ def do(e):
         keyboard.type(e["s"])
     elif t == "key":
         press(e["k"])
+    elif t == "conta":
+        use_account(e["email"])
     elif t == "combo":
         parts = e["k"].split("+")
         mods = [KEYS[p] for p in parts[:-1]]
@@ -130,6 +132,114 @@ def do(e):
         for m in reversed(mods):
             keyboard.release(m)
     watching.set()
+
+
+# ---- Contas do Claude Code: troca com um toque no painel (o dono escolhe a conta) ----
+CLAUDE_CRED = os.path.join(os.path.expanduser("~"), ".claude", ".credentials.json")
+CLAUDE_CFG = os.path.join(os.path.expanduser("~"), ".claude.json")
+ACCOUNTS = os.path.join(HOME, "contas")
+
+
+def write_atomic(path, text):
+    tmp = path + ".fuse-tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def current_account():
+    try:
+        with open(CLAUDE_CFG, encoding="utf-8") as f:
+            return json.load(f).get("oauthAccount") or None
+    except (OSError, ValueError):
+        return None
+
+
+def account_file(email):
+    return os.path.join(ACCOUNTS, hashlib.sha256(email.lower().encode()).hexdigest()[:24] + ".json")
+
+
+def snapshot():
+    """Guarda o login atual (credenciais + dados da conta). Chamado sempre: tokens renovados ficam salvos."""
+    acc = current_account()
+    if not acc or not acc.get("emailAddress") or not os.path.exists(CLAUDE_CRED):
+        return
+    with open(CLAUDE_CRED, encoding="utf-8") as f:
+        cred = f.read()
+    os.makedirs(ACCOUNTS, exist_ok=True)
+    path = account_file(acc["emailAddress"])
+    data = json.dumps({"email": acc["emailAddress"], "name": acc.get("displayName"), "credentials": cred, "oauthAccount": acc})
+    try:
+        with open(path, encoding="utf-8") as f:
+            if f.read() == data:
+                return
+    except OSError:
+        pass
+    write_atomic(path, data)
+
+
+def accounts():
+    out = []
+    for name in sorted(os.listdir(ACCOUNTS)) if os.path.isdir(ACCOUNTS) else []:
+        try:
+            with open(os.path.join(ACCOUNTS, name), encoding="utf-8") as f:
+                d = json.load(f)
+            out.append({"email": d["email"], "name": d.get("name")})
+        except (OSError, ValueError, KeyError):
+            pass
+    return out
+
+
+def report():
+    acc = current_account() or {}
+    try:
+        request("POST", "/api/remoto/contas", json.dumps({"atual": acc.get("emailAddress"), "contas": accounts()}).encode(), {"Content-Type": "application/json"})
+    except Exception as e:
+        log(f"contas: {e!r}")
+
+
+def reload_vscode():
+    """Recarrega a janela do VS Code para o Claude Code ler o novo login."""
+    import subprocess
+    subprocess.run(["powershell", "-NoProfile", "-Command", "(New-Object -ComObject WScript.Shell).AppActivate('Visual Studio Code') | Out-Null"], timeout=15, creationflags=0x08000000)
+    time.sleep(0.8)
+    for k in (Key.ctrl, Key.shift):
+        keyboard.press(k)
+    press("p")
+    for k in (Key.shift, Key.ctrl):
+        keyboard.release(k)
+    time.sleep(0.8)
+    keyboard.type("Developer: Reload Window")
+    time.sleep(0.6)
+    press("enter")
+
+
+def use_account(email):
+    snapshot()  # o login atual (com o token mais novo) fica guardado antes de trocar
+    with open(account_file(email), encoding="utf-8") as f:
+        d = json.load(f)
+    write_atomic(CLAUDE_CRED, d["credentials"])
+    for _ in range(3):  # o Claude Code aberto pode regravar o arquivo: confere e escreve de novo
+        with open(CLAUDE_CFG, encoding="utf-8") as f:
+            cfg = json.load(f)
+        cfg["oauthAccount"] = d["oauthAccount"]
+        write_atomic(CLAUDE_CFG, json.dumps(cfg, indent=2, ensure_ascii=False))
+        time.sleep(1.5)
+        if (current_account() or {}).get("emailAddress", "").lower() == email.lower():
+            break
+    log(f"conta trocada para {email}")
+    reload_vscode()
+    report()
+
+
+def accounts_loop():
+    while True:
+        try:
+            snapshot()
+            report()
+        except Exception as e:
+            log(f"contas: {e!r}")
+        time.sleep(60)
 
 
 def command_loop():
@@ -155,4 +265,5 @@ if __name__ == "__main__":
     os.makedirs(HOME, exist_ok=True)
     log(f"iniciado ({sys.executable})")
     threading.Thread(target=screen_loop, daemon=True).start()
+    threading.Thread(target=accounts_loop, daemon=True).start()
     command_loop()

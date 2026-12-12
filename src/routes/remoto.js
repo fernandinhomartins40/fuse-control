@@ -4,7 +4,7 @@
 const crypto = require('crypto');
 const express = require('express');
 
-const state = { frame: null, ver: 0, w: 0, h: 0, at: 0, agentAt: 0, events: [], viewerAt: 0, frameWaiters: new Set(), eventWaiter: null, audited: 0 };
+const state = { accounts: { atual: null, contas: [] }, frame: null, ver: 0, w: 0, h: 0, at: 0, agentAt: 0, events: [], viewerAt: 0, frameWaiters: new Set(), eventWaiter: null, audited: 0 };
 const KEYS = new Set(['enter', 'esc', 'tab', 'backspace', 'delete', 'up', 'down', 'left', 'right', 'home', 'end', 'page_up', 'page_down', 'space', 'win', 'f5']);
 const COMBOS = new Set(['ctrl+c', 'ctrl+v', 'ctrl+a', 'ctrl+z', 'ctrl+s', 'ctrl+l', 'ctrl+t', 'ctrl+w', 'ctrl+enter', 'alt+tab', 'alt+f4', 'win+d', 'ctrl+shift+p', 'ctrl+`']);
 
@@ -25,6 +25,8 @@ function cleanEvent(e) {
     case 'text': { const s = String(e.s ?? ''); return s && s.length <= 2000 ? { t: 'text', s } : null; }
     case 'key': return KEYS.has(e.k) ? { t: 'key', k: e.k } : null;
     case 'combo': return COMBOS.has(e.k) ? { t: 'combo', k: e.k } : null;
+    // Trocar a conta do Claude Code: só para uma conta que o próprio PC informou ter salva.
+    case 'conta': return state.accounts.contas.some((c) => c.email === e.email) ? { t: 'conta', email: e.email } : null;
     default: return null;
   }
 }
@@ -48,6 +50,13 @@ module.exports = (app, ctx) => {
       state.frameWaiters.clear();
     }
     res.json({ watching: viewing() });
+  });
+  // Contas do Claude Code salvas no PC (só e-mail e nome; o login fica no computador).
+  app.post('/api/remoto/contas', express.json({ limit: '16kb' }), (req, res) => {
+    if (!agentOk(req)) return res.status(401).json({ error: 'chave inválida' });
+    const contas = [].concat(req.body?.contas || []).filter((c) => /^[^@\s]+@[^@\s]+$/.test(c?.email)).slice(0, 10).map((c) => ({ email: String(c.email), name: c.name ? String(c.name).slice(0, 80) : null }));
+    state.accounts = { atual: typeof req.body?.atual === 'string' ? req.body.atual : null, contas, at: Date.now() };
+    res.json({ ok: true });
   });
   // Espera comandos até 20 s (o agente pergunta de novo logo em seguida).
   app.get('/api/remoto/comandos', (req, res) => {
@@ -77,6 +86,7 @@ module.exports = (app, ctx) => {
     <button class="small ghost" data-scroll="5" type="button" aria-label="Rolar para baixo">▼</button>
   </div>
 </div>
+<div id="rm-accounts" class="remote-accounts" hidden></div>
 <div id="rm-wrap" class="remote-wrap"><img id="rm-screen" alt="Tela do computador" draggable="false"></div>
 <form id="rm-type" class="remote-type"><label class="vh" for="rm-text">Digitar no computador</label><input id="rm-text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Digitar no computador"><button class="small" type="submit">Enviar</button></form>
 <div class="chips remote-keys">${[['enter', 'Enter'], ['backspace', '⌫'], ['tab', 'Tab'], ['esc', 'Esc'], ['up', '↑'], ['down', '↓'], ['left', '←'], ['right', '→']].map(([k, l]) => `<button class="small ghost" data-key="${k}" type="button">${l}</button>`).join('')}
@@ -107,6 +117,7 @@ ${[['ctrl+c', 'Copiar'], ['ctrl+v', 'Colar'], ['ctrl+a', 'Tudo'], ['ctrl+z', 'De
     state.eventWaiter?.();
     res.json({ ok: true, online: Date.now() - state.agentAt < 30000 });
   });
+  app.get('/remoto/contas', requireLogin, (req, res) => res.json(state.accounts));
   app.get('/remoto/estado', requireLogin, (req, res) => res.json({ online: Date.now() - state.agentAt < 30000, frameAge: state.at ? Date.now() - state.at : null }));
 };
 module.exports.cleanEvent = cleanEvent;

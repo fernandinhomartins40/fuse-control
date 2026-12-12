@@ -80,6 +80,25 @@
     post([{ t: 'text', s: input.value }]);
     input.value = '';
   });
+  // Contas do Claude Code salvas no PC: um toque troca (o VS Code recarrega com a conta escolhida).
+  const accBox = document.getElementById('rm-accounts');
+  const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  async function loadAccounts() {
+    try {
+      const a = await (await fetch('/remoto/contas', { cache: 'no-store' })).json();
+      accBox.hidden = !a.contas?.length;
+      accBox.innerHTML = `<span>Claude Code:</span>${(a.contas || []).map((c) => `<button type="button" class="small ${c.email === a.atual ? '' : 'ghost'}" data-account="${esc(c.email)}"${c.email === a.atual ? ' aria-current="true" disabled' : ''}>${esc(c.name || c.email.split('@')[0])}<small>${esc(c.email)}</small></button>`).join('')}`;
+    } catch { /* tenta de novo no próximo ciclo */ }
+  }
+  accBox.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-account]');
+    if (!b || !confirm(`Trocar o Claude Code para ${b.dataset.account}? O VS Code vai recarregar.`)) return;
+    post([{ t: 'conta', email: b.dataset.account }]);
+    show('warning', 'Trocando a conta...');
+    setTimeout(loadAccounts, 8000);
+  });
+  loadAccounts();
+  setInterval(loadAccounts, 30000);
   // Esta tela se atualiza sozinha: o recarregamento automático do painel fica desligado aqui.
   document.documentElement.dataset.fuseco = 'ocupado';
   loop();

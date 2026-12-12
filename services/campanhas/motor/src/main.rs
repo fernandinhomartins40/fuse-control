@@ -169,6 +169,46 @@ fn kind_and_text(m: &wa::Message) -> Option<(&'static str, String)> {
     Some((kind, String::new()))
 }
 
+// ---- Caixa de entrada: toda mensagem (pessoas e grupos, recebida ou enviada) vira um evento "msg" ----
+static MEDIA_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+const MEDIA_MAX: u64 = 16 * 1024 * 1024;
+
+// Baixa a mídia de uma mensagem recebida (até 16 MB) para a pasta da sessão. Devolve (arquivo, tipo).
+async fn save_media(client: &Client, id: &str, m: &wa::Message) -> Option<(String, String)> {
+    use whatsapp_rust::download::DownloadLimits;
+    let dir = MEDIA_DIR.get()?;
+    let b = m.get_base_message();
+    let (d, mime, len): (&dyn whatsapp_rust::download::Downloadable, Option<String>, Option<u64>) = if let Some(x) = b.image_message.as_option() {
+        (x, x.mimetype.clone(), x.file_length)
+    } else if let Some(x) = b.video_message.as_option() {
+        (x, x.mimetype.clone(), x.file_length)
+    } else if let Some(x) = b.audio_message.as_option() {
+        (x, x.mimetype.clone(), x.file_length)
+    } else if let Some(x) = b.document_message.as_option() {
+        (x, x.mimetype.clone(), x.file_length)
+    } else if let Some(x) = b.sticker_message.as_option() {
+        (x, x.mimetype.clone(), x.file_length)
+    } else {
+        return None;
+    };
+    if len.unwrap_or(0) > MEDIA_MAX {
+        return None;
+    }
+    let mime = mime.unwrap_or_else(|| "application/octet-stream".into());
+    let bytes = client.download(d, DownloadLimits::new(MEDIA_MAX + 1024 * 1024, MEDIA_MAX)).await.ok()?;
+    let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric()).take(64).collect();
+    let path = dir.join(&safe);
+    let _ = tokio::fs::create_dir_all(dir).await;
+    tokio::fs::write(&path, bytes).await.ok()?;
+    Some((path.to_string_lossy().into_owned(), mime))
+}
+
+// Conversa como o servidor guarda: pessoa = "<telefone>@s.whatsapp.net"; grupo = "...@g.us".
+fn msg_json(chat: &str, group: bool, from_me: bool, sender: Option<String>, name: Option<String>, id: &str, ts: i64, m: &wa::Message) -> Option<Value> {
+    let (kind, body) = kind_and_text(m)?;
+    Some(json!({"chat": chat, "group": group, "from_me": from_me, "sender": sender, "name": name, "id": id, "ts": ts, "type": kind, "body": body.chars().take(4000).collect::<String>()}))
+}
+
 async fn on_message(client: &Client, info: &MessageInfo, message: &wa::Message) {
     let src = &info.source;
     // Voto em enquete: vai cifrado para o servidor, que guarda a chave da enquete e pede para abrir (op "vote_decrypt").
@@ -188,6 +228,7 @@ async fn on_message(client: &Client, info: &MessageInfo, message: &wa::Message) 
         }));
         return;
     }
+    live_msg(client, info, message).await;
     let name = (!src.is_from_me && !info.push_name.is_empty()).then(|| info.push_name.to_string());
     let person = src.chat.is_pn() || src.chat.is_lid();
     // Quem é a outra pessoa: em conversa individual, o contato; em grupo, quem escreveu.
@@ -211,13 +252,66 @@ async fn on_message(client: &Client, info: &MessageInfo, message: &wa::Message) 
     }
 }
 
+async fn live_msg(client: &Client, info: &MessageInfo, message: &wa::Message) {
+    let src = &info.source;
+    let group = src.chat.to_string().ends_with("@g.us");
+    if !(group || src.chat.is_pn() || src.chat.is_lid()) {
+        return; // status, canais e listas de transmissão ficam de fora
+    }
+    let chat = if group {
+        src.chat.to_string()
+    } else {
+        let other = if src.is_from_me { &src.chat } else { &src.sender };
+        let alt = if src.is_from_me { &src.recipient_alt } else { &src.sender_alt };
+        match alt.as_ref().filter(|a| a.is_pn()) {
+            Some(a) if !other.is_pn() => format!("{}@s.whatsapp.net", user(a)),
+            _ => match phone_of(client, other).await {
+                Some(p) => format!("{p}@s.whatsapp.net"),
+                None => return,
+            },
+        }
+    };
+    let sender = if src.is_from_me { None } else if group { match src.sender_alt.as_ref().filter(|a| a.is_pn()) { Some(a) => Some(user(a)), None => phone_of(client, &src.sender).await } } else { Some(user(&parse(&chat).unwrap_or_else(|| src.sender.clone()))) };
+    let name = (!src.is_from_me && !info.push_name.is_empty()).then(|| info.push_name.to_string());
+    let id = info.id.to_string();
+    let Some(mut v) = msg_json(&chat, group, src.is_from_me, sender, name, &id, info.timestamp.as_secs(), message) else { return };
+    if !src.is_from_me && let Some((file, mime)) = save_media(client, &id, message).await {
+        v["file"] = json!(file);
+        v["mime"] = json!(mime);
+    }
+    v["ev"] = json!("msg");
+    out(v);
+}
+
 // Histórico que o celular manda ao conectar: quem tem conversa, nomes e telefones.
 async fn on_history(client: &Client, lazy: &whatsapp_rust::types::events::LazyHistorySync) {
     let mut stream = lazy.stream();
     let mut chats = Vec::new();
     while let Ok(Some(c)) = stream.next_conversation() {
         let name = c.name.clone().or(c.display_name.clone());
-        chats.push((c.id.clone(), c.pn_jid.clone(), name));
+        chats.push((c.id.clone(), c.pn_jid.clone(), name.clone()));
+        // Últimas mensagens de cada conversa (sem baixar mídia antiga).
+        if let Some(cj) = parse(&c.id) {
+            let group = c.id.ends_with("@g.us");
+            let chat: Option<String> = if group { Some(c.id.to_string()) } else { c.pn_jid.as_deref().and_then(parse).filter(|p| p.is_pn()).map(|p| format!("{}@s.whatsapp.net", user(&p))).or_else(|| cj.is_pn().then(|| format!("{}@s.whatsapp.net", user(&cj)))) };
+            if let Some(chat) = chat {
+                let mut rows = Vec::new();
+                for h in c.messages.iter().rev().take(40) {
+                    let Some(w) = h.message.as_option() else { continue };
+                    let Some(m) = w.message.as_option() else { continue };
+                    let key = &w.key;
+                    let from_me = key.from_me.unwrap_or(false);
+                    let sender = if from_me { None } else if group { w.participant.as_deref().or(key.participant.as_deref()).and_then(parse).map(|j| user(&j)) } else { Some(user(&parse(&chat).unwrap())) };
+                    let id = key.id.clone().unwrap_or_default();
+                    if let Some(v) = msg_json(&chat, group, from_me, sender, w.push_name.clone(), &id, w.message_timestamp.unwrap_or(0) as i64, m) {
+                        rows.push(v);
+                    }
+                }
+                if !rows.is_empty() {
+                    out(json!({"ev": "msgs", "name": name, "rows": rows}));
+                }
+            }
+        }
     }
     let Ok(rest) = stream.remainder() else { return };
     let pairs: HashMap<String, String> = rest
@@ -557,6 +651,8 @@ async fn main() {
     let _ = log::set_logger(&Log);
     log::set_max_level(std::env::var("MOTOR_LOG").ok().and_then(|l| l.parse().ok()).unwrap_or(log::LevelFilter::Off));
     let db = std::env::args().nth(1).expect("uso: zapfuse-motor <sessao.db>");
+    // Mídias recebidas ficam ao lado da sessão (pasta "midia").
+    let _ = MEDIA_DIR.set(std::path::Path::new(&db).parent().map(|p| p.join("midia")).unwrap_or_else(|| "midia".into()));
     if let Err(e) = start(&db).await {
         out(json!({"ev": "erro", "msg": e}));
         std::process::exit(1);

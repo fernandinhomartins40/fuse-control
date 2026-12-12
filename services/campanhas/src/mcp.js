@@ -6,6 +6,7 @@ const wa = require('./whatsapp');
 const posts = require('./posts');
 const poll = require('./poll');
 const atend = require('./atendimento');
+const conversas = require('./conversas');
 // Conversa do atendimento por id ou telefone.
 function convOf(uid, a) {
   const c = a.id ? atend.convById(uid, Number(a.id)) : atend.listConvs(uid, { limit: 5000 }).find((x) => x.phone === require('./phone').normalizePhone(a.telefone));
@@ -113,6 +114,9 @@ const TOOLS = [
   { name: 'ver_conversa', description: 'Mensagens de uma conversa do atendimento.', inputSchema: obj({ id: int(), telefone: str() }) },
   { name: 'responder_conversa', description: 'Responde um cliente pelo número de atendimento como equipe (a IA fica quieta nessa conversa por 12 h).', inputSchema: obj({ id: int(), telefone: str(), texto: str() }, ['texto']) },
   { name: 'situacao_conversa', description: 'Passa a conversa para a equipe (a IA para) ou devolve para a IA.', inputSchema: obj({ id: int(), telefone: str(), para: { type: 'string', enum: ['ia', 'equipe'] }, motivo: str() }, ['para']) },
+  { name: 'listar_conversas_whatsapp', description: 'Conversas de um WhatsApp (1, 2, 3 ou v): pessoas e grupos, última mensagem e não lidas, como no WhatsApp.', inputSchema: obj({ whatsapp: { type: 'string', enum: ['1', '2', '3', 'v'] }, busca: str(), limite: int() }) },
+  { name: 'ver_mensagens_whatsapp', description: 'Mensagens de uma conversa (grupo ou pessoa) de um WhatsApp, da mais antiga para a mais nova.', inputSchema: obj({ whatsapp: { type: 'string', enum: ['1', '2', '3', 'v'] }, grupo: str(), para: str(), limite: int() }) },
+  { name: 'enviar_mensagem_whatsapp', description: 'Manda agora uma mensagem (texto e/ou mídias da biblioteca) por um WhatsApp escolhido (1, 2 ou 3) para um grupo ou pessoa.', inputSchema: obj({ whatsapp: { type: 'string', enum: ['1', '2', '3'] }, grupo: str(), para: str(), texto: str(), midias: MIDIAS }) },
   { name: 'criar_grupo', description: 'Cria um grupo do WhatsApp com este número como admin.', inputSchema: obj({ nome: str(), telefones: arr(str(), 'Participantes (com DDD)'), descricao: str() }, ['nome']) },
   { name: 'configurar_grupo', description: 'Muda nome, descrição ou foto e abre/fecha o grupo agora (o número precisa ser admin). Para fazer num horário, agende um envio com acao_grupo.', inputSchema: obj({ grupo: str(), nome: str(), descricao: str(), foto: str('Imagem da biblioteca'), fechar: bool('true = só admins enviam'), travar: bool('true = só admins mudam os dados'), mensagens_temporarias: { type: 'string', enum: ['off', '24h', '7d', '90d'] } }, ['grupo']) },
   { name: 'convite_grupo', description: 'Link de convite do grupo (novo_link=true cancela o antigo e cria outro).', inputSchema: obj({ grupo: str(), novo_link: bool() }, ['grupo']) },
@@ -525,6 +529,30 @@ async function callTool(user, name, a = {}) {
     case 'situacao_conversa': {
       const c = atend.setStatus(uid, convOf(uid, a).id, a.para === 'equipe' ? 'humano' : 'ia', { reason: a.motivo });
       return { ok: true, conversa: c.id, com: a.para };
+    }
+    case 'listar_conversas_whatsapp': {
+      const key = String(numeros.key(uid, a.whatsapp || '1'));
+      const groups = wa.get(key).state === 'ready' ? await wa.get(key).listGroups().catch(() => null) : null;
+      return conversas.chats(key, { search: a.busca || '', groups, limit: Math.min(Number(a.limite) || 50, 300) })
+        .map((c) => ({ conversa: c.chat, nome: c.name, grupo: c.group, telefone: c.phone || undefined, ultima: `${c.last_me ? 'eu: ' : ''}${c.last_body || c.last_type}`.slice(0, 160), quando: new Date(c.ts * 1000).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }), nao_lidas: c.unread || 0 }));
+    }
+    case 'ver_mensagens_whatsapp': {
+      const key = String(numeros.key(uid, a.whatsapp || '1'));
+      const t = a.grupo && /@g\.us$/.test(a.grupo) ? { target: a.grupo } : await targetOf(uid, a);
+      if (!t.target) throw new Error('Informe "grupo" ou "para"');
+      const chat = t.target.includes('@') ? t.target : `${t.target}@s.whatsapp.net`;
+      return conversas.messages(key, chat, { limit: Math.min(Number(a.limite) || 40, 200) })
+        .map((m) => ({ de: m.from_me ? 'eu' : m.name || m.sender || 'contato', tipo: m.type, texto: m.body, quando: new Date(m.ts * 1000).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) }));
+    }
+    case 'enviar_mensagem_whatsapp': {
+      const c = wa.get(numeros.key(uid, a.whatsapp || '1'));
+      const t = await targetOf(uid, a);
+      if (!t.target) throw new Error('Informe "grupo" ou "para"');
+      const files = (await mediaIds(uid, a.midias)).map((id) => { const m = media.get(uid, id); return { path: media.fullPath(uid, m), kind: m.kind, mime: m.mime, name: m.name }; });
+      const isGroup = t.target.endsWith('@g.us');
+      const r = await c.sendMessage({ chatId: isGroup ? t.target : undefined, phone: isGroup ? undefined : t.target, template: a.texto || '', files });
+      store.event(uid, 'info', `Mensagem enviada pelo ${numeros.LABEL[a.whatsapp || '1']} para ${t.targetName || t.target} (pela IA).`);
+      return { ok: true, mensagens: r.ids.length };
     }
     case 'criar_grupo': {
       const phones = (a.telefones || []).map((t) => require('./phone').normalizePhone(t)).filter(Boolean);

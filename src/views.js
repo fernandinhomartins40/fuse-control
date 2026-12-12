@@ -19,11 +19,18 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const fmtDate = (ms) => new Date(ms).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
 
 // O endereço do CSS muda quando o arquivo muda: o navegador nunca fica com a versão velha.
-const CSS_HREF = `/static/painel.css?v=${crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname, 'public', 'painel.css'))).digest('hex').slice(0, 10)}`;
+// Endereço de um arquivo de /static com a versão do conteúdo: quando o arquivo muda, o navegador baixa de novo
+// (eles ficam guardados por 30 dias). Vale para CSS e para os scripts.
+const assetVersions = new Map();
+function asset(name) {
+  if (!assetVersions.has(name)) assetVersions.set(name, crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname, 'public', name))).digest('hex').slice(0, 10));
+  return `/static/${name}?v=${assetVersions.get(name)}`;
+}
+const CSS_HREF = asset('painel.css');
 
 function page(title, body, { refresh = false, poll = 0, app = true, scripts = [] } = {}) {
   return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-${poll ? `<meta http-equiv="refresh" content="${poll}">` : ''}${refresh ? '<script src="/static/painel.js" defer></script>' : ''}${app ? '<script src="/static/fuseco.js" defer></script>' : ''}${scripts.map((src) => `<script src="${esc(src)}" defer></script>`).join('')}<title>${esc(title)}</title><meta name="robots" content="noindex"><meta name="theme-color" content="#070b1a">
+${poll ? `<meta http-equiv="refresh" content="${poll}">` : ''}${refresh ? `<script src="${asset('painel.js')}" defer></script>` : ''}${app ? `<script src="${asset('fuseco.js')}" defer></script>` : ''}${scripts.map((src) => `<script src="${esc(src.startsWith('/static/') ? asset(src.slice(8)) : src)}" defer></script>`).join('')}<title>${esc(title)}</title><meta name="robots" content="noindex"><meta name="theme-color" content="#070b1a">
 <link rel="icon" href="/static/favicon-32.png"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png"><link rel="stylesheet" href="${CSS_HREF}"></head><body${app ? ' class="app"' : ''}>${body}</body></html>`;
 }
 

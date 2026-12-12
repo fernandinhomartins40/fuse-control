@@ -55,7 +55,7 @@ def screen_loop():
                 mon = sct.monitors[1]
                 screen.update(left=mon["left"], top=mon["top"], width=mon["width"], height=mon["height"])
                 if not watching.is_set():
-                    r = request("POST", "/api/remoto/tela", b"", {"Content-Type": "image/jpeg"})
+                    r = request("POST", "/api/remoto/tela", b"", {"Content-Type": "image/jpeg", "X-Cursor": cursor_header()})
                     if r.get("watching"):
                         watching.set()
                         last = None
@@ -63,7 +63,7 @@ def screen_loop():
                         time.sleep(3)
                     continue
                 shot = sct.grab(mon)
-                digest = hashlib.md5(shot.rgb).hexdigest()
+                digest = hashlib.md5(shot.rgb).hexdigest() + cursor_header()
                 if digest == last:
                     time.sleep(0.12)
                     continue
@@ -73,7 +73,7 @@ def screen_loop():
                     img = img.resize((MAX_W, round(img.height * MAX_W / img.width)), Image.BILINEAR)
                 buf = io.BytesIO()
                 img.save(buf, "JPEG", quality=60, optimize=False)
-                r = request("POST", "/api/remoto/tela", buf.getvalue(), {"Content-Type": "image/jpeg", "X-Width": str(mon["width"]), "X-Height": str(mon["height"])})
+                r = request("POST", "/api/remoto/tela", buf.getvalue(), {"Content-Type": "image/jpeg", "X-Width": str(mon["width"]), "X-Height": str(mon["height"]), "X-Cursor": cursor_header()})
                 if not r.get("watching"):
                     watching.clear()
             except urllib.error.HTTPError as e:
@@ -82,6 +82,15 @@ def screen_loop():
             except Exception as e:  # rede caiu, tela bloqueada etc.: tenta de novo
                 log(f"tela: {e!r}")
                 time.sleep(3)
+
+
+def cursor_header():
+    """Posição real do mouse (0 a 1), para a seta do celular ficar onde o mouse está."""
+    try:
+        x, y = mouse.position
+        return f"{(x - screen['left']) / max(1, screen['width'] - 1):.4f},{(y - screen['top']) / max(1, screen['height'] - 1):.4f}"
+    except Exception:
+        return ""
 
 
 def point(e):
@@ -103,12 +112,16 @@ def do(e):
     t = e["t"]
     if t in ("click", "dblclick", "right", "move", "down", "up"):
         mouse.position = point(e)
-        if t == "click":
-            mouse.click(Button.left)
-        elif t == "dblclick":
-            mouse.click(Button.left, 2)
-        elif t == "right":
-            mouse.click(Button.right)
+        if t != "move":
+            time.sleep(0.06)  # o Windows (barra de tarefas, menus) precisa "ver" o mouse parado antes do clique
+        if t in ("click", "dblclick", "right"):
+            btn = Button.right if t == "right" else Button.left
+            for i in range(2 if t == "dblclick" else 1):
+                mouse.press(btn)
+                time.sleep(0.04)
+                mouse.release(btn)
+                if i == 0 and t == "dblclick":
+                    time.sleep(0.07)
         elif t == "down":
             mouse.press(Button.left)
         elif t == "up":

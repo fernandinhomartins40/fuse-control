@@ -42,6 +42,9 @@ module.exports = (app, ctx) => {
   app.post('/api/remoto/tela', express.raw({ type: 'image/jpeg', limit: '4mb' }), (req, res) => {
     if (!agentOk(req)) return res.status(401).json({ error: 'chave inválida' });
     state.agentAt = Date.now();
+    // Posição real do mouse no PC ("x,y" de 0 a 1), para a seta do celular acompanhar.
+    const c = String(req.get('x-cursor') || '').match(/^(0(?:\.\d+)?|1(?:\.0+)?),(0(?:\.\d+)?|1(?:\.0+)?)$/);
+    if (c) state.cursor = `${c[1]},${c[2]}`;
     if (Buffer.isBuffer(req.body) && req.body.length) {
       state.frame = req.body;
       state.w = Number(req.get('x-width')) || 0;
@@ -93,12 +96,13 @@ module.exports = (app, ctx) => {
   </div>
   <div id="rm-keys" class="rm-keys" hidden>${[['esc', 'Esc'], ['tab', 'Tab'], ['enter', 'Enter'], ['backspace', '⌫'], ['up', '↑'], ['down', '↓'], ['left', '←'], ['right', '→'], ['page_up', 'PgUp'], ['page_down', 'PgDn']].map(([k, l]) => `<button type="button" data-key="${k}">${l}</button>`).join('')}
 ${[['ctrl+c', 'Copiar'], ['ctrl+v', 'Colar'], ['ctrl+a', 'Tudo'], ['ctrl+z', 'Desfazer'], ['ctrl+s', 'Salvar'], ['alt+tab', 'Alt+Tab'], ['win+d', 'Área de trab.'], ['ctrl+enter', 'Ctrl+Enter']].map(([k, l]) => `<button type="button" data-combo="${k}">${l}</button>`).join('')}
+    <button type="button" data-mode="toque" class="rm-mode">Modo toque</button><button type="button" data-mode="mouse" class="rm-mode">Modo mouse</button>
     <button type="button" data-right>Botão direito</button><button type="button" data-zoom-reset>Zoom normal</button></div>
   <textarea id="rm-kbd" class="rm-kbd" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Teclado do computador"></textarea>
 </div>
 <details class="rm-help"><summary>Como usar</summary><ul>
-  <li><b>Arraste um dedo</b> para mover o mouse; <b>toque</b> para clicar.</li>
-  <li><b>Dois toques e segure</b>, depois arraste: seleciona ou move janelas.</li>
+  <li><b>Modo toque</b> (padrão): toque onde quer clicar; segure um pouco = botão direito; arraste = selecionar ou mover.</li>
+  <li><b>Modo mouse</b> (como o RustDesk): arraste um dedo para mover a seta e toque para clicar nela; dois toques e segure = arrastar.</li>
   <li><b>Dois dedos</b>: toque = botão direito, arraste = rolar, pinça = zoom.</li>
   <li>${icon('keyboard')} abre o teclado do celular; ${icon('ellipsis')} tem os atalhos (copiar, colar, Esc...).</li>
 </ul></details>
@@ -113,7 +117,7 @@ ${[['ctrl+c', 'Copiar'], ['ctrl+v', 'Colar'], ['ctrl+a', 'Tudo'], ['ctrl+z', 'De
     const send = () => {
       clearTimeout(timer);
       if (!state.frame) return res.status(204).end();
-      res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', 'X-Ver': String(state.ver), 'X-Width': String(state.w), 'X-Height': String(state.h), 'X-Age': String(Date.now() - state.at) }).send(state.frame);
+      res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', 'X-Ver': String(state.ver), 'X-Width': String(state.w), 'X-Height': String(state.h), 'X-Age': String(Date.now() - state.at), 'X-Cursor': state.cursor || '' }).send(state.frame);
     };
     if (state.frame && state.ver > after) return send();
     timer = setTimeout(() => { state.frameWaiters.delete(send); send(); }, 8000);

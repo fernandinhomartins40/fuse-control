@@ -23,6 +23,7 @@
         if (!r.ok) throw new Error();
         ver = Number(r.headers.get('x-ver')) || ver;
         const age = Number(r.headers.get('x-age')) || 0;
+        window.rmSyncCursor?.(r.headers.get('x-cursor'));
         const url = URL.createObjectURL(await r.blob());
         // Só troca depois que a imagem nova estiver pronta (sem piscar nem ícone quebrado).
         const next = new Image();
@@ -61,19 +62,27 @@
   const at = () => ({ x: pos.x, y: pos.y });
 
   // ---- Gestos de toque ----
-  let one = null, two = null, lastTapEnd = 0, dragging = false;
+  // Modo "toque": tocar clica onde o dedo tocou. Modo "mouse" (RustDesk): arrastar move a seta e tocar clica nela.
+  let mode = localStorage.getItem('rm-mode') || 'toque';
+  let one = null, two = null, lastTapEnd = 0, dragging = false, touching = false, lastLocalMove = 0;
+  const TAP_MS = 600, TAP_MOVE = 16, DEAD = 7;
   const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
   const mid = (a, b) => ({ x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 });
+  const touchPoint = (t) => { const r = img.getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (t.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (t.clientY - r.top) / r.height)) }; };
+  const setPos = (p) => { pos.x = p.x; pos.y = p.y; drawCursor(); lastLocalMove = Date.now(); };
 
   stage.addEventListener('touchstart', (e) => {
     if (e.target.closest('.rm-dock, .rm-keys')) return;
     e.preventDefault();
+    touching = true;
     if (e.touches.length === 1) {
       const t = e.touches[0];
-      // Segundo toque logo depois de um toque: segura e arrasta (selecionar, mover janela).
-      one = { x: t.clientX, y: t.clientY, t0: Date.now(), moved: 0, armDrag: Date.now() - lastTapEnd < 300 };
+      one = { x: t.clientX, y: t.clientY, sx: t.clientX, sy: t.clientY, t0: Date.now(), moved: 0, live: false, start: { ...pos }, armDrag: Date.now() - lastTapEnd < 350 };
+      // Modo toque: segurar parado meio segundo = botão direito.
+      if (mode === 'toque') one.hold = setTimeout(() => { if (one && !one.live) { one.held = true; post([{ t: 'right', ...touchPoint(t) }]); navigator.vibrate?.(20); } }, 650);
       two = null;
     } else if (e.touches.length === 2) {
+      clearTimeout(one?.hold);
       const [a, b] = e.touches;
       two = { d0: dist(a, b), s0: zoom.s, m: mid(a, b), t0: Date.now(), moved: 0, scrollAcc: 0, pinch: false };
       one = null;
@@ -83,30 +92,40 @@
   stage.addEventListener('touchmove', (e) => {
     if (e.target.closest('.rm-dock, .rm-keys')) return;
     e.preventDefault();
-    const w = view.offsetWidth * zoom.s;
     if (one && e.touches.length === 1) {
       const t = e.touches[0];
       const dx = t.clientX - one.x, dy = t.clientY - one.y;
-      one.x = t.clientX; one.y = t.clientY; one.moved += Math.abs(dx) + Math.abs(dy);
-      if (one.armDrag && !dragging && one.moved > 6) { dragging = true; post([{ t: 'down', ...at() }]); }
-      pos.x = Math.min(1, Math.max(0, pos.x + (dx * SPEED) / w));
-      pos.y = Math.min(1, Math.max(0, pos.y + (dy * SPEED) / (view.offsetHeight * zoom.s)));
-      drawCursor(); follow(); sendMove();
+      one.x = t.clientX; one.y = t.clientY;
+      one.moved = Math.hypot(t.clientX - one.sx, t.clientY - one.sy);
+      // Zona morta: a tremida natural do dedo não mexe o mouse nem cancela o clique.
+      if (!one.live && one.moved < DEAD) return;
+      if (!one.live) { one.live = true; clearTimeout(one.hold); }
+      if (mode === 'toque') {
+        // Arrastar o dedo = arrastar com o botão apertado (selecionar, mover janela).
+        const p = touchPoint(t);
+        if (!dragging) { dragging = true; post([{ t: 'down', ...touchPoint({ clientX: one.sx, clientY: one.sy }) }]); }
+        setPos(p); follow(); sendMove();
+        return;
+      }
+      if (one.armDrag && !dragging) { dragging = true; post([{ t: 'down', ...at() }]); }
+      // Aceleração: devagar = preciso; rápido = anda longe.
+      const speed = 0.9 + Math.min(2.2, Math.hypot(dx, dy) / 7);
+      const w = view.offsetWidth * zoom.s, h = view.offsetHeight * zoom.s;
+      setPos({ x: Math.min(1, Math.max(0, pos.x + (dx * speed) / w)), y: Math.min(1, Math.max(0, pos.y + (dy * speed) / h)) });
+      follow(); sendMove();
     } else if (two && e.touches.length === 2) {
       const [a, b] = e.touches;
       const d = dist(a, b), m = mid(a, b);
       const dy = m.y - two.m.y;
       two.moved += Math.abs(m.x - two.m.x) + Math.abs(dy);
       if (two.pinch || Math.abs(d - two.d0) > 30) {
-        // Pinça: zoom em volta do mouse.
         two.pinch = true;
         zoom.s = Math.min(4, Math.max(1, two.s0 * (d / two.d0)));
         applyView(); follow();
       } else {
-        // Dois dedos subindo/descendo: rola (como no celular).
         two.scrollAcc += dy;
-        const steps = Math.trunc(two.scrollAcc / 25);
-        if (steps) { two.scrollAcc -= steps * 25; post([{ t: 'scroll', dy: -steps * 2, ...at() }]); }
+        const steps = Math.trunc(two.scrollAcc / 22);
+        if (steps) { two.scrollAcc -= steps * 22; post([{ t: 'scroll', dy: -steps * 2, ...at() }]); }
       }
       two.m = m;
     }
@@ -116,15 +135,32 @@
     if (e.target.closest('.rm-dock, .rm-keys')) return;
     e.preventDefault();
     if (one && e.touches.length === 0) {
-      const quick = Date.now() - one.t0 < 280 && one.moved < 10;
+      clearTimeout(one.hold);
+      const tap = !one.live && !one.held && Date.now() - one.t0 < TAP_MS && one.moved < TAP_MOVE;
       if (dragging) { dragging = false; post([{ t: 'up', ...at() }]); }
-      else if (quick) { post([{ t: one.armDrag ? 'dblclick' : 'click', ...at() }]); lastTapEnd = one.armDrag ? 0 : Date.now(); }
+      else if (tap) {
+        // Clica onde a seta estava ao tocar (modo mouse) ou onde o dedo tocou (modo toque).
+        const p = mode === 'toque' ? touchPoint({ clientX: one.sx, clientY: one.sy }) : one.start;
+        setPos(p);
+        post([{ t: one.armDrag ? 'dblclick' : 'click', ...p }]);
+        lastTapEnd = one.armDrag ? 0 : Date.now();
+      }
       one = null;
     } else if (two && e.touches.length < 2) {
-      if (!two.pinch && Date.now() - two.t0 < 300 && two.moved < 15) post([{ t: 'right', ...at() }]);
+      if (!two.pinch && Date.now() - two.t0 < 350 && two.moved < 18) post([{ t: 'right', ...at() }]);
       two = null;
     }
+    if (e.touches.length === 0) touching = false;
   }, { passive: false });
+
+  // A seta segue o mouse real do PC quando ninguém está mexendo pelo celular.
+  window.rmSyncCursor = (hdr) => {
+    const m = /^([\d.]+),([\d.]+)$/.exec(hdr || '');
+    if (!m || touching || dragging || Date.now() - lastLocalMove < 1500) return;
+    pos.x = Number(m[1]); pos.y = Number(m[2]); drawCursor();
+  };
+  window.rmSetMode = (m) => { mode = m; localStorage.setItem('rm-mode', m); };
+  window.rmMode = () => mode;
 
   // Computador (mouse de verdade): clica onde apontar e rola com a roda.
   const absolute = (e) => { const r = img.getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) }; };
@@ -162,7 +198,10 @@
     else if (b.dataset.combo) post([{ t: 'combo', k: b.dataset.combo }]);
     else if (b.hasAttribute('data-right')) post([{ t: 'right', ...at() }]);
     else if (b.hasAttribute('data-zoom-reset')) { zoom.s = 1; follow(); }
+    else if (b.dataset.mode) { window.rmSetMode(b.dataset.mode); paintMode(); }
   });
+  const paintMode = () => keys.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === window.rmMode())));
+  paintMode();
   $('rm-full-top').addEventListener('click', () => $('rm-full-btn').click());
   $('rm-full-btn').addEventListener('click', () => {
     const on = document.body.classList.toggle('rm-full');

@@ -358,3 +358,4 @@ body.rm-full .rm-dock{bottom:calc(10px + env(safe-area-inset-bottom));right:calc
 @media (max-width:820px){
   .toprow{padding-top:calc(10px + env(safe-area-inset-top));padding-left:calc(16px + env(safe-area-inset-left));padding-right:calc(12px + env(safe-area-inset-right))}
 }
+.rm-keys .rm-mode[aria-pressed="true"]{background:var(--violet);border-color:var(--violet)}

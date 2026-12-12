@@ -80,21 +80,20 @@ module.exports = (app, ctx) => {
   app.get('/remoto', requireLogin, (req, res) => {
     if (Date.now() - state.audited > 30 * 60000) { audit({ action: 'remoto.abrir' }); state.audited = Date.now(); }
     res.send(views.page('Computador, Fuse Control', `${views.header('/remoto')}<main class="remote-main">
-<div class="remote-bar">
-  <span id="rm-status" class="pill">Conectando</span>
-  <div class="chips">
-    <button class="small ghost" data-mode="click" aria-pressed="true" type="button">Clique</button>
-    <button class="small ghost" data-mode="right" aria-pressed="false" type="button">Botão direito</button>
-    <button class="small ghost" data-mode="drag" aria-pressed="false" type="button">Arrastar</button>
-    <button class="small ghost" id="rm-zoom" aria-pressed="false" type="button">${icon('search')}Zoom</button>
-    <button class="small ghost" data-scroll="-5" type="button" aria-label="Rolar para cima">▲</button>
-    <button class="small ghost" data-scroll="5" type="button" aria-label="Rolar para baixo">▼</button>
+<div id="rm-stage" class="rm-stage">
+  <div id="rm-view" class="rm-view"><img id="rm-screen" alt="Tela do computador" draggable="false"><span id="rm-cursor" class="rm-cursor" aria-hidden="true"></span></div>
+  <span id="rm-status" class="pill rm-status">Conectando</span>
+  <div class="rm-dock">
+    <button id="rm-kbd-btn" type="button" aria-label="Abrir o teclado">${icon('keyboard')}</button>
+    <button id="rm-more-btn" type="button" aria-label="Atalhos" aria-expanded="false">${icon('ellipsis')}</button>
+    <button id="rm-full-btn" type="button" aria-label="Tela cheia">${icon('maximize')}</button>
   </div>
+  <div id="rm-keys" class="rm-keys" hidden>${[['esc', 'Esc'], ['tab', 'Tab'], ['enter', 'Enter'], ['backspace', '⌫'], ['up', '↑'], ['down', '↓'], ['left', '←'], ['right', '→'], ['page_up', 'PgUp'], ['page_down', 'PgDn']].map(([k, l]) => `<button type="button" data-key="${k}">${l}</button>`).join('')}
+${[['ctrl+c', 'Copiar'], ['ctrl+v', 'Colar'], ['ctrl+a', 'Tudo'], ['ctrl+z', 'Desfazer'], ['ctrl+s', 'Salvar'], ['alt+tab', 'Alt+Tab'], ['win+d', 'Área de trab.'], ['ctrl+enter', 'Ctrl+Enter']].map(([k, l]) => `<button type="button" data-combo="${k}">${l}</button>`).join('')}
+    <button type="button" data-right>Botão direito</button><button type="button" data-zoom-reset>Zoom normal</button></div>
+  <textarea id="rm-kbd" class="rm-kbd" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Teclado do computador"></textarea>
 </div>
-<div id="rm-wrap" class="remote-wrap"><img id="rm-screen" alt="Tela do computador" draggable="false"></div>
-<form id="rm-type" class="remote-type"><label class="vh" for="rm-text">Digitar no computador</label><input id="rm-text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Digitar no computador"><button class="small" type="submit">Enviar</button></form>
-<div class="chips remote-keys">${[['enter', 'Enter'], ['backspace', '⌫'], ['tab', 'Tab'], ['esc', 'Esc'], ['up', '↑'], ['down', '↓'], ['left', '←'], ['right', '→']].map(([k, l]) => `<button class="small ghost" data-key="${k}" type="button">${l}</button>`).join('')}
-${[['ctrl+c', 'Copiar'], ['ctrl+v', 'Colar'], ['ctrl+a', 'Tudo'], ['ctrl+z', 'Desfazer'], ['alt+tab', 'Alt+Tab'], ['win+d', 'Área de trabalho']].map(([k, l]) => `<button class="small ghost" data-combo="${k}" type="button">${l}</button>`).join('')}</div>
+<p class="rm-help">Arraste um dedo para mover o mouse · toque = clique · dois toques e segure = arrastar · dois dedos: toque = botão direito, arraste = rolar, pinça = zoom</p>
 <div id="rm-accounts" class="remote-accounts" hidden></div>
 </main>`, { scripts: ['/static/remoto.js'] }));
   });

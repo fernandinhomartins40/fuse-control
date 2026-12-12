@@ -275,16 +275,26 @@ td details form{min-width:240px;padding-top:6px}td details summary{cursor:pointe
 .key ol{padding-left:22px;margin:10px 0}.key li+li{margin-top:6px}.key label{margin-top:0}
 .key .search{margin-top:6px}.key .search input{flex:1 1 200px}
 
-/* Computador remoto */
+/* Computador remoto (jeito RustDesk: um dedo move o mouse, toque clica) */
 .remote-main{padding-top:14px}
-.remote-bar{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:10px}
-.remote-bar [aria-pressed="true"]{background:var(--violet);color:#fff;border-color:var(--violet)}
-.remote-wrap{background:#0b1024;border-radius:12px;overflow:hidden;touch-action:manipulation;user-select:none;-webkit-user-select:none}
-.remote-wrap img{display:block;width:100%;height:auto;cursor:crosshair;-webkit-touch-callout:none}
-.remote-wrap.zoom{overflow:auto;max-height:72vh}
-.remote-wrap.zoom img{width:220%;max-width:none}
-.remote-type{display:flex;gap:8px;margin-top:10px}.remote-type input{flex:1}
-.remote-keys{margin-top:10px}
+.rm-stage{position:relative;background:#05070f;border-radius:14px;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;display:flex;justify-content:center;align-items:flex-start;min-height:200px}
+.rm-view{position:relative;display:inline-block;transform-origin:0 0;line-height:0}
+.rm-view img{display:block;max-width:100%;height:auto;-webkit-touch-callout:none;pointer-events:auto}
+.rm-cursor{position:absolute;width:16px;height:22px;margin:-1px 0 0 -1px;pointer-events:none;background:#fff;clip-path:polygon(0 0,0 100%,28% 76%,46% 100%,62% 92%,45% 70%,80% 70%);filter:drop-shadow(0 0 1.5px #000) drop-shadow(0 0 1px #000);z-index:2}
+.rm-status{position:absolute;top:8px;left:8px;z-index:3;opacity:.92}
+.rm-dock{position:absolute;right:8px;top:8px;z-index:4;display:flex;flex-direction:column;gap:8px}
+.rm-dock button{width:42px;height:42px;min-height:0;padding:0;border-radius:50%;background:rgba(11,16,36,.78);color:#fff;border:1px solid rgba(255,255,255,.18);backdrop-filter:blur(6px)}
+.rm-dock button .i{width:20px;height:20px}.rm-dock [aria-expanded="true"]{background:var(--violet)}
+.rm-keys{position:absolute;right:58px;top:8px;z-index:4;display:grid;grid-template-columns:repeat(3,auto);gap:6px;padding:8px;border-radius:14px;background:rgba(11,16,36,.88);backdrop-filter:blur(8px);max-width:calc(100% - 70px)}
+.rm-keys button{min-height:36px;padding:6px 10px;font-size:13px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.15);color:#fff;border-radius:9px}
+.rm-kbd{position:absolute;left:0;bottom:0;width:1px;height:1px;opacity:0;font-size:16px;border:0;padding:0;resize:none}
+.rm-help{color:var(--quiet);font-size:13.5px;margin:8px 2px 12px}
+/* Tela cheia: só a tela do computador, no celular inteiro */
+body.rm-full{overflow:hidden}
+body.rm-full .shell,body.rm-full .rm-help,body.rm-full .remote-accounts,body.rm-full .fuseco,body.rm-full .fuseco-fala{display:none!important}
+body.rm-full .rm-stage{position:fixed;inset:0;border-radius:0;z-index:100;align-items:center;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+body.rm-full .rm-view img{max-width:100vw;max-height:100dvh;width:auto}
+.rm-stage:fullscreen{align-items:center}.rm-stage:fullscreen .rm-view img{max-width:100vw;max-height:100vh;width:auto}
 .remote-accounts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}.remote-accounts>span{font-weight:600}
 .remote-accounts button{flex-direction:column;align-items:flex-start;gap:0;line-height:1.2}.remote-accounts small{font-size:11.5px;opacity:.75;font-weight:400}
 .remote-add{display:flex;gap:8px;align-items:center;margin:0}.remote-add select{width:auto;max-width:320px}

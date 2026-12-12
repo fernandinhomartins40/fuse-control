@@ -31,13 +31,13 @@ module.exports = (app, ctx) => {
 <label for="n${r.id}">Notas</label><input id="n${r.id}" name="notas" value="${esc(r.notas)}" maxlength="1000">
 <button>Salvar</button><p style="margin-top:10px"><a class="muted" href="https://github.com/${esc(owner)}/${esc(r.repo)}" target="_blank" rel="noopener">Ver código no GitHub</a></p></form></details>`;
       }).join('');
-      return `<section class="lane"><h2>${st[0].toUpperCase() + st.slice(1)}<span>${items.length}</span></h2>${cards || '<p class="muted">Nenhum projeto</p>'}</section>`;
+      return `<section class="lane" data-etapa="${st}"><h2>${st[0].toUpperCase() + st.slice(1)}<span>${items.length}</span></h2>${cards || '<p class="muted">Nenhum projeto</p>'}</section>`;
     }).join('');
     const ghBtn = group === 'clientes' || !process.env.GH_TOKEN ? ''
       : `<form method="post" action="/esteira/importar-github"><button class="ghost">${icon('folder-git-2')}Importar do GitHub</button></form>`;
     res.send(views.page('Esteira, Fuse Control', `${views.header('/esteira', group)}<main style="max-width:none">
-<div class="head"><div><h1>Esteira</h1><p>Seus ${rows.length} projetos, da ideia à produção. Abra um projeto para mudar a etapa ou anotar a próxima ação.</p></div>${ghBtn}</div>
-<div class="board">${cols}</div></main>`));
+<div class="head"><div><h1>Esteira</h1><p>Seus ${rows.length} projetos, da ideia à produção. Arraste um projeto para outra etapa (no celular, segure o dedo nele antes). Abra o projeto para anotar a próxima ação.</p></div>${ghBtn}</div>
+<div class="board">${cols}</div></main>`, { scripts: ['/static/esteira.js'] }));
   });
 
   app.post('/esteira/importar-github', requireLogin, async (req, res) => {

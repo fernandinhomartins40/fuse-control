@@ -4300,7 +4300,7 @@ async function openArte(id) {
 let atData = null, atConv = null, atFilter = '';
 const AT_ROLE = { cliente: 'Cliente', ia: 'IA', humano: 'Equipe', nota: '' };
 async function loadAtendimento() {
-  try { atData = await api('/api/atendimento'); } catch (err) { return toast(err.message, true); }
+  try { atData = await api('api/atendimento'); } catch (err) { return toast(err.message, true); }
   const c = atData.config, s = atData.stats;
   $('at-state').textContent = !c.on ? 'Desligado' : c.connected ? `Ligado · WhatsApp ${c.slot}` : `Ligado · conecte o WhatsApp ${c.slot}`;
   $('at-state').className = `pill ${c.on ? (c.connected ? 'ok' : 'paused') : ''}`;
@@ -4324,7 +4324,7 @@ async function openAtConv(id, scroll = true) {
   atConv = id;
   renderAtConvs();
   let c;
-  try { c = await api(`/api/atendimento/conversas/${id}`); } catch (err) { return toast(err.message, true); }
+  try { c = await api(`api/atendimento/conversas/${id}`); } catch (err) { return toast(err.message, true); }
   const human = c.status === 'humano' && (!c.human_until || c.human_until > Date.now());
   $('h-at-thread').textContent = c.name || formatPhone(c.phone);
   $('at-thread-actions').innerHTML = human ? '<button class="soft small" data-at-status="ia" type="button">Devolver para a IA</button>' : '<button class="soft small" data-at-status="equipe" type="button">Assumir a conversa</button>';
@@ -4345,7 +4345,7 @@ async function editAtProduct(p = {}) {
     <label class="check"><input type="checkbox" name="ativo" value="1"${p.active === 0 ? '' : ' checked'}> Ativo (a IA usa)</label>`, 'Salvar');
   if (!r) return;
   try {
-    await send('/api/atendimento/produtos', 'POST', { id: p.id, marca: r.marca || null, nome: r.nome, resumo: r.resumo, planos: r.planos, pagamento: r.pagamento, links: r.links, duvidas: r.duvidas, nunca_dizer: r.nunca_dizer, quando_chamar_humano: r.quando_chamar_humano, ativo: r.ativo === '1' });
+    await send('api/atendimento/produtos', 'POST', { id: p.id, marca: r.marca || null, nome: r.nome, resumo: r.resumo, planos: r.planos, pagamento: r.pagamento, links: r.links, duvidas: r.duvidas, nunca_dizer: r.nunca_dizer, quando_chamar_humano: r.quando_chamar_humano, ativo: r.ativo === '1' });
     toast('Produto salvo.');
     loadAtendimento();
   } catch (err) { toast(err.message, true); }
@@ -4363,16 +4363,16 @@ $('view-atendimento').addEventListener('click', async (e) => {
   if (!t) return;
   if (t.dataset.atFilter !== undefined) { atFilter = t.dataset.atFilter; renderAtConvs(); }
   if (t.dataset.atConv) openAtConv(Number(t.dataset.atConv));
-  if (t.dataset.atStatus) { try { await send(`/api/atendimento/conversas/${atConv}/situacao`, 'POST', { para: t.dataset.atStatus }); loadAtendimento(); } catch (err) { toast(err.message, true); } }
+  if (t.dataset.atStatus) { try { await send(`api/atendimento/conversas/${atConv}/situacao`, 'POST', { para: t.dataset.atStatus }); loadAtendimento(); } catch (err) { toast(err.message, true); } }
   if (t.dataset.atEdit) editAtProduct(atData.products.find((p) => p.id === Number(t.dataset.atEdit)));
-  if (t.dataset.atDel && await confirmBox('Apagar produto', 'A IA deixa de saber sobre ele.', 'Apagar')) { await send(`/api/atendimento/produtos/${t.dataset.atDel}`, 'DELETE'); loadAtendimento(); }
+  if (t.dataset.atDel && await confirmBox('Apagar produto', 'A IA deixa de saber sobre ele.', 'Apagar')) { await send(`api/atendimento/produtos/${t.dataset.atDel}`, 'DELETE'); loadAtendimento(); }
   if (t.id === 'btn-at-new') editAtProduct();
 });
 $('at-reply').onsubmit = async (e) => {
   e.preventDefault();
   const text = $('at-reply-text').value.trim();
   if (!text || !atConv) return;
-  try { await send(`/api/atendimento/conversas/${atConv}/responder`, 'POST', { text }); $('at-reply-text').value = ''; toast('Enviado. A IA fica quieta nesta conversa por 12 h.'); loadAtendimento(); } catch (err) { toast(err.message, true); }
+  try { await send(`api/atendimento/conversas/${atConv}/responder`, 'POST', { text }); $('at-reply-text').value = ''; toast('Enviado. A IA fica quieta nesta conversa por 12 h.'); loadAtendimento(); } catch (err) { toast(err.message, true); }
 };
 $('at-test').onsubmit = async (e) => {
   e.preventDefault();
@@ -4380,14 +4380,14 @@ $('at-test').onsubmit = async (e) => {
   if (!text) return;
   $('at-test-out').textContent = 'Pensando...';
   try {
-    const r = await send('/api/atendimento/testar', 'POST', { text });
+    const r = await send('api/atendimento/testar', 'POST', { text });
     $('at-test-out').innerHTML = `<p class="at-msg ia">${esc(r.resposta || '')}</p>${r.humano ? `<p>Chamaria a equipe: ${esc(r.motivo || '')}</p>` : ''}${r.produto ? `<p>Produto identificado: ${esc(atData.products.find((p) => p.id === Number(r.produto))?.name || r.produto)}</p>` : ''}`;
   } catch (err) { $('at-test-out').textContent = err.message; }
 };
 $('at-cfg').onsubmit = async (e) => {
   e.preventDefault();
   try {
-    await send('/api/atendimento/config', 'POST', { on: $('at-on').checked, slot: $('at-slot').value, owner: $('at-owner').value, hours: $('at-hours').value, company: $('at-company').value, ...($('at-key').value.trim() ? { key: $('at-key').value.trim() } : {}) });
+    await send('api/atendimento/config', 'POST', { on: $('at-on').checked, slot: $('at-slot').value, owner: $('at-owner').value, hours: $('at-hours').value, company: $('at-company').value, ...($('at-key').value.trim() ? { key: $('at-key').value.trim() } : {}) });
     toast('Ajustes do atendimento salvos.');
     loadAtendimento();
   } catch (err) { toast(err.message, true); }

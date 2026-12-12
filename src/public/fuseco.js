@@ -13,7 +13,7 @@
 
   const btn = document.createElement('button');
   btn.type = 'button';
-  btn.className = 'fuseco';
+  btn.className = location.pathname === '/assistente' ? 'fuseco aqui' : 'fuseco';
   btn.innerHTML = '<i aria-hidden="true"></i><span></span>';
   const bubble = document.createElement('p');
   bubble.className = 'fuseco-fala';

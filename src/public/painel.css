@@ -367,3 +367,22 @@ body.rm-full .rm-dock{bottom:calc(10px + env(safe-area-inset-bottom));right:calc
   .sheet-area h2 a[aria-current]{color:var(--violet)}
   .sheet-area h2 a:active{background:#e8ebfa}
 }
+/* Celular: páginas mais curtas e alvos de toque maiores */
+@media (max-width:820px){
+  /* números lado a lado, não um por tela */
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .stats .card{padding:14px 16px}.stats .card span{font-size:13.5px}.stats .card b{font-size:21px}
+  .stats>:last-child:nth-child(odd),.kpis>:last-child:nth-child(odd){grid-column:1/-1}
+  /* filtros: busca numa linha, as listas dividem a de baixo */
+  .search>select{flex:1 1 40%!important}
+  /* Esteira: uma etapa por vez, deslizando para o lado */
+  .board{scroll-snap-type:x mandatory;margin:0 -16px;padding:0 16px 16px;scroll-padding:0 16px}
+  .lane{flex:0 0 84%;scroll-snap-align:start}
+  /* voz do Fuseco: no celular ela fica no botão do meio; o flutuante só aparece ligado ou na página dele */
+  .fuseco[data-s=off]:not(.aqui){display:none}
+  /* links e "Editar" em listas: altura de dedo */
+  main td a,.block .row>a{display:inline-flex;align-items:center;min-height:40px}
+  main td summary,main details>summary{padding-block:9px}
+  /* lembretes mais baixos */
+  .todo li{grid-template-columns:32px 1fr;gap:10px;padding:12px 14px}.todo .sign{width:32px;height:32px}.todo .sign .i{width:17px;height:17px}.todo li>.btn{min-height:38px;padding:6px 12px;font-size:14px}
+}

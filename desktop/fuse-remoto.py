@@ -273,20 +273,47 @@ def report():
         log(f"contas: {e!r}")
 
 
+def vscode_windows():
+    """Janelas abertas do VS Code (todas as pastas)."""
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(h, _):
+        if u.IsWindowVisible(h):
+            n = u.GetWindowTextLengthW(h)
+            b = ctypes.create_unicode_buffer(n + 1)
+            u.GetWindowTextW(h, b, n + 1)
+            if b.value.endswith("Visual Studio Code"):
+                found.append(h)
+        return True
+
+    u.EnumWindows(cb, 0)
+    return found
+
+
 def reload_vscode():
-    """Recarrega a janela do VS Code para o Claude Code ler o novo login."""
-    import subprocess
-    subprocess.run(["powershell", "-NoProfile", "-Command", "(New-Object -ComObject WScript.Shell).AppActivate('Visual Studio Code') | Out-Null"], timeout=15, creationflags=0x08000000)
-    time.sleep(0.8)
-    for k in (Key.ctrl, Key.shift):
-        keyboard.press(k)
-    press("p")
-    for k in (Key.shift, Key.ctrl):
-        keyboard.release(k)
-    time.sleep(0.8)
-    keyboard.type("Developer: Reload Window")
-    time.sleep(0.6)
-    press("enter")
+    """Recarrega TODAS as janelas do VS Code: cada uma volta com o novo login (e o Remote Control, que liga sozinho)."""
+    import ctypes
+    u = ctypes.windll.user32
+    for h in vscode_windows():
+        u.ShowWindow(h, 9)
+        u.keybd_event(0x12, 0, 0, 0)  # Alt: o Windows só deixa trazer janela para a frente assim
+        u.SetForegroundWindow(h)
+        u.keybd_event(0x12, 0, 2, 0)
+        time.sleep(0.9)
+        for k in (Key.ctrl, Key.shift):
+            keyboard.press(k)
+        press("p")
+        for k in (Key.shift, Key.ctrl):
+            keyboard.release(k)
+        time.sleep(0.8)
+        keyboard.type("Developer: Reload Window")
+        time.sleep(0.6)
+        press("enter")
+        time.sleep(2.5)
 
 
 def use_account(email):

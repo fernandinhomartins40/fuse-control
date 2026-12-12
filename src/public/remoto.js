@@ -20,6 +20,10 @@
         ver = Number(r.headers.get('x-ver')) || ver;
         const age = Number(r.headers.get('x-age')) || 0;
         const url = URL.createObjectURL(await r.blob());
+        // Só troca depois que a imagem nova estiver pronta (sem piscar nem ícone quebrado).
+        const next = new Image();
+        next.src = url;
+        await next.decode().catch(() => {});
         img.src = url;
         if (lastUrl) URL.revokeObjectURL(lastUrl);
         lastUrl = url;

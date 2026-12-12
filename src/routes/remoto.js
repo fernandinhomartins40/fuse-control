@@ -91,11 +91,11 @@ module.exports = (app, ctx) => {
     <button class="small ghost" data-scroll="5" type="button" aria-label="Rolar para baixo">▼</button>
   </div>
 </div>
-<div id="rm-accounts" class="remote-accounts" hidden></div>
 <div id="rm-wrap" class="remote-wrap"><img id="rm-screen" alt="Tela do computador" draggable="false"></div>
 <form id="rm-type" class="remote-type"><label class="vh" for="rm-text">Digitar no computador</label><input id="rm-text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Digitar no computador"><button class="small" type="submit">Enviar</button></form>
 <div class="chips remote-keys">${[['enter', 'Enter'], ['backspace', '⌫'], ['tab', 'Tab'], ['esc', 'Esc'], ['up', '↑'], ['down', '↓'], ['left', '←'], ['right', '→']].map(([k, l]) => `<button class="small ghost" data-key="${k}" type="button">${l}</button>`).join('')}
 ${[['ctrl+c', 'Copiar'], ['ctrl+v', 'Colar'], ['ctrl+a', 'Tudo'], ['ctrl+z', 'Desfazer'], ['alt+tab', 'Alt+Tab'], ['win+d', 'Área de trabalho']].map(([k, l]) => `<button class="small ghost" data-combo="${k}" type="button">${l}</button>`).join('')}</div>
+<div id="rm-accounts" class="remote-accounts" hidden></div>
 </main>`, { scripts: ['/static/remoto.js'] }));
   });
   // Tela mais nova que a versão informada (espera até 8 s por uma nova).

@@ -52,8 +52,17 @@ function header(active = '/', group = 'startups') {
   const sub = here.pages.length > 1 ? `<nav class="subnav ${here.id}" aria-label="${here.label}">${here.pages.map(([href, label]) => `<a href="${link(href)}"${href === active ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>` : '';
   const panel = (g, href, label) => `<a href="${href}"${g === group ? ' aria-current="true"' : ''}>${label}</a>`;
   const out = `<form class="out" method="post" action="/logout"><button title="Sair">${icon('log-out')}<span>Sair</span></button></form>`;
+  // Celular: barra de app com 5 itens (Fuseco no meio, em destaque) e "Mais" com todas as áreas.
+  const tab = (href, ico, label, on, cls = '') => `<a class="tab ${cls}" href="${href}"${on ? ' aria-current="page"' : ''}><i>${icon(ico)}</i><span>${label}</span></a>`;
+  const inTabs = ['inicio', 'campanhas', 'assistente'].includes(here.id) || active === '/remoto';
+  const more = `<details class="tab more"${inTabs ? '' : ' data-on'}><summary><i>${icon('menu')}</i><span>Mais</span></summary>
+<div class="sheet" role="dialog" aria-label="Todas as áreas"><span class="grip" aria-hidden="true"></span>
+<nav class="switch" aria-label="Painel">${panel('startups', '/', 'Startups')}${panel('clientes', '/clientes', 'Clientes')}</nav>
+${areas.filter((x) => !['inicio', 'assistente'].includes(x.id)).map((x) => `<section class="sheet-area ${x.id}"><h2><i>${icon(x.icon)}</i>${x.label}</h2><div>${x.pages.map(([href, label]) => `<a href="${link(href)}"${href === active ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</div></section>`).join('')}
+<form method="post" action="/logout"><button class="ghost">${icon('log-out')}Sair</button></form></div></details>`;
+  const tabbar = `<nav class="tabbar" aria-label="Menu">${tab(base || '/', 'house', 'Início', here.id === 'inicio')}${tab('/campanhas/', 'megaphone', 'Campanhas', here.id === 'campanhas')}${tab('/assistente', 'sparkles', 'Fuseco', here.id === 'assistente', 'star')}${tab('/remoto', 'server', 'Computador', active === '/remoto')}${more}</nav>`;
   return `<header class="shell"><div class="rail"><a class="mark" href="${base || '/'}" aria-label="Fuse Control"><img src="/static/emblema.webp" alt="" width="30" height="37"></a><nav aria-label="Áreas">${rail}</nav>${out}</div>
-<div class="topbar"><div class="toprow"><a class="brand" href="${base || '/'}">${BRAND}</a><nav class="switch" aria-label="Painel">${panel('startups', '/', 'Startups')}${panel('clientes', '/clientes', 'Clientes')}</nav>${out}</div>${sub}</div></header>`;
+<div class="topbar"><div class="toprow"><a class="brand" href="${base || '/'}">${BRAND}</a><nav class="switch" aria-label="Painel">${panel('startups', '/', 'Startups')}${panel('clientes', '/clientes', 'Clientes')}</nav>${out}</div>${sub}</div>${tabbar}</header>`;
 }
 
 // Ícone do app: o favicon do site, ou a inicial numa cor fixa dentro da faixa azul–violeta–rosa da marca.

@@ -602,9 +602,16 @@ const REPLY_TYPES = new Set(['chat', 'image', 'video', 'ptt', 'audio', 'document
 // Votos em enquetes: abre e guarda (resultado e ranking do quiz).
 wa.onVote = (client, m) => { nativo.onVote(client, m).catch((err) => console.error('[enquete]', err.message)); };
 
+// Mensagens que o dono manda pelo celular no número de atendimento: a IA para naquela conversa.
+wa.onOutgoing = (clientKey, m) => {
+  try { require('./atendimento').onOutgoing(numeros.ownerOf(clientKey), clientKey, m); } catch (err) { console.error('[atendimento]', err.message); }
+};
+
 wa.onIncoming = (clientKey, m) => {
   try {
     const userId = numeros.ownerOf(clientKey);
+    // Número de atendimento: quem responde é a IA (atendimento.js).
+    if (require('./atendimento').onIncoming(userId, clientKey, m)) return;
     if (!REPLY_TYPES.has(m?.type)) return;
     const c = store.contactByPhone(userId, String(m.phone || ''));
     if (!c) return;

@@ -203,11 +203,11 @@ async fn on_message(client: &Client, info: &MessageInfo, message: &wa::Message) 
     if person || name.is_some() {
         out(json!({"ev": "book", "rows": [{"phone": phone, "name": name, "chat": person}]}));
     }
-    if person && !src.is_from_me
-        && let Some((kind, text)) = kind_and_text(message)
-    {
-        let body: String = text.chars().take(300).collect();
-        out(json!({"ev": "in", "phone": phone, "type": kind, "body": body}));
+    // Mensagem numa conversa individual: "in" quando a pessoa escreve, "eu" quando o dono responde pelo celular.
+    if person && let Some((kind, text)) = kind_and_text(message) {
+        let body: String = text.chars().take(4000).collect();
+        let ev = if src.is_from_me { "eu" } else { "in" };
+        out(json!({"ev": ev, "phone": phone, "type": kind, "body": body, "id": info.id.to_string(), "name": name}));
     }
 }
 

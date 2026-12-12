@@ -32,6 +32,7 @@
         <div class="nav-pop">
           <a href="#hoje" data-view="hoje">Painel de envios</a>
           <a href="#contatos" data-view="contatos">Contatos</a>
+          <a href="#atendimento" data-view="atendimento">Atendimento</a>
           <a href="#verificar" data-view="verificar">Verificar números</a>
         </div>
       </details>
@@ -731,6 +732,49 @@
     </section>
 
     <!-- ================= VERIFICAR ================= -->
+    <section id="view-atendimento" class="view" aria-labelledby="h-atend" hidden>
+      <div class="view-head"><h1 id="h-atend"><i class="fa-solid fa-headset nav-ico big" aria-hidden="true"></i>Atendimento</h1><span id="at-state" class="pill"></span></div>
+      <p class="lead">A IA responde quem escreve para o <b>WhatsApp de atendimento</b>, usando só a base de conhecimento abaixo. Quando precisa de alguém, ela passa a conversa para a equipe e te avisa. Se você responder pelo celular, ela fica quieta naquela conversa.</p>
+      <div id="at-stats" class="at-stats"></div>
+      <div class="at-grid">
+        <section class="card" aria-labelledby="h-at-convs">
+          <div class="section-head"><h2 id="h-at-convs">Conversas</h2>
+            <div class="chips" role="group" aria-label="Filtro"><button class="quiet small" data-at-filter="">Todas</button><button class="quiet small" data-at-filter="humano">Com a equipe</button><button class="quiet small" data-at-filter="ia">Com a IA</button></div></div>
+          <ul id="at-convs" class="at-convs"></ul>
+        </section>
+        <section class="card at-thread-card" aria-labelledby="h-at-thread">
+          <div class="section-head"><h2 id="h-at-thread">Escolha uma conversa</h2><div id="at-thread-actions" class="chips"></div></div>
+          <ol id="at-thread" class="at-thread" aria-live="polite"></ol>
+          <form id="at-reply" class="at-reply" hidden><label for="at-reply-text" class="sr-only">Responder como equipe</label><textarea id="at-reply-text" rows="2" placeholder="Responder como equipe (sai pelo WhatsApp de atendimento)"></textarea><button class="primary" type="submit">Enviar</button></form>
+        </section>
+      </div>
+      <section class="card" aria-labelledby="h-at-kb">
+        <div class="section-head"><h2 id="h-at-kb">Base de conhecimento</h2><button id="btn-at-new" class="soft" type="button"><i class="fa-solid fa-plus" aria-hidden="true"></i> Novo produto</button></div>
+        <p class="note">Cada produto pertence a uma empresa (as marcas do Estúdio). A IA só fala o que estiver aqui: preços, como pagar, links e dúvidas.</p>
+        <div id="at-products" class="at-products"></div>
+      </section>
+      <div class="at-grid">
+        <section class="card" aria-labelledby="h-at-test">
+          <h2 id="h-at-test">Testar a IA</h2>
+          <form id="at-test" class="at-reply"><label for="at-test-text" class="sr-only">Mensagem de teste</label><textarea id="at-test-text" rows="2" placeholder="Ex.: quanto custa o Fuse Aprova?"></textarea><button class="soft" type="submit">Ver resposta</button></form>
+          <div id="at-test-out" class="note" aria-live="polite"></div>
+        </section>
+        <section class="card" aria-labelledby="h-at-cfg">
+          <h2 id="h-at-cfg">Ajustes</h2>
+          <form id="at-cfg" class="at-cfg">
+            <label class="check"><input type="checkbox" id="at-on"> Atendimento ligado</label>
+            <label>WhatsApp que atende<select id="at-slot"><option value="3">WhatsApp 3</option><option value="2">WhatsApp 2</option></select></label>
+            <label>Avisar no WhatsApp (seu telefone)<input id="at-owner" inputmode="tel" placeholder="43 99999-8888"></label>
+            <label>Horário da equipe (seg a sex)<input id="at-hours" placeholder="08:00-18:00"></label>
+            <label>Empresa que atende<select id="at-company"></select></label>
+            <label>Chave da IA (Fusai)<input id="at-key" type="password" autocomplete="off" placeholder="fai_live_..."></label>
+            <div class="dlg-actions"><button class="primary" type="submit">Salvar ajustes</button></div>
+            <p class="note">O WhatsApp escolhido fica só para o atendimento (não manda campanhas). Conecte o número em Ajustes → WhatsApps.</p>
+          </form>
+        </section>
+      </div>
+    </section>
+
     <section id="view-verificar" class="view" aria-labelledby="h-verify" hidden>
       <div class="view-head"><h1 id="h-verify"><i class="fa-brands fa-whatsapp brand wa big" aria-hidden="true"></i>Verificar números</h1></div>
       <p class="lead">O <b>WhatsApp verificador</b> confere, um por um e devagar, se cada número existe no WhatsApp e traz o nome quando o WhatsApp mostra. <b>Ele só envia se você ligar isso nas conexões.</b> Quem tem WhatsApp pode virar contato; quem não tem fica separado.</p>

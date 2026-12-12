@@ -5,6 +5,13 @@ const db = require('./db');
 const wa = require('./whatsapp');
 const posts = require('./posts');
 const poll = require('./poll');
+const atend = require('./atendimento');
+// Conversa do atendimento por id ou telefone.
+function convOf(uid, a) {
+  const c = a.id ? atend.convById(uid, Number(a.id)) : atend.listConvs(uid, { limit: 5000 }).find((x) => x.phone === require('./phone').normalizePhone(a.telefone));
+  if (!c) throw new Error('Conversa não encontrada (use conversas_atendimento)');
+  return c;
+}
 const nativo = require('./nativo');
 const waClient = (uid) => wa.get(uid);
 const media = require('./media');
@@ -93,6 +100,19 @@ const TOOLS = [
   { name: 'resultado_enquete', description: 'Resultado de uma enquete/quiz: votos por alternativa, % de acerto e quem votou em quê.', inputSchema: obj({ programado: int('id do programado que levou a enquete'), enquete: str('ou o id da enquete (listar_enquetes)') }) },
   { name: 'ranking_quiz', description: 'Quem mais acertou os quizzes de um grupo num período. enviar=true manda o ranking no grupo.', inputSchema: obj({ grupo: str(), de: str('"AAAA-MM-DD"'), ate: str('"AAAA-MM-DD"'), limite: int('Quantos no ranking (padrão 10)'), enviar: bool(), titulo: str('Primeira linha da mensagem') }, ['grupo']) },
   { name: 'mensagem_enviada', description: 'Age numa mensagem já enviada por um programado: editar o texto (até 15 min depois do envio), apagar para todos, reagir com emoji, fixar ou desafixar.', inputSchema: obj({ programado: int(), acao: { type: 'string', enum: ['editar', 'apagar', 'reagir', 'fixar', 'desafixar'] }, texto: str('Novo texto (editar)'), emoji: str('Reagir; vazio tira a reação'), duracao: { type: 'string', enum: ['24h', '7d', '30d'] }, parte: int('Qual mensagem do envio (1 = primeira; padrão: o texto). apagar sem parte apaga todas') }, ['programado', 'acao']) },
+  { name: 'contato_whatsapp', description: 'Na agenda do WhatsApp do número: salvar contato (com nome), remover, bloquear ou desbloquear.', inputSchema: obj({ telefone: str(), acao: { type: 'string', enum: ['salvar', 'remover', 'bloquear', 'desbloquear'] }, nome: str('Para salvar') }, ['telefone', 'acao']) },
+  { name: 'conversa_whatsapp', description: 'Na conversa com um grupo ou pessoa: arquivar, desarquivar, fixar, desafixar, silenciar (horas; sem = para sempre), reativar o som, marcar como lida ou não lida.', inputSchema: obj({ grupo: str(), para: str(), acao: { type: 'string', enum: ['arquivar', 'desarquivar', 'fixar', 'desafixar', 'silenciar', 'reativar_som', 'marcar_lida', 'marcar_nao_lida'] }, horas: int() }, ['acao']) },
+  { name: 'etiquetas_whatsapp', description: 'Etiquetas do WhatsApp Business do número: listar, criar, marcar ou desmarcar uma conversa (grupo ou pessoa).', inputSchema: obj({ acao: { type: 'string', enum: ['listar', 'criar', 'marcar', 'desmarcar'] }, nome: str('Nome da etiqueta (criar)'), etiqueta: str('Nome ou id (marcar/desmarcar)'), grupo: str(), para: str() }, ['acao']) },
+  // atendimento automático pelo WhatsApp
+  { name: 'atendimento_ajustes', description: 'Vê ou muda o atendimento por IA: ligado, qual WhatsApp atende (2 ou 3, um número só para isso), telefone para avisar quando precisar de humano, horário da equipe ("08:00-18:00", seg a sex), empresa que atende (marca), chave da IA (Fusai) e modelo. Sem campos = só mostra.', inputSchema: obj({ ligado: bool(), whatsapp: { type: 'string', enum: ['2', '3'] }, avisar: str('Telefone do dono'), horario: str('"08:00-18:00"'), empresa: str('Marca (nome ou id)'), saudacao: str(), chave_ia: str('Chave fai_live_ da Fusai'), modelo: str('Padrão fuse/auto') }) },
+  { name: 'listar_produtos', description: 'Base de conhecimento do atendimento: produtos de cada empresa (marca) com preço, pagamento, links e dúvidas.', inputSchema: obj({ marca: str(), todos: bool('Inclui desativados') }) },
+  { name: 'salvar_produto', description: 'Cria ou altera um produto da base do atendimento (passe id para alterar; campos ausentes ficam como estão). A IA só responde o que estiver aqui.', inputSchema: obj({ id: int(), marca: str('Empresa (nome ou id da marca)'), nome: str(), resumo: str('O que é e para quem'), planos: str('Planos e preços, um por linha'), pagamento: str('Formas de pagamento'), links: str('Um por linha: "Rótulo: https://..."'), duvidas: str('P: pergunta / R: resposta, uma por linha'), nunca_dizer: str(), quando_chamar_humano: str(), palavras_chave: str(), ativo: bool() }) },
+  { name: 'apagar_produto', description: 'Apaga um produto da base do atendimento.', inputSchema: obj({ id: int() }, ['id']) },
+  { name: 'testar_atendimento', description: 'Mostra o que a IA do atendimento responderia a uma mensagem (não envia nada). Use para conferir a base.', inputSchema: obj({ mensagem: str(), produto: int() }, ['mensagem']) },
+  { name: 'conversas_atendimento', description: 'Conversas do atendimento: com a IA ou com a equipe, o produto, a última mensagem. Também traz os números (resolvidas, leads).', inputSchema: obj({ situacao: { type: 'string', enum: ['ia', 'humano', 'todas'] }, limite: int(), dias_numeros: int() }) },
+  { name: 'ver_conversa', description: 'Mensagens de uma conversa do atendimento.', inputSchema: obj({ id: int(), telefone: str() }) },
+  { name: 'responder_conversa', description: 'Responde um cliente pelo número de atendimento como equipe (a IA fica quieta nessa conversa por 12 h).', inputSchema: obj({ id: int(), telefone: str(), texto: str() }, ['texto']) },
+  { name: 'situacao_conversa', description: 'Passa a conversa para a equipe (a IA para) ou devolve para a IA.', inputSchema: obj({ id: int(), telefone: str(), para: { type: 'string', enum: ['ia', 'equipe'] }, motivo: str() }, ['para']) },
   { name: 'criar_grupo', description: 'Cria um grupo do WhatsApp com este número como admin.', inputSchema: obj({ nome: str(), telefones: arr(str(), 'Participantes (com DDD)'), descricao: str() }, ['nome']) },
   { name: 'configurar_grupo', description: 'Muda nome, descrição ou foto e abre/fecha o grupo agora (o número precisa ser admin). Para fazer num horário, agende um envio com acao_grupo.', inputSchema: obj({ grupo: str(), nome: str(), descricao: str(), foto: str('Imagem da biblioteca'), fechar: bool('true = só admins enviam'), travar: bool('true = só admins mudam os dados'), mensagens_temporarias: { type: 'string', enum: ['off', '24h', '7d', '90d'] } }, ['grupo']) },
   { name: 'convite_grupo', description: 'Link de convite do grupo (novo_link=true cancela o antigo e cria outro).', inputSchema: obj({ grupo: str(), novo_link: bool() }, ['grupo']) },
@@ -432,6 +452,79 @@ async function callTool(user, name, a = {}) {
       else await c.action('pin', { chat, id: pick.id, days: a.acao === 'desafixar' ? 0 : nativo.PIN[a.duracao || '24h'] });
       store.event(uid, 'info', `Mensagem do programado #${p.id}: ${a.acao} (pela IA).`);
       return { ok: true, acao: a.acao };
+    }
+    case 'contato_whatsapp': {
+      const phone = require('./phone').normalizePhone(a.telefone);
+      if (!phone) throw new Error('Telefone inválido');
+      const c = waClient(uid);
+      if (a.acao === 'salvar') await c.action('contact_save', { phone, name: a.nome || store.contactByPhone(uid, phone)?.name || '' });
+      else if (a.acao === 'remover') await c.action('contact_remove', { phone });
+      else await c.action('block', { phone, on: a.acao === 'bloquear' });
+      store.event(uid, 'info', `WhatsApp: ${a.acao} +${phone} (pela IA).`);
+      return { ok: true, telefone: phone, acao: a.acao };
+    }
+    case 'conversa_whatsapp': {
+      const t = await targetOf(uid, a);
+      if (!t.target) throw new Error('Informe "grupo" ou "para"');
+      const chat = t.target.includes('@') ? t.target : `${t.target}@s.whatsapp.net`;
+      const [action, on] = { arquivar: ['archive', true], desarquivar: ['archive', false], fixar: ['pin', true], desafixar: ['pin', false], silenciar: ['mute', true], reativar_som: ['mute', false], marcar_lida: ['read', true], marcar_nao_lida: ['read', false] }[a.acao] || [];
+      if (!action) throw new Error('acao inválida');
+      await waClient(uid).action('chat', { chat, action, on, hours: a.horas });
+      return { ok: true, conversa: t.targetName || t.target, acao: a.acao };
+    }
+    case 'etiquetas_whatsapp': {
+      const c = waClient(uid);
+      const labels = await c.action('labels', {}).catch((err) => { throw new Error(`Etiquetas só existem no WhatsApp Business (${err.message})`); });
+      if (a.acao === 'listar') return labels.map((l) => ({ id: l.id, nome: l.name, conversas: l.chats }));
+      if (a.acao === 'criar') { if (!a.nome) throw new Error('Informe o "nome"'); return { criada: (await c.action('label_create', { name: a.nome })).id, nome: a.nome }; }
+      const ref = String(a.etiqueta || '').trim().toLowerCase();
+      const l = labels.find((x) => x.id === ref || x.name.toLowerCase() === ref);
+      if (!l) throw new Error(`Não achei a etiqueta "${a.etiqueta}"`);
+      const t = await targetOf(uid, a);
+      if (!t.target) throw new Error('Informe "grupo" ou "para"');
+      await c.action('label_chat', { chat: t.target.includes('@') ? t.target : `${t.target}@s.whatsapp.net`, label: l.id, on: a.acao === 'marcar' });
+      return { ok: true, etiqueta: l.name, conversa: t.targetName || t.target };
+    }
+    case 'atendimento_ajustes': {
+      const ch = {};
+      if (a.ligado !== undefined) ch.on = a.ligado;
+      if (a.whatsapp !== undefined) ch.slot = a.whatsapp;
+      if (a.avisar !== undefined) ch.owner = a.avisar;
+      if (a.horario !== undefined) ch.hours = a.horario;
+      if (a.empresa !== undefined) ch.company = a.empresa ? findBrand(uid, a.empresa).id : '';
+      if (a.saudacao !== undefined) ch.greeting = a.saudacao;
+      if (a.chave_ia !== undefined) ch.key = a.chave_ia;
+      if (a.modelo !== undefined) ch.model = a.modelo;
+      if (Object.keys(ch).length) { atend.saveConfig(uid, ch); store.event(uid, 'info', 'Ajustes do atendimento mudados pela IA.'); }
+      const c = atend.config(uid);
+      return { ligado: c.on, whatsapp: c.slot, avisar: c.owner || null, horario: c.hours, empresa: c.company ? studio.brand(uid, c.company).name : null, chave_ia: c.hasKey ? 'configurada' : 'falta', modelo: c.model, produtos_ativos: atend.products(uid).length, conectado: wa.get(`${uid}-${c.slot}`).state === 'ready' };
+    }
+    case 'listar_produtos': {
+      const b = a.marca ? findBrand(uid, a.marca) : null;
+      return atend.products(uid, { all: !!a.todos }).filter((p) => !b || p.brand_id === b.id).map(atend.productView);
+    }
+    case 'salvar_produto': {
+      const p = atend.saveProduct(uid, a, (ref) => findBrand(uid, ref).id);
+      store.event(uid, 'info', `Atendimento: produto "${p.name}" salvo pela IA.`);
+      return atend.productView(p);
+    }
+    case 'apagar_produto': return { apagado: atend.removeProduct(uid, Number(a.id)) };
+    case 'testar_atendimento': return atend.simulate(uid, a.mensagem, { productId: a.produto });
+    case 'conversas_atendimento': {
+      const list = atend.listConvs(uid, { status: a.situacao === 'todas' ? null : a.situacao, limit: Math.min(Number(a.limite) || 50, 300) });
+      return { numeros: atend.stats(uid, a.dias_numeros || 30), conversas: list.map((c) => ({ id: c.id, nome: c.name, telefone: c.phone, produto: c.product, com: c.human ? 'equipe' : 'ia', motivo: c.human ? c.reason : undefined, lead: !!c.lead, ultima: c.last_text && `${c.last_role}: ${c.last_text.slice(0, 160)}`, quando: c.last_at })) };
+    }
+    case 'ver_conversa': {
+      const c = convOf(uid, a);
+      return { id: c.id, nome: c.name, telefone: c.phone, produto: c.product_id ? atend.product(uid, c.product_id)?.name : null, com: c.status === 'humano' && (!c.human_until || c.human_until > Date.now()) ? 'equipe' : 'ia', mensagens: atend.history(c.id, 200).map((m) => ({ quem: m.role, texto: m.text, quando: m.at })) };
+    }
+    case 'responder_conversa': {
+      const c = await atend.humanReply(uid, convOf(uid, a).id, a.texto);
+      return { ok: true, conversa: c.id, com: 'equipe' };
+    }
+    case 'situacao_conversa': {
+      const c = atend.setStatus(uid, convOf(uid, a).id, a.para === 'equipe' ? 'humano' : 'ia', { reason: a.motivo });
+      return { ok: true, conversa: c.id, com: a.para };
     }
     case 'criar_grupo': {
       const phones = (a.telefones || []).map((t) => require('./phone').normalizePhone(t)).filter(Boolean);

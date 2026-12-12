@@ -80,9 +80,12 @@ module.exports = (app, ctx) => {
   app.get('/remoto', requireLogin, (req, res) => {
     if (Date.now() - state.audited > 30 * 60000) { audit({ action: 'remoto.abrir' }); state.audited = Date.now(); }
     res.send(views.page('Computador, Fuse Control', `${views.header('/remoto')}<main class="remote-main">
+<div class="rm-top">
+  <div><h1>Computador</h1><p><span id="rm-status" class="rm-dot">Conectando</span></p></div>
+  <button id="rm-full-top" class="btn" type="button">${icon('maximize')}Tela cheia</button>
+</div>
 <div id="rm-stage" class="rm-stage">
   <div id="rm-view" class="rm-view"><img id="rm-screen" alt="Tela do computador" draggable="false"><span id="rm-cursor" class="rm-cursor" aria-hidden="true"></span></div>
-  <span id="rm-status" class="pill rm-status">Conectando</span>
   <div class="rm-dock">
     <button id="rm-kbd-btn" type="button" aria-label="Abrir o teclado">${icon('keyboard')}</button>
     <button id="rm-more-btn" type="button" aria-label="Atalhos" aria-expanded="false">${icon('ellipsis')}</button>
@@ -93,8 +96,13 @@ ${[['ctrl+c', 'Copiar'], ['ctrl+v', 'Colar'], ['ctrl+a', 'Tudo'], ['ctrl+z', 'De
     <button type="button" data-right>Botão direito</button><button type="button" data-zoom-reset>Zoom normal</button></div>
   <textarea id="rm-kbd" class="rm-kbd" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Teclado do computador"></textarea>
 </div>
-<p class="rm-help">Arraste um dedo para mover o mouse · toque = clique · dois toques e segure = arrastar · dois dedos: toque = botão direito, arraste = rolar, pinça = zoom</p>
-<div id="rm-accounts" class="remote-accounts" hidden></div>
+<details class="rm-help"><summary>Como usar</summary><ul>
+  <li><b>Arraste um dedo</b> para mover o mouse; <b>toque</b> para clicar.</li>
+  <li><b>Dois toques e segure</b>, depois arraste: seleciona ou move janelas.</li>
+  <li><b>Dois dedos</b>: toque = botão direito, arraste = rolar, pinça = zoom.</li>
+  <li>${icon('keyboard')} abre o teclado do celular; ${icon('ellipsis')} tem os atalhos (copiar, colar, Esc...).</li>
+</ul></details>
+<section id="rm-accounts" class="card rm-acc" hidden></section>
 </main>`, { scripts: ['/static/remoto.js'] }));
   });
   // Tela mais nova que a versão informada (espera até 8 s por uma nova).

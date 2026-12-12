@@ -10,14 +10,8 @@
     .then((r) => r.json()).then((j) => { if (j && j.online === false) show('off', 'Computador desligado ou sem internet'); }).catch(() => {});
   // O aviso some sozinho quando está tudo bem (não cobre a tela); problema fica à mostra.
   let hideTimer = null;
-  const show = (cls, text) => {
-    if (status.textContent === text && cls === 'ok') return;
-    status.className = `pill rm-status ${cls}`;
-    status.textContent = text;
-    status.hidden = false;
-    clearTimeout(hideTimer);
-    if (cls === 'ok') hideTimer = setTimeout(() => { status.hidden = true; }, 3000);
-  };
+  const show = (cls, text) => { status.className = `rm-dot ${cls}`; status.textContent = text; };
+  void hideTimer;
 
   // ---- Tela: cada pedido espera a próxima imagem do PC ----
   async function loop() {
@@ -169,6 +163,7 @@
     else if (b.hasAttribute('data-right')) post([{ t: 'right', ...at() }]);
     else if (b.hasAttribute('data-zoom-reset')) { zoom.s = 1; follow(); }
   });
+  $('rm-full-top').addEventListener('click', () => $('rm-full-btn').click());
   $('rm-full-btn').addEventListener('click', () => {
     const on = document.body.classList.toggle('rm-full');
     // Onde o navegador deixa (Android, computador), usa a tela cheia de verdade; no iPhone, a página ocupa tudo.
@@ -184,28 +179,35 @@
   async function loadAccounts() {
     try {
       const a = await (await fetch('/remoto/contas', { cache: 'no-store' })).json();
-      accBox.hidden = !a.contas?.length && !a.perfis?.length;
-      const saved = new Set((a.contas || []).map((c) => c.email));
-      const others = (a.perfis || []).filter((p) => !saved.has(p.email));
+      const contas = a.contas || [];
+      accBox.hidden = !contas.length && !a.perfis?.length;
+      const label = (c) => c.name || c.email;
+      const cur = contas.find((c) => c.email === a.atual);
+      const others = contas.filter((c) => c !== cur);
+      const saved = new Set(contas.map((c) => c.email));
+      const perfis = (a.perfis || []).filter((p) => !saved.has(p.email));
       const login = a.login?.estado ? `<p class="remote-login ${a.login.estado}">${a.login.estado === 'aguardando' ? '⏳ ' : a.login.estado === 'ok' ? '✅ ' : '⚠️ '}${esc(a.login.msg)}</p>` : '';
-      accBox.innerHTML = `<span>Claude Code:</span>${(a.contas || []).map((c) => `<button type="button" class="small ${c.email === a.atual ? '' : 'ghost'}" data-account="${esc(c.email)}"${c.email === a.atual ? ' aria-current="true" disabled' : ''}>${esc(c.name || c.email.split('@')[0])}${c.name && c.name !== c.email ? `<small>${esc(c.email)}</small>` : ''}</button>`).join('')}
-        ${others.length ? `<label class="remote-add">Entrar com outra conta<select id="rm-profile"><option value="">Escolha a conta Google</option>${others.map((p) => `<option value="${esc(p.perfil)}">${esc(p.email)} (${esc(p.nome || p.perfil)})</option>`).join('')}</select></label>` : ''}${login}`;
+      accBox.innerHTML = `<h2>Conta do Claude Code</h2>
+        <p class="rm-acc-cur">${cur ? `<span class="rm-acc-dot"></span><b>${esc(label(cur))}</b>` : 'Nenhuma conta guardada em uso'}</p>
+        ${others.length ? `<div class="rm-acc-row"><label class="vh" for="rm-switch">Trocar para</label><select id="rm-switch"><option value="">Trocar para…</option>${others.map((c) => `<option value="${esc(c.email)}">${esc(label(c))}</option>`).join('')}</select><button type="button" id="rm-switch-go" class="small">Trocar</button></div>` : ''}
+        ${perfis.length ? `<details class="rm-acc-add"><summary>Adicionar outra conta</summary><div class="rm-acc-row"><label class="vh" for="rm-profile">Conta Google</label><select id="rm-profile"><option value="">Escolha a conta Google…</option>${perfis.map((p) => `<option value="${esc(p.perfil)}">${esc(p.email)}</option>`).join('')}</select><button type="button" id="rm-profile-go" class="small ghost">Entrar</button></div><p class="muted">O Chrome dessa conta abre no computador: toque em Autorizar na tela acima (uma vez só).</p></details>` : ''}${login}`;
       if (a.login?.estado === 'aguardando') setTimeout(loadAccounts, 4000);
     } catch { /* tenta de novo no próximo ciclo */ }
   }
-  accBox.addEventListener('change', (e) => {
-    if (e.target.id !== 'rm-profile' || !e.target.value) return;
-    const label = e.target.selectedOptions[0].textContent;
-    if (!confirm(`Entrar no Claude Code com ${label}? O Chrome dessa conta vai abrir no computador: toque em Autorizar na tela.`)) { e.target.value = ''; return; }
-    post([{ t: 'conta_login', perfil: e.target.value }]);
-    setTimeout(loadAccounts, 2500);
-  });
   accBox.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-account]');
-    if (!b || !confirm(`Trocar o Claude Code para ${b.dataset.account}? O VS Code vai recarregar.`)) return;
-    post([{ t: 'conta', email: b.dataset.account }]);
-    show('warning', 'Trocando a conta...');
-    setTimeout(loadAccounts, 8000);
+    if (e.target.id === 'rm-switch-go') {
+      const email = $('rm-switch').value;
+      if (!email || !confirm(`Trocar o Claude Code para ${$('rm-switch').selectedOptions[0].textContent}? O VS Code vai recarregar.`)) return;
+      post([{ t: 'conta', email }]);
+      show('warning', 'Trocando a conta…');
+      setTimeout(loadAccounts, 8000);
+    }
+    if (e.target.id === 'rm-profile-go') {
+      const perfil = $('rm-profile').value;
+      if (!perfil) return;
+      post([{ t: 'conta_login', perfil }]);
+      setTimeout(loadAccounts, 2500);
+    }
   });
   loadAccounts();
   setInterval(loadAccounts, 30000);

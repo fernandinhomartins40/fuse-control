@@ -208,7 +208,7 @@ jobs:
         run: |
           [ -n "$CAMPANHAS_SSO_SECRET" ] || { echo "Secret CAMPANHAS_SSO_SECRET ausente"; exit 1; }
           set -euo pipefail
-          EXTRA_ENV_B64=$(printf '%s' "$ALL_SECRETS" | jq -r 'to_entries[] | select(.key | test("^(FUSE_KEY_[A-Z0-9_]+|HOSTINGER_API_TOKEN|MCP_TOKEN|OPENCLAW_GATEWAY_TOKEN|FUSECO_FUSAI_KEY)$")) | "\(.key)=\(.value)"' | base64 -w0)
+          EXTRA_ENV_B64=$(printf '%s' "$ALL_SECRETS" | jq -r 'to_entries[] | select(.key | test("^(FUSE_KEY_[A-Z0-9_]+|HOSTINGER_API_TOKEN|MCP_TOKEN|OPENCLAW_GATEWAY_TOKEN|FUSECO_FUSAI_KEY|REMOTE_TOKEN)$")) | "\(.key)=\(.value)"' | base64 -w0)
           ssh vps-b bash -s <<EOF
           set -euo pipefail
           printf '%s' '${GHCR_TOKEN}' | docker login ghcr.io --username '${GHCR_USERNAME}' --password-stdin >/dev/null

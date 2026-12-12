@@ -173,6 +173,7 @@ require('./routes/dominios')(app, ctx);
 require('./routes/chaves')(app, ctx);
 require('./routes/fusai')(app, ctx);
 require('./routes/velomail')(app, ctx);
+require('./routes/remoto')(app, ctx);
 require('./routes/campanhas')(app, ctx);
 require('./routes/assistente')(app, ctx);
 require('./routes/mcp')(app, ctx);

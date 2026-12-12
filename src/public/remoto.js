@@ -1,0 +1,86 @@
+// Tela do computador remoto: busca a tela mais nova e manda cliques, rolagem e teclas para o agente do PC.
+(() => {
+  const img = document.getElementById('rm-screen');
+  const wrap = document.getElementById('rm-wrap');
+  const status = document.getElementById('rm-status');
+  let ver = 0, mode = 'click', dragging = false, lastUrl = null;
+
+  const post = (events) => fetch('/remoto/comando', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ events }) })
+    .then((r) => r.json()).then((j) => { if (j && j.online === false) show('off', 'Computador desligado ou sem internet'); }).catch(() => {});
+  const show = (cls, text) => { status.className = `pill ${cls}`; status.textContent = text; };
+
+  // Laço da tela: cada pedido espera a próxima imagem do PC.
+  async function loop() {
+    for (;;) {
+      try {
+        const r = await fetch(`/remoto/tela?v=${ver}`, { cache: 'no-store' });
+        if (r.status === 401 || r.redirected) { location.href = '/login'; return; }
+        if (r.status === 204) { show('', 'Esperando o computador'); await new Promise((s) => setTimeout(s, 2000)); continue; }
+        if (!r.ok) throw new Error();
+        ver = Number(r.headers.get('x-ver')) || ver;
+        const age = Number(r.headers.get('x-age')) || 0;
+        const url = URL.createObjectURL(await r.blob());
+        img.src = url;
+        if (lastUrl) URL.revokeObjectURL(lastUrl);
+        lastUrl = url;
+        if (age > 20000) show('warning', 'Tela parada: o computador pode ter desligado');
+        else show('ok', 'Conectado');
+      } catch {
+        show('critical', 'Sem conexão; tentando de novo');
+        await new Promise((s) => setTimeout(s, 2000));
+      }
+    }
+  }
+
+  // Posição do toque na tela do PC, de 0 a 1.
+  const at = (e) => {
+    const r = img.getBoundingClientRect();
+    const p = e.touches?.[0] || e.changedTouches?.[0] || e;
+    return { x: Math.min(1, Math.max(0, (p.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (p.clientY - r.top) / r.height)) };
+  };
+  let lastTap = 0;
+  img.addEventListener('pointerdown', (e) => {
+    if (mode !== 'drag') return;
+    e.preventDefault();
+    dragging = true;
+    img.setPointerCapture(e.pointerId);
+    post([{ t: 'down', ...at(e) }]);
+  });
+  img.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    clearTimeout(img._mv);
+    img._mv = setTimeout(() => post([{ t: 'move', ...at(e) }]), 40);
+  });
+  img.addEventListener('pointerup', (e) => {
+    if (dragging) { dragging = false; return void post([{ t: 'up', ...at(e) }]); }
+    const p = at(e);
+    if (mode === 'right') return void post([{ t: 'right', ...p }]);
+    const now = Date.now();
+    post([{ t: now - lastTap < 350 ? 'dblclick' : 'click', ...p }]);
+    lastTap = now;
+  });
+  img.addEventListener('contextmenu', (e) => { e.preventDefault(); post([{ t: 'right', ...at(e) }]); });
+  wrap.addEventListener('wheel', (e) => { if (wrap.classList.contains('zoom')) return; e.preventDefault(); post([{ t: 'scroll', dy: Math.sign(e.deltaY) * 3, ...at(e) }]); }, { passive: false });
+
+  document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
+    mode = b.dataset.mode;
+    document.querySelectorAll('[data-mode]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  }));
+  document.getElementById('rm-zoom').addEventListener('click', (e) => {
+    const on = wrap.classList.toggle('zoom');
+    e.currentTarget.setAttribute('aria-pressed', String(on));
+  });
+  document.querySelectorAll('[data-scroll]').forEach((b) => b.addEventListener('click', () => post([{ t: 'scroll', dy: Number(b.dataset.scroll) }])));
+  document.querySelectorAll('[data-key]').forEach((b) => b.addEventListener('click', () => post([{ t: 'key', k: b.dataset.key }])));
+  document.querySelectorAll('[data-combo]').forEach((b) => b.addEventListener('click', () => post([{ t: 'combo', k: b.dataset.combo }])));
+  document.getElementById('rm-type').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = document.getElementById('rm-text');
+    if (!input.value) return void post([{ t: 'key', k: 'enter' }]);
+    post([{ t: 'text', s: input.value }]);
+    input.value = '';
+  });
+  // Esta tela se atualiza sozinha: o recarregamento automático do painel fica desligado aqui.
+  document.documentElement.dataset.fuseco = 'ocupado';
+  loop();
+})();

@@ -274,3 +274,14 @@ td details form{min-width:240px;padding-top:6px}td details summary{cursor:pointe
 .key .sec-head{margin:0;align-items:center}.key summary{cursor:pointer;font-weight:600}
 .key ol{padding-left:22px;margin:10px 0}.key li+li{margin-top:6px}.key label{margin-top:0}
 .key .search{margin-top:6px}.key .search input{flex:1 1 200px}
+
+/* Computador remoto */
+.remote-main{padding-top:14px}
+.remote-bar{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:10px}
+.remote-bar [aria-pressed="true"]{background:var(--violet);color:#fff;border-color:var(--violet)}
+.remote-wrap{background:#0b1024;border-radius:12px;overflow:hidden;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.remote-wrap img{display:block;width:100%;height:auto;cursor:crosshair;-webkit-touch-callout:none}
+.remote-wrap.zoom{overflow:auto;max-height:72vh}
+.remote-wrap.zoom img{width:220%;max-width:none}
+.remote-type{display:flex;gap:8px;margin-top:10px}.remote-type input{flex:1}
+.remote-keys{margin-top:10px}

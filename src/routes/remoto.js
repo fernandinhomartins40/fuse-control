@@ -4,7 +4,7 @@
 const crypto = require('crypto');
 const express = require('express');
 
-const state = { accounts: { atual: null, contas: [] }, frame: null, ver: 0, w: 0, h: 0, at: 0, agentAt: 0, events: [], viewerAt: 0, frameWaiters: new Set(), eventWaiter: null, audited: 0 };
+const state = { accounts: { atual: null, contas: [], perfis: [], login: null }, frame: null, ver: 0, w: 0, h: 0, at: 0, agentAt: 0, events: [], viewerAt: 0, frameWaiters: new Set(), eventWaiter: null, audited: 0 };
 const KEYS = new Set(['enter', 'esc', 'tab', 'backspace', 'delete', 'up', 'down', 'left', 'right', 'home', 'end', 'page_up', 'page_down', 'space', 'win', 'f5']);
 const COMBOS = new Set(['ctrl+c', 'ctrl+v', 'ctrl+a', 'ctrl+z', 'ctrl+s', 'ctrl+l', 'ctrl+t', 'ctrl+w', 'ctrl+enter', 'alt+tab', 'alt+f4', 'win+d', 'ctrl+shift+p', 'ctrl+`']);
 
@@ -27,6 +27,8 @@ function cleanEvent(e) {
     case 'combo': return COMBOS.has(e.k) ? { t: 'combo', k: e.k } : null;
     // Trocar a conta do Claude Code: só para uma conta que o próprio PC informou ter salva.
     case 'conta': return state.accounts.contas.some((c) => c.email === e.email) ? { t: 'conta', email: e.email } : null;
+    // Entrar numa conta pelo perfil do Chrome dela (só perfis que o PC informou).
+    case 'conta_login': return state.accounts.perfis.some((p) => p.perfil === e.perfil) ? { t: 'conta_login', perfil: e.perfil } : null;
     default: return null;
   }
 }
@@ -55,7 +57,10 @@ module.exports = (app, ctx) => {
   app.post('/api/remoto/contas', express.json({ limit: '16kb' }), (req, res) => {
     if (!agentOk(req)) return res.status(401).json({ error: 'chave inválida' });
     const contas = [].concat(req.body?.contas || []).filter((c) => /^[^@\s]+@[^@\s]+$/.test(c?.email)).slice(0, 10).map((c) => ({ email: String(c.email), name: c.name ? String(c.name).slice(0, 80) : null }));
-    state.accounts = { atual: typeof req.body?.atual === 'string' ? req.body.atual : null, contas, at: Date.now() };
+    const perfis = [].concat(req.body?.perfis || []).filter((p) => /^[\w .-]{1,40}$/.test(p?.perfil || '')).slice(0, 40).map((p) => ({ perfil: String(p.perfil), nome: p.nome ? String(p.nome).slice(0, 60) : null, email: p.email ? String(p.email).slice(0, 120) : null }));
+    const l = req.body?.login;
+    const login = l && typeof l === 'object' && l.estado ? { perfil: String(l.perfil || ''), estado: String(l.estado), msg: String(l.msg || '').slice(0, 200) } : null;
+    state.accounts = { atual: typeof req.body?.atual === 'string' ? req.body.atual : null, contas, perfis, login, at: Date.now() };
     res.json({ ok: true });
   });
   // Espera comandos até 20 s (o agente pergunta de novo logo em seguida).

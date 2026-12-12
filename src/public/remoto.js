@@ -86,10 +86,22 @@
   async function loadAccounts() {
     try {
       const a = await (await fetch('/remoto/contas', { cache: 'no-store' })).json();
-      accBox.hidden = !a.contas?.length;
-      accBox.innerHTML = `<span>Claude Code:</span>${(a.contas || []).map((c) => `<button type="button" class="small ${c.email === a.atual ? '' : 'ghost'}" data-account="${esc(c.email)}"${c.email === a.atual ? ' aria-current="true" disabled' : ''}>${esc(c.name || c.email.split('@')[0])}<small>${esc(c.email)}</small></button>`).join('')}`;
+      accBox.hidden = !a.contas?.length && !a.perfis?.length;
+      const saved = new Set((a.contas || []).map((c) => c.email));
+      const others = (a.perfis || []).filter((p) => !saved.has(p.email));
+      const login = a.login?.estado ? `<p class="remote-login ${a.login.estado}">${a.login.estado === 'aguardando' ? '⏳ ' : a.login.estado === 'ok' ? '✅ ' : '⚠️ '}${esc(a.login.msg)}</p>` : '';
+      accBox.innerHTML = `<span>Claude Code:</span>${(a.contas || []).map((c) => `<button type="button" class="small ${c.email === a.atual ? '' : 'ghost'}" data-account="${esc(c.email)}"${c.email === a.atual ? ' aria-current="true" disabled' : ''}>${esc(c.name || c.email.split('@')[0])}<small>${esc(c.email)}</small></button>`).join('')}
+        ${others.length ? `<label class="remote-add">Entrar com outra conta<select id="rm-profile"><option value="">Escolha a conta Google</option>${others.map((p) => `<option value="${esc(p.perfil)}">${esc(p.email)} (${esc(p.nome || p.perfil)})</option>`).join('')}</select></label>` : ''}${login}`;
+      if (a.login?.estado === 'aguardando') setTimeout(loadAccounts, 4000);
     } catch { /* tenta de novo no próximo ciclo */ }
   }
+  accBox.addEventListener('change', (e) => {
+    if (e.target.id !== 'rm-profile' || !e.target.value) return;
+    const label = e.target.selectedOptions[0].textContent;
+    if (!confirm(`Entrar no Claude Code com ${label}? O Chrome dessa conta vai abrir no computador: toque em Autorizar na tela abaixo.`)) { e.target.value = ''; return; }
+    post([{ t: 'conta_login', perfil: e.target.value }]);
+    setTimeout(loadAccounts, 2500);
+  });
   accBox.addEventListener('click', (e) => {
     const b = e.target.closest('[data-account]');
     if (!b || !confirm(`Trocar o Claude Code para ${b.dataset.account}? O VS Code vai recarregar.`)) return;

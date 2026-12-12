@@ -123,6 +123,8 @@ def do(e):
         press(e["k"])
     elif t == "conta":
         use_account(e["email"])
+    elif t == "conta_login":
+        threading.Thread(target=login_with_profile, args=(e["perfil"],), daemon=True).start()
     elif t == "combo":
         parts = e["k"].split("+")
         mods = [KEYS[p] for p in parts[:-1]]
@@ -168,7 +170,13 @@ def snapshot():
         cred = f.read()
     os.makedirs(ACCOUNTS, exist_ok=True)
     path = account_file(acc["emailAddress"])
-    data = json.dumps({"email": acc["emailAddress"], "name": acc.get("displayName"), "credentials": cred, "oauthAccount": acc})
+    google = None
+    try:
+        with open(path, encoding="utf-8") as f:
+            google = json.load(f).get("google")
+    except (OSError, ValueError):
+        pass
+    data = json.dumps({"email": acc["emailAddress"], "name": acc.get("displayName"), "google": google, "credentials": cred, "oauthAccount": acc})
     try:
         with open(path, encoding="utf-8") as f:
             if f.read() == data:
@@ -184,16 +192,83 @@ def accounts():
         try:
             with open(os.path.join(ACCOUNTS, name), encoding="utf-8") as f:
                 d = json.load(f)
-            out.append({"email": d["email"], "name": d.get("name")})
+            out.append({"email": d["email"], "name": d.get("google") or d.get("name")})
         except (OSError, ValueError, KeyError):
             pass
     return out
 
 
+# ---- Entrar numa conta: o login abre no perfil do Chrome daquela conta Google (nunca no último Chrome aberto) ----
+INSTANCES = os.path.join(os.path.expanduser("~"), ".claude-contas")
+login_state = {"perfil": None, "estado": None, "msg": None}
+
+
+def claude_exe():
+    import glob
+    found = sorted(glob.glob(os.path.join(os.path.expanduser("~"), ".vscode", "extensions", "anthropic.claude-code-*", "resources", "native-binary", "claude.exe")))
+    return found[-1] if found else None
+
+
+def chrome_exe():
+    for base in (os.environ.get("PROGRAMFILES"), os.environ.get("PROGRAMFILES(X86)"), os.environ.get("LOCALAPPDATA")):
+        p = base and os.path.join(base, "Google", "Chrome", "Application", "chrome.exe")
+        if p and os.path.exists(p):
+            return p
+    return None
+
+
+def chrome_profiles():
+    try:
+        with open(os.path.join(os.environ["LOCALAPPDATA"], "Google", "Chrome", "User Data", "Local State"), encoding="utf-8") as f:
+            cache = json.load(f)["profile"]["info_cache"]
+        return sorted(({"perfil": d, "nome": i.get("name"), "email": i.get("user_name")} for d, i in cache.items() if i.get("user_name")), key=lambda x: x["email"])
+    except (OSError, ValueError, KeyError):
+        return []
+
+
+def import_instance(cfg_dir, google=None):
+    """Depois do login numa pasta própria, guarda a conta junto das outras (para trocar no VS Code)."""
+    with open(os.path.join(cfg_dir, ".credentials.json"), encoding="utf-8") as f:
+        cred = f.read()
+    with open(os.path.join(cfg_dir, ".claude.json"), encoding="utf-8") as f:
+        acc = json.load(f)["oauthAccount"]
+    os.makedirs(ACCOUNTS, exist_ok=True)
+    write_atomic(account_file(acc["emailAddress"]), json.dumps({"email": acc["emailAddress"], "name": acc.get("displayName"), "google": google, "credentials": cred, "oauthAccount": acc}))
+    return acc["emailAddress"]
+
+
+def login_with_profile(perfil):
+    """Roda "claude auth login" numa pasta só desta conta e abre a autorização no perfil certo do Chrome."""
+    import subprocess
+    exe, chrome = claude_exe(), chrome_exe()
+    email_perfil = next((p["email"] for p in chrome_profiles() if p["perfil"] == perfil), None)
+    login_state.update(perfil=perfil, estado="aguardando", msg=f"Toque em Autorizar no Chrome da conta {email_perfil}")
+    report()
+    try:
+        if not exe or not chrome or not email_perfil:
+            raise RuntimeError("não achei o Claude Code ou o Chrome deste perfil")
+        cfg_dir = os.path.join(INSTANCES, "".join(c for c in perfil if c.isalnum()))
+        os.makedirs(cfg_dir, exist_ok=True)
+        opener = os.path.join(HOME, "abrir-login.cmd")
+        with open(opener, "w", encoding="ascii") as f:
+            f.write(f'@start "" "{chrome}" --profile-directory="{perfil}" %1\r\n')
+        env = {**os.environ, "CLAUDE_CONFIG_DIR": cfg_dir, "BROWSER": opener}
+        r = subprocess.run([exe, "auth", "login", "--email", email_perfil], env=env, capture_output=True, text=True, timeout=600, creationflags=0x08000000)
+        if r.returncode != 0 or not os.path.exists(os.path.join(cfg_dir, ".credentials.json")):
+            raise RuntimeError((r.stdout + r.stderr).strip().splitlines()[-1][:200] if (r.stdout + r.stderr).strip() else "login não concluído")
+        email = import_instance(cfg_dir, email_perfil)
+        login_state.update(estado="ok", msg=f"Conta {email} pronta para usar")
+        log(f"login ok: {email} (perfil {perfil})")
+    except Exception as e:
+        login_state.update(estado="erro", msg=str(e)[:200])
+        log(f"login {perfil}: {e!r}")
+    report()
+
+
 def report():
     acc = current_account() or {}
     try:
-        request("POST", "/api/remoto/contas", json.dumps({"atual": acc.get("emailAddress"), "contas": accounts()}).encode(), {"Content-Type": "application/json"})
+        request("POST", "/api/remoto/contas", json.dumps({"atual": acc.get("emailAddress"), "contas": accounts(), "perfis": chrome_profiles(), "login": login_state}).encode(), {"Content-Type": "application/json"})
     except Exception as e:
         log(f"contas: {e!r}")
 

@@ -492,6 +492,27 @@ app.post('/api/contacts/import-sent', (req, res) => {
 
 // ---- Agendamentos ----
 const scheduleItemOut = (i) => ({ ...i, imageUrl: i.image ? `/api/files/${encodeURIComponent(i.image)}` : null });
+// ---- Atendimento automático (IA no WhatsApp de atendimento) ----
+const atend = require('./atendimento');
+const brandIdOf = (uid) => (ref) => { const s = String(ref).trim().toLowerCase(); const b = studio.brands(uid).find((x) => String(x.id) === s || x.name.toLowerCase() === s); if (!b) throw new Error('Marca não encontrada'); return b.id; };
+app.get('/api/atendimento', (req, res) => {
+  const uid = req.user.id;
+  const c = atend.config(uid);
+  res.json({ config: { ...c, connected: wa.get(`${uid}-${c.slot}`).state === 'ready' }, stats: atend.stats(uid, 30), products: atend.products(uid, { all: true }),
+    brands: studio.brands(uid).map((b) => ({ id: b.id, name: b.name })), convs: atend.listConvs(uid, { limit: 200 }) });
+});
+app.post('/api/atendimento/config', wrap(async (req, res) => res.json(atend.saveConfig(req.user.id, req.body || {}) && atend.config(req.user.id))));
+app.post('/api/atendimento/produtos', wrap(async (req, res) => res.json(atend.saveProduct(req.user.id, req.body || {}, brandIdOf(req.user.id)))));
+app.delete('/api/atendimento/produtos/:id', wrap(async (req, res) => res.json({ removed: atend.removeProduct(req.user.id, Number(req.params.id)) })));
+app.get('/api/atendimento/conversas/:id', wrap(async (req, res) => {
+  const c = atend.convById(req.user.id, Number(req.params.id));
+  if (!c) return res.status(404).json({ error: 'Conversa não encontrada' });
+  res.json({ ...c, messages: atend.history(c.id, 300) });
+}));
+app.post('/api/atendimento/conversas/:id/responder', wrap(async (req, res) => res.json(await atend.humanReply(req.user.id, Number(req.params.id), req.body?.text))));
+app.post('/api/atendimento/conversas/:id/situacao', wrap(async (req, res) => res.json(atend.setStatus(req.user.id, Number(req.params.id), req.body?.para === 'equipe' ? 'humano' : 'ia'))));
+app.post('/api/atendimento/testar', wrap(async (req, res) => res.json(await atend.simulate(req.user.id, req.body?.text || '', { productId: Number(req.body?.product) || null }))));
+
 app.get('/api/schedules', (req, res) => res.json({ schedules: store.listSchedules(req.user.id) }));
 app.get('/api/schedules/:id', (req, res) => {
   const s = store.getSchedule(req.user.id, req.params.id);

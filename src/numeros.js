@@ -12,7 +12,8 @@ const checkerSends = (userId) => db.getSetting(userId, 'checker_send') === '1';
 const client = (userId, slot) => wa.get(key(userId, slot));
 
 // Os que podem mandar campanha (conectados ou não).
-const senders = (userId) => ['1', ...EXTRAS, 'v'].filter((s) => isOn(userId, s) && (s !== 'v' || checkerSends(userId)))
+// O número do atendimento (se ligado) não manda campanha.
+const senders = (userId) => ['1', ...EXTRAS, 'v'].filter((s) => isOn(userId, s) && (s !== 'v' || checkerSends(userId)) && s !== require('./atendimento').attendanceSlot(userId))
   .map((slot) => ({ slot, label: LABEL[slot], client: client(userId, slot) }));
 // Só os conectados; o mesmo número lido em dois lugares conta uma vez.
 function ready(userId) {

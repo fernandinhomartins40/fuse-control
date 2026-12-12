@@ -1233,3 +1233,28 @@ body.studio-mode .main { max-width: none; padding: 0; }
 #ritmo-form > .grow, #ritmo-form > .check, #ritmo-form > .dlg-actions { grid-column: 1 / -1; }
 #ritmo-form input[type=date] { width: 100%; }
 @media (max-width: 560px) { #ritmo-form { grid-template-columns: 1fr; } }
+
+/* Atendimento */
+.at-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.at-stat span { display: block; color: var(--muted, #667781); font-size: 13px; }
+.at-stat b { font-size: 26px; }
+.at-grid { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(0, 2fr); gap: 16px; margin-bottom: 16px; align-items: start; }
+.at-convs { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 520px; overflow: auto; }
+.at-conv { width: 100%; text-align: left; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 10px 12px; border-radius: 10px; background: transparent; border: 1px solid var(--line, #e6e6ef); cursor: pointer; color: inherit; }
+.at-conv small { grid-column: 1 / -1; color: var(--muted, #667781); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.at-conv.current, .at-conv:hover { background: #f3f6ff; border-color: #c9d6ff; }
+.at-thread { list-style: none; margin: 0; padding: 10px; display: flex; flex-direction: column; gap: 8px; max-height: 460px; overflow: auto; background: #efeae2; border-radius: 12px; min-height: 120px; }
+.at-msg { max-width: 82%; padding: 7px 10px; border-radius: 10px; background: #fff; white-space: pre-wrap; box-shadow: 0 1px .5px rgba(11, 20, 26, .13); }
+.at-msg small { display: block; color: #667781; font-size: 11px; margin-bottom: 2px; }
+.at-msg.ia, .at-msg.humano { align-self: flex-end; background: #d9fdd3; }
+.at-msg.humano { background: #fff3c4; }
+.at-note { align-self: center; font-size: 12px; color: #54656f; background: #fff8; padding: 3px 10px; border-radius: 8px; }
+.at-reply { display: flex; gap: 8px; align-items: flex-end; margin-top: 10px; }
+.at-reply textarea { flex: 1; }
+.at-cfg { display: grid; gap: 8px; }
+.at-plist { list-style: none; padding: 0; margin: 6px 0 14px; display: grid; gap: 6px; }
+.at-plist li { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--line, #e6e6ef); border-radius: 10px; }
+.at-plist li.off { opacity: .6; }
+.at-plist small { display: block; color: var(--muted, #667781); }
+.at-products h3 { margin: 12px 0 4px; font-size: 15px; }
+@media (max-width: 900px) { .at-grid { grid-template-columns: 1fr; } }

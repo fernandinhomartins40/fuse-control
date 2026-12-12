@@ -88,7 +88,7 @@ function ask(title, html, okText = 'OK') {
 const confirmBox = (title, text, okText = 'Confirmar') => ask(title, `<p>${esc(text)}</p>`, okText).then((r) => r !== null);
 
 // ---- Navegação ----
-const VIEWS = ['inicio', 'hoje', 'campanhas', 'agendamentos', 'instagram', 'facebook', 'metricas', 'midias', 'contatos', 'verificar', 'ajustes', 'estudio'];
+const VIEWS = ['inicio', 'hoje', 'campanhas', 'agendamentos', 'instagram', 'facebook', 'metricas', 'midias', 'contatos', 'verificar', 'ajustes', 'estudio', 'atendimento'];
 function route() {
   const [name, arg] = location.hash.slice(1).split('/');
   const view = VIEWS.includes(name) ? name : 'inicio';
@@ -105,6 +105,7 @@ function route() {
   if (view === 'midias') loadMediaPage(arg ? Number(arg) : null);
   if (view === 'contatos') loadContacts();
   if (view === 'verificar') loadVerify();
+  if (view === 'atendimento') loadAtendimento();
   if (view === 'ajustes') { showPane(arg); loadSettings(); loadRitmo(); loadKeys(); loadSocial(); loadEmailSettings(); }
   if (view === 'metricas') loadMetrics();
   if (view === 'estudio') loadStudio(arg);
@@ -4281,3 +4282,100 @@ async function openArte(id) {
     if (await edLoad(a.arte)) { Object.assign(ed, { arteId: a.id, nome: a.nome }); st.piece = null; renderPieces(); toast(`Editando "${a.nome}"`); }
   } catch (err) { toast(err.message, true); }
 }
+
+// ---- Atendimento (IA no WhatsApp de atendimento) ----
+let atData = null, atConv = null, atFilter = '';
+const AT_ROLE = { cliente: 'Cliente', ia: 'IA', humano: 'Equipe', nota: '' };
+async function loadAtendimento() {
+  try { atData = await api('/api/atendimento'); } catch (err) { return toast(err.message, true); }
+  const c = atData.config, s = atData.stats;
+  $('at-state').textContent = !c.on ? 'Desligado' : c.connected ? `Ligado · WhatsApp ${c.slot}` : `Ligado · conecte o WhatsApp ${c.slot}`;
+  $('at-state').className = `pill ${c.on ? (c.connected ? 'ok' : 'paused') : ''}`;
+  $('at-stats').innerHTML = [['Conversas (30 dias)', s.conversas], ['Respostas da IA', s.respostas_ia], ['Com a equipe agora', atData.convs.filter((x) => x.human).length], ['Leads', s.leads]]
+    .map(([l, v]) => `<div class="card at-stat"><span>${l}</span><b>${v}</b></div>`).join('');
+  $('at-on').checked = c.on; $('at-slot').value = c.slot; $('at-owner').value = c.owner || ''; $('at-hours').value = c.hours || '';
+  $('at-key').value = ''; $('at-key').placeholder = c.hasKey ? 'Configurada (deixe vazio para manter)' : 'fai_live_...';
+  $('at-company').innerHTML = `<option value="">Escolha</option>${atData.brands.map((b) => `<option value="${b.id}"${b.id === c.company ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}`;
+  renderAtConvs();
+  renderAtProducts();
+  if (atConv) openAtConv(atConv, false);
+}
+function renderAtConvs() {
+  const list = atData.convs.filter((c) => !atFilter || (atFilter === 'humano' ? c.human : !c.human));
+  document.querySelectorAll('[data-at-filter]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.atFilter === atFilter)));
+  $('at-convs').innerHTML = list.length ? list.map((c) => `<li><button type="button" class="at-conv${c.id === atConv ? ' current' : ''}" data-at-conv="${c.id}">
+    <b>${esc(c.name || formatPhone(c.phone))}</b><span class="pill ${c.human ? 'paused' : 'ok'}">${c.human ? 'Equipe' : 'IA'}</span>
+    <small>${c.product ? esc(c.product) + ' · ' : ''}${esc((c.last_text || '').slice(0, 90))}</small></button></li>`).join('') : '<li class="empty-line">Nenhuma conversa ainda.</li>';
+}
+async function openAtConv(id, scroll = true) {
+  atConv = id;
+  renderAtConvs();
+  let c;
+  try { c = await api(`/api/atendimento/conversas/${id}`); } catch (err) { return toast(err.message, true); }
+  const human = c.status === 'humano' && (!c.human_until || c.human_until > Date.now());
+  $('h-at-thread').textContent = c.name || formatPhone(c.phone);
+  $('at-thread-actions').innerHTML = human ? '<button class="soft small" data-at-status="ia" type="button">Devolver para a IA</button>' : '<button class="soft small" data-at-status="equipe" type="button">Assumir a conversa</button>';
+  $('at-thread').innerHTML = c.messages.map((m) => m.role === 'nota'
+    ? `<li class="at-note">${esc(m.text)} · ${esc(m.at.slice(11, 16))}</li>`
+    : `<li class="at-msg ${m.role}"><small>${AT_ROLE[m.role]} · ${esc(m.at.slice(8, 10))}/${esc(m.at.slice(5, 7))} ${esc(m.at.slice(11, 16))}</small>${esc(m.text)}</li>`).join('');
+  $('at-reply').hidden = false;
+  if (scroll) $('at-thread').lastElementChild?.scrollIntoView({ block: 'nearest' });
+}
+const atField = (name, label, value, rows = 3, hint = '') => `<label for="atf-${name}">${label}${hint ? ` <small>${hint}</small>` : ''}</label><textarea id="atf-${name}" name="${name}" rows="${rows}">${esc(value || '')}</textarea>`;
+async function editAtProduct(p = {}) {
+  const r = await ask(p.id ? `Produto: ${p.name}` : 'Novo produto', `
+    <label for="atf-marca">Empresa</label><select id="atf-marca" name="marca"><option value="">Sem empresa</option>${atData.brands.map((b) => `<option value="${b.id}"${b.id === p.brand_id ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
+    <label for="atf-nome">Nome</label><input id="atf-nome" name="nome" required maxlength="80" value="${esc(p.name || '')}">
+    ${atField('resumo', 'O que é e para quem', p.summary)}${atField('planos', 'Planos e preços', p.plans, 3, 'um por linha')}${atField('pagamento', 'Como pagar', p.payment, 2)}
+    ${atField('links', 'Links', p.links, 3, '"Rótulo: https://..." um por linha')}${atField('duvidas', 'Dúvidas frequentes', p.faq, 5, 'P: ... / R: ...')}
+    ${atField('nunca_dizer', 'A IA nunca deve dizer', p.never, 2)}${atField('quando_chamar_humano', 'Quando chamar a equipe', p.handoff, 2)}
+    <label class="check"><input type="checkbox" name="ativo" value="1"${p.active === 0 ? '' : ' checked'}> Ativo (a IA usa)</label>`, 'Salvar');
+  if (!r) return;
+  try {
+    await send('/api/atendimento/produtos', 'POST', { id: p.id, marca: r.marca || null, nome: r.nome, resumo: r.resumo, planos: r.planos, pagamento: r.pagamento, links: r.links, duvidas: r.duvidas, nunca_dizer: r.nunca_dizer, quando_chamar_humano: r.quando_chamar_humano, ativo: r.ativo === '1' });
+    toast('Produto salvo.');
+    loadAtendimento();
+  } catch (err) { toast(err.message, true); }
+}
+function renderAtProducts() {
+  const groups = {};
+  for (const p of atData.products) (groups[p.brand || 'Sem empresa'] ||= []).push(p);
+  $('at-products').innerHTML = atData.products.length ? Object.entries(groups).map(([b, list]) => `<h3>${esc(b)}</h3><ul class="at-plist">${list.map((p) => `<li class="${p.active ? '' : 'off'}">
+    <div><b>${esc(p.name)}</b>${p.active ? '' : ' <span class="pill">Desativado</span>'}<small>${esc((p.summary || '').slice(0, 160))}</small></div>
+    <div class="chips"><button class="quiet small" data-at-edit="${p.id}" type="button">Editar</button><button class="quiet small danger" data-at-del="${p.id}" type="button">Apagar</button></div></li>`).join('')}</ul>`).join('')
+    : '<p class="empty-line">Nenhum produto. A IA vai dizer que chama a equipe para tudo.</p>';
+}
+$('view-atendimento').addEventListener('click', async (e) => {
+  const t = e.target.closest('button');
+  if (!t) return;
+  if (t.dataset.atFilter !== undefined) { atFilter = t.dataset.atFilter; renderAtConvs(); }
+  if (t.dataset.atConv) openAtConv(Number(t.dataset.atConv));
+  if (t.dataset.atStatus) { try { await send(`/api/atendimento/conversas/${atConv}/situacao`, 'POST', { para: t.dataset.atStatus }); loadAtendimento(); } catch (err) { toast(err.message, true); } }
+  if (t.dataset.atEdit) editAtProduct(atData.products.find((p) => p.id === Number(t.dataset.atEdit)));
+  if (t.dataset.atDel && await confirmBox('Apagar produto', 'A IA deixa de saber sobre ele.', 'Apagar')) { await send(`/api/atendimento/produtos/${t.dataset.atDel}`, 'DELETE'); loadAtendimento(); }
+  if (t.id === 'btn-at-new') editAtProduct();
+});
+$('at-reply').onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $('at-reply-text').value.trim();
+  if (!text || !atConv) return;
+  try { await send(`/api/atendimento/conversas/${atConv}/responder`, 'POST', { text }); $('at-reply-text').value = ''; toast('Enviado. A IA fica quieta nesta conversa por 12 h.'); loadAtendimento(); } catch (err) { toast(err.message, true); }
+};
+$('at-test').onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $('at-test-text').value.trim();
+  if (!text) return;
+  $('at-test-out').textContent = 'Pensando...';
+  try {
+    const r = await send('/api/atendimento/testar', 'POST', { text });
+    $('at-test-out').innerHTML = `<p class="at-msg ia">${esc(r.resposta || '')}</p>${r.humano ? `<p>Chamaria a equipe: ${esc(r.motivo || '')}</p>` : ''}${r.produto ? `<p>Produto identificado: ${esc(atData.products.find((p) => p.id === Number(r.produto))?.name || r.produto)}</p>` : ''}`;
+  } catch (err) { $('at-test-out').textContent = err.message; }
+};
+$('at-cfg').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    await send('/api/atendimento/config', 'POST', { on: $('at-on').checked, slot: $('at-slot').value, owner: $('at-owner').value, hours: $('at-hours').value, company: $('at-company').value, ...($('at-key').value.trim() ? { key: $('at-key').value.trim() } : {}) });
+    toast('Ajustes do atendimento salvos.');
+    loadAtendimento();
+  } catch (err) { toast(err.message, true); }
+};

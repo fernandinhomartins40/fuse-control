@@ -9,6 +9,10 @@ use whatsapp_rust::{
 
 use crate::{Acks, Res, parse, text_err, user};
 
+fn chrono_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
 // Pessoa ou grupo: "...@g.us", "...@s.whatsapp.net" ou só o telefone.
 pub fn jid_of(s: &str) -> Res<Jid> {
     if s.contains('@') { parse(s).ok_or_else(|| format!("endereço inválido: {s}")) } else if s.chars().all(|c| c.is_ascii_digit()) && !s.is_empty() { Ok(Jid::pn(s)) } else { Err(format!("endereço inválido: {s}")) }
@@ -185,6 +189,59 @@ pub async fn run(client: &Client, acks: &Acks, op: &str, req: &Value) -> Option<
                     }
                     .map_err(text_err)?;
                     Ok(json!({"result": changes(r)}))
+                }
+                // ---- Conversas e contatos ----
+                "contact_save" => {
+                    let j = jid_of(s(req, "phone"))?;
+                    let name = req["name"].as_str().filter(|n| !n.is_empty()).map(str::to_owned);
+                    let first = name.as_deref().and_then(|n| n.split_whitespace().next()).map(str::to_owned);
+                    client.chat_actions().save_contact(&j, name, first, true).await.map_err(text_err)?;
+                    Ok(json!({}))
+                }
+                "contact_remove" => {
+                    client.chat_actions().remove_contact(&jid_of(s(req, "phone"))?).await.map_err(text_err)?;
+                    Ok(json!({}))
+                }
+                "block" => {
+                    let j = jid_of(s(req, "phone"))?;
+                    if req["on"].as_bool() == Some(false) { client.blocking().unblock(&j).await } else { client.blocking().block(&j).await }.map_err(text_err)?;
+                    Ok(json!({}))
+                }
+                // Ações na conversa: arquivar, fixar, silenciar (horas; 0 = sempre) e marcar como lida/não lida.
+                "chat" => {
+                    let c = chat()?;
+                    let ca = client.chat_actions();
+                    let on = req["on"].as_bool() != Some(false);
+                    match s(req, "action") {
+                        "archive" => if on { ca.archive_chat(&c, None).await } else { ca.unarchive_chat(&c, None).await },
+                        "pin" => if on { ca.pin_chat(&c).await } else { ca.unpin_chat(&c).await },
+                        "mute" if !on => ca.unmute_chat(&c).await,
+                        "mute" => match req["hours"].as_i64().filter(|h| *h > 0) {
+                            Some(h) => ca.mute_chat_until(&c, chrono_ms() + h * 3_600_000).await,
+                            None => ca.mute_chat(&c).await,
+                        },
+                        "read" => ca.mark_chat_as_read(&c, on, None).await,
+                        a => return Err(format!("ação desconhecida: {a}")),
+                    }
+                    .map_err(text_err)?;
+                    Ok(json!({}))
+                }
+                // Etiquetas do WhatsApp Business (só em conta Business).
+                "labels" => {
+                    let v = client.labels().view_all().await.map_err(text_err)?;
+                    let count = |id: &str| v.memberships.iter().filter(|m| m.label_id == id).count();
+                    Ok(json!(v.labels.iter().filter(|l| l.is_active != Some(false)).map(|l| json!({"id": l.id, "name": l.name, "chats": count(&l.id)})).collect::<Vec<_>>()))
+                }
+                "label_create" => {
+                    let id = format!("{}", chrono_ms() % 1_000_000_000);
+                    client.labels().create_label(&id, s(req, "name"), req["color"].as_i64().unwrap_or(1) as i32).await.map_err(text_err)?;
+                    Ok(json!({"id": id}))
+                }
+                "label_chat" => {
+                    let c = chat()?;
+                    let id = s(req, "label");
+                    if req["on"].as_bool() == Some(false) { client.labels().remove_chat_label(id, &c).await.map(|_| ()) } else { client.labels().add_chat_label(id, &c).await.map(|_| ()) }.map_err(text_err)?;
+                    Ok(json!({}))
                 }
                 "group_admin_check" => {
                     let meta = client.groups().fetch_metadata(&chat()?).await.map_err(text_err)?;

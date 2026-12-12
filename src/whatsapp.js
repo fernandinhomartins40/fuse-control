@@ -180,6 +180,8 @@ class WhatsAppClient {
             if (/^\d{7,15}$/.test(phone)) putRow.run(this.key, phone, cleanName(r.name), r.saved ? 1 : 0, r.chat ? 1 : 0);
           }
         })();
+      case 'eu':
+        return void module.exports.onOutgoing?.(this.key, m);
       case 'voto':
         return void module.exports.onVote?.(this, m);
       case 'in':

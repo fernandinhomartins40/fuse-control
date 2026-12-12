@@ -354,3 +354,7 @@ body.rm-full .rm-dock{bottom:calc(10px + env(safe-area-inset-bottom));right:calc
 .rm-acc-row{display:flex;gap:8px}.rm-acc-row select{flex:1;min-width:0}
 .rm-acc-add summary{cursor:pointer;color:var(--violet);font-weight:600}.rm-acc-add .rm-acc-row{margin-top:8px}.rm-acc-add p{margin:6px 0 0;font-size:13px}
 @media (max-width:820px){.rm-top h1{font-size:21px}.rm-top .btn{padding:8px 12px;min-height:40px;font-size:14px}}
+/* Aberto como app (tela de início): o topo desce o espaço do relógio/bateria e das bordas do iPhone */
+@media (max-width:820px){
+  .toprow{padding-top:calc(10px + env(safe-area-inset-top));padding-left:calc(16px + env(safe-area-inset-left));padding-right:calc(12px + env(safe-area-inset-right))}
+}

@@ -29,9 +29,9 @@ function asset(name) {
 const CSS_HREF = asset('painel.css');
 
 function page(title, body, { refresh = false, poll = 0, app = true, scripts = [] } = {}) {
-  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 ${poll ? `<meta http-equiv="refresh" content="${poll}">` : ''}${refresh ? `<script src="${asset('painel.js')}" defer></script>` : ''}${app ? `<script src="${asset('fuseco.js')}" defer></script>` : ''}${scripts.map((src) => `<script src="${esc(src.startsWith('/static/') ? asset(src.slice(8)) : src)}" defer></script>`).join('')}<title>${esc(title)}</title><meta name="robots" content="noindex"><meta name="theme-color" content="#070b1a">
-<link rel="icon" href="/static/favicon-32.png"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png"><link rel="stylesheet" href="${CSS_HREF}"></head><body${app ? ' class="app"' : ''}>${body}</body></html>`;
+<link rel="icon" href="/static/favicon-32.png"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png"><link rel="manifest" href="/static/manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Fuse Control"><link rel="stylesheet" href="${CSS_HREF}"></head><body${app ? ' class="app"' : ''}>${body}</body></html>`;
 }
 
 // Menu do painel: poucas áreas (trilho lateral, ou barra embaixo no celular) e as páginas de cada uma no topo.

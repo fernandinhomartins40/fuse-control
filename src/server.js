@@ -513,6 +513,68 @@ app.post('/api/atendimento/conversas/:id/responder', wrap(async (req, res) => re
 app.post('/api/atendimento/conversas/:id/situacao', wrap(async (req, res) => res.json(atend.setStatus(req.user.id, Number(req.params.id), req.body?.para === 'equipe' ? 'humano' : 'ia'))));
 app.post('/api/atendimento/testar', wrap(async (req, res) => res.json(await atend.simulate(req.user.id, req.body?.text || '', { productId: Number(req.body?.product) || null }))));
 
+// ---- Conversas (estilo WhatsApp): mensagens de cada número, ver e responder ----
+const conversas = require('./conversas');
+const numerosMod = require('./numeros');
+const slotKey = (uid, slot) => { if (!Object.hasOwn(numerosMod.LABEL, slot)) throw new Error('WhatsApp inválido'); return String(numerosMod.key(uid, slot)); };
+const chatGroups = new Map(); // nomes dos grupos por número (10 min)
+async function groupNames(key) {
+  const hit = chatGroups.get(key);
+  if (hit && Date.now() - hit.at < 600000) return hit.list;
+  const c = wa.get(key);
+  const list = c.state === 'ready' ? await c.listGroups().catch(() => null) : null;
+  if (list) chatGroups.set(key, { at: Date.now(), list });
+  return list || hit?.list || null;
+}
+app.get('/api/conversas', (req, res) => {
+  const uid = req.user.id;
+  const att = atend.config(uid);
+  res.json({ numbers: ['1', '2', '3', 'v'].filter((s) => s === '1' || numerosMod.isOn(uid, s)).map((s) => {
+    const c = wa.get(numerosMod.key(uid, s));
+    return { slot: s, label: numerosMod.LABEL[s], state: c.state, me: c.me || null, attendance: att.on && att.slot === s };
+  }) });
+});
+app.get('/api/conversas/:slot/chats', wrap(async (req, res) => {
+  const key = slotKey(req.user.id, req.params.slot);
+  res.json({ chats: conversas.chats(key, { search: req.query.q || '', groups: await groupNames(key) }) });
+}));
+app.get('/api/conversas/:slot/chats/:chat', wrap(async (req, res) => {
+  const key = slotKey(req.user.id, req.params.slot);
+  const chat = String(req.params.chat);
+  const groups = await groupNames(key);
+  const item = conversas.chats(key, { groups, limit: 1000 }).find((c) => c.chat === chat);
+  res.json({ chat, group: chat.endsWith('@g.us'), name: item?.name || null, phone: chat.endsWith('@g.us') ? null : chat.split('@')[0], messages: conversas.messages(key, chat, { before: req.query.antes }) });
+}));
+app.post('/api/conversas/:slot/chats/:chat/lido', wrap(async (req, res) => { conversas.markRead(slotKey(req.user.id, req.params.slot), String(req.params.chat)); res.json({ ok: true }); }));
+// Enviar: texto e/ou um arquivo (que também vai para a biblioteca, pasta "Conversas").
+app.post('/api/conversas/:slot/enviar', mediaUpload.array('files', 1), wrap(async (req, res) => {
+  const uid = req.user.id;
+  const key = slotKey(uid, req.params.slot);
+  const chat = String(req.body?.chat || '');
+  if (!/@(s\.whatsapp\.net|g\.us)$/.test(chat)) throw new Error('Conversa inválida');
+  const { saved, errors } = saveUploads(req);
+  if (errors.length) throw new Error(errors[0]);
+  const files = [...saved.values()].map((m) => { media.move(uid, [m.id], 'Conversas'); return { path: media.fullPath(uid, m), kind: m.kind, mime: m.mime, name: m.name }; });
+  const text = String(req.body?.text || '');
+  if (!text.trim() && !files.length) throw new Error('Escreva a mensagem ou escolha um arquivo');
+  const c = wa.get(key);
+  const isGroup = chat.endsWith('@g.us');
+  // Mandado pelo painel no número de atendimento conta como resposta da equipe.
+  const att = atend.config(uid);
+  if (att.on && req.params.slot === att.slot && !isGroup) {
+    const conv = atend.listConvs(uid, { limit: 5000 }).find((x) => x.phone === chat.split('@')[0]);
+    if (conv && text.trim() && !files.length) return res.json(await atend.humanReply(uid, conv.id, text));
+  }
+  const r = await c.sendMessage({ chatId: isGroup ? chat : undefined, phone: isGroup ? undefined : chat.split('@')[0], template: text, files, extras: { preview: true } });
+  res.json({ ok: true, ids: r.ids });
+}));
+app.get('/api/conversas/arquivo/:id', (req, res) => {
+  const uid = req.user.id;
+  const f = conversas.fileOf(['1', '2', '3', 'v'].map((s) => String(numerosMod.key(uid, s))), req.params.id);
+  if (!f) return res.status(404).end();
+  res.type(f.mime).sendFile(path.resolve(f.path));
+});
+
 app.get('/api/schedules', (req, res) => res.json({ schedules: store.listSchedules(req.user.id) }));
 app.get('/api/schedules/:id', (req, res) => {
   const s = store.getSchedule(req.user.id, req.params.id);

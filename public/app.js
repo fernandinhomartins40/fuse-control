@@ -88,7 +88,7 @@ function ask(title, html, okText = 'OK') {
 const confirmBox = (title, text, okText = 'Confirmar') => ask(title, `<p>${esc(text)}</p>`, okText).then((r) => r !== null);
 
 // ---- Navegação ----
-const VIEWS = ['inicio', 'hoje', 'campanhas', 'agendamentos', 'instagram', 'facebook', 'metricas', 'midias', 'contatos', 'verificar', 'ajustes', 'estudio', 'atendimento'];
+const VIEWS = ['inicio', 'hoje', 'campanhas', 'agendamentos', 'instagram', 'facebook', 'metricas', 'midias', 'contatos', 'verificar', 'ajustes', 'estudio', 'atendimento', 'conversas'];
 function route() {
   const [name, arg] = location.hash.slice(1).split('/');
   const view = VIEWS.includes(name) ? name : 'inicio';
@@ -106,6 +106,7 @@ function route() {
   if (view === 'contatos') loadContacts();
   if (view === 'verificar') loadVerify();
   if (view === 'atendimento') loadAtendimento();
+  if (view === 'conversas') loadConversas(arg);
   if (view === 'ajustes') { showPane(arg); loadSettings(); loadRitmo(); loadKeys(); loadSocial(); loadEmailSettings(); }
   if (view === 'metricas') loadMetrics();
   if (view === 'estudio') loadStudio(arg);
@@ -4314,7 +4315,7 @@ async function openAtConv(id, scroll = true) {
   try { c = await api(`api/atendimento/conversas/${id}`); } catch (err) { return toast(err.message, true); }
   const human = c.status === 'humano' && (!c.human_until || c.human_until > Date.now());
   $('h-at-thread').textContent = c.name || formatPhone(c.phone);
-  $('at-thread-actions').innerHTML = human ? '<button class="soft small" data-at-status="ia" type="button">Devolver para a IA</button>' : '<button class="soft small" data-at-status="equipe" type="button">Assumir a conversa</button>';
+  $('at-thread-actions').innerHTML = `<a class="btn quiet small" href="#conversas/${atData.config.slot}~${encodeURIComponent(c.phone + '@s.whatsapp.net')}">Abrir em Conversas</a>` + (human ? '<button class="soft small" data-at-status="ia" type="button">Devolver para a IA</button>' : '<button class="soft small" data-at-status="equipe" type="button">Assumir a conversa</button>');
   $('at-thread').innerHTML = c.messages.map((m) => m.role === 'nota'
     ? `<li class="at-note">${esc(m.text)} · ${esc(m.at.slice(11, 16))}</li>`
     : `<li class="at-msg ${m.role}"><small>${AT_ROLE[m.role]} · ${esc(m.at.slice(8, 10))}/${esc(m.at.slice(5, 7))} ${esc(m.at.slice(11, 16))}</small>${esc(m.text)}</li>`).join('');
@@ -4379,3 +4380,93 @@ $('at-cfg').onsubmit = async (e) => {
     loadAtendimento();
   } catch (err) { toast(err.message, true); }
 };
+
+// ---- Conversas (estilo WhatsApp) ----
+let inbox = { slot: '1', chat: null, chats: [], lastId: 0 };
+const INBOX_KIND = { image: '📷 Foto', video: '🎥 Vídeo', audio: '🎤 Áudio', ptt: '🎤 Áudio', document: '📄 Documento', sticker: '💟 Figurinha', location: '📍 Localização', vcard: '👤 Contato', poll: '📊 Enquete' };
+const inboxTime = (ts) => { const d = new Date(ts * 1000); const today = new Date().toDateString() === d.toDateString(); return today ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }); };
+const inboxName = (c) => c.name || (c.phone ? formatPhone(c.phone) : 'Grupo');
+async function loadConversas(arg) {
+  const [slot, chat] = String(arg || '').split('~');
+  try {
+    const { numbers } = await api('api/conversas');
+    if (slot && numbers.some((n) => n.slot === slot)) inbox.slot = slot;
+    $('inbox-slot').innerHTML = numbers.map((n) => `<option value="${n.slot}"${n.slot === inbox.slot ? ' selected' : ''}>${esc(n.label)}${n.me ? ` · ${esc(formatPhone(n.me))}` : ''}${n.attendance ? ' (atendimento)' : ''}${n.state === 'ready' ? '' : ' · desconectado'}</option>`).join('');
+  } catch (err) { return toast(err.message, true); }
+  if (chat) inbox.chat = decodeURIComponent(chat);
+  await refreshInboxChats();
+  if (inbox.chat) openInboxChat(inbox.chat);
+  else $('inbox').classList.remove('open');
+}
+async function refreshInboxChats() {
+  try { inbox.chats = (await api(`api/conversas/${inbox.slot}/chats?q=${encodeURIComponent($('inbox-q').value)}`)).chats; } catch (err) { return toast(err.message, true); }
+  $('inbox-chats').innerHTML = inbox.chats.length ? inbox.chats.map((c) => `<li><button type="button" class="inbox-chat${c.chat === inbox.chat ? ' current' : ''}" data-inbox-chat="${esc(c.chat)}">
+    <span class="post-avatar ${c.group ? 'group' : ''}" aria-hidden="true">${c.group ? '<i class="fa-solid fa-users"></i>' : esc(inboxName(c).replace(/^\+/, '').charAt(0).toUpperCase())}</span>
+    <span class="ic-main"><b>${esc(inboxName(c))}</b><small>${c.last_me ? '✓ ' : ''}${esc(c.last_body || INBOX_KIND[c.last_type] || '')}</small></span>
+    <span class="ic-side"><small>${inboxTime(c.ts)}</small>${c.unread ? `<span class="ic-unread">${c.unread}</span>` : ''}</span></button></li>`).join('')
+    : '<li class="empty-line">Nenhuma conversa ainda. As mensagens aparecem aqui a partir de agora (e o histórico recente quando o WhatsApp for conectado de novo).</li>';
+}
+function inboxBubble(m, group) {
+  const file = m.file ? `api/conversas/arquivo/${m.id}` : null;
+  const media = !file ? (m.type !== 'chat' ? `<span class="ib-kind">${INBOX_KIND[m.type] || m.type}</span>` : '')
+    : m.type === 'image' || m.type === 'sticker' ? `<a href="${file}" target="_blank" rel="noopener"><img class="ib-img${m.type === 'sticker' ? ' sticker' : ''}" src="${file}" alt="${m.type === 'sticker' ? 'Figurinha' : 'Foto'}" loading="lazy"></a>`
+    : m.type === 'video' ? `<video class="ib-img" src="${file}" controls preload="metadata"></video>`
+    : m.type === 'audio' || m.type === 'ptt' ? `<audio src="${file}" controls preload="none"></audio>`
+    : `<a class="ib-doc" href="${file}" target="_blank" rel="noopener"><i class="fa-solid fa-file" aria-hidden="true"></i> Abrir documento</a>`;
+  const who = group && !m.from_me ? `<b class="ib-who">${esc(m.name || (m.sender ? formatPhone(m.sender) : ''))}</b>` : '';
+  return `<li class="ib ${m.from_me ? 'me' : 'them'}" data-id="${m.id}">${who}${media}${m.body ? `<span class="ib-text">${esc(m.body)}</span>` : ''}<small class="ib-time">${new Date(m.ts * 1000).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}${m.from_me ? ' ✓' : ''}</small></li>`;
+}
+async function openInboxChat(chat, { keepScroll = false } = {}) {
+  inbox.chat = chat;
+  let d;
+  try { d = await api(`api/conversas/${inbox.slot}/chats/${encodeURIComponent(chat)}`); } catch (err) { return toast(err.message, true); }
+  if (inbox.chat !== chat) return;
+  $('inbox').classList.add('open');
+  $('inbox-title').textContent = d.name || (d.phone ? formatPhone(d.phone) : 'Grupo');
+  $('inbox-sub').textContent = d.group ? 'Grupo' : d.name && d.phone ? formatPhone(d.phone) : '';
+  $('inbox-avatar').className = `post-avatar ${d.group ? 'group' : ''}`;
+  $('inbox-avatar').innerHTML = d.group ? '<i class="fa-solid fa-users"></i>' : esc(($('inbox-title').textContent.replace(/^\+/, '') || '?').charAt(0).toUpperCase());
+  const list = $('inbox-msgs');
+  const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+  const last = d.messages.at(-1)?.id || 0;
+  if (!keepScroll || last !== inbox.lastId) {
+    list.innerHTML = d.messages.length ? d.messages.map((m) => inboxBubble(m, d.group)).join('') : '<li class="at-note">Sem mensagens guardadas ainda.</li>';
+    if (!keepScroll || atBottom) list.scrollTop = list.scrollHeight;
+  }
+  inbox.lastId = last;
+  $('inbox-form').hidden = false;
+  document.querySelectorAll('.inbox-chat').forEach((b) => b.classList.toggle('current', b.dataset.inboxChat === chat));
+  send(`api/conversas/${inbox.slot}/chats/${encodeURIComponent(chat)}/lido`, 'POST').catch(() => {});
+}
+$('inbox-chats').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-inbox-chat]');
+  if (b) location.hash = `conversas/${inbox.slot}~${encodeURIComponent(b.dataset.inboxChat)}`;
+});
+$('inbox-slot').onchange = () => { inbox.slot = $('inbox-slot').value; inbox.chat = null; location.hash = `conversas/${inbox.slot}`; };
+$('inbox-q').oninput = () => { clearTimeout(inbox.qt); inbox.qt = setTimeout(refreshInboxChats, 300); };
+$('inbox-back').onclick = () => { inbox.chat = null; location.hash = `conversas/${inbox.slot}`; };
+$('inbox-file').onchange = () => { const f = $('inbox-file').files[0]; $('inbox-file-name').hidden = !f; $('inbox-file-name').textContent = f ? f.name : ''; };
+$('inbox-text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('inbox-form').requestSubmit(); } });
+$('inbox-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $('inbox-text').value, f = $('inbox-file').files[0];
+  if (!text.trim() && !f) return;
+  const fd = new FormData();
+  fd.append('chat', inbox.chat);
+  fd.append('text', text);
+  if (f) fd.append('files', f);
+  const btn = e.submitter || $('inbox-form').querySelector('button');
+  btn.disabled = true;
+  try {
+    await send(`api/conversas/${inbox.slot}/enviar`, 'POST', fd);
+    $('inbox-text').value = ''; $('inbox-file').value = ''; $('inbox-file-name').hidden = true;
+    await openInboxChat(inbox.chat);
+    refreshInboxChats();
+  } catch (err) { toast(err.message, true); } finally { btn.disabled = false; }
+};
+// Atualiza sozinho a cada 4 s com a tela aberta.
+setInterval(() => {
+  if (document.hidden || !location.hash.startsWith('#conversas')) return;
+  refreshInboxChats();
+  if (inbox.chat && !$('inbox-text').value) openInboxChat(inbox.chat, { keepScroll: true });
+}, 4000);

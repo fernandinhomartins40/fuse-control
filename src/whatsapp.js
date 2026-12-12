@@ -41,6 +41,8 @@ const cleanName = (v) => {
   const t = String(v || '').replace(/[‎‏‪-‮]/g, '').replace(/\s+/g, ' ').trim();
   return t && t.length <= 80 && /\p{L}/u.test(t) ? t : null;
 };
+// Guardar a conversa nunca derruba um envio.
+const safe = (fn) => { try { fn(); } catch (err) { console.error('[conversas]', err.message); } };
 const hideNumbers = (t) => String(t).replace(/\d{6,}/g, '<num>');
 
 // Primeira imagem e duração do vídeo (a prévia que aparece na conversa). Sem ffmpeg, o vídeo vai sem prévia.
@@ -180,6 +182,10 @@ class WhatsAppClient {
             if (/^\d{7,15}$/.test(phone)) putRow.run(this.key, phone, cleanName(r.name), r.saved ? 1 : 0, r.chat ? 1 : 0);
           }
         })();
+      case 'msg':
+        return void safe(() => require('./conversas').onMessage(this.key, m));
+      case 'msgs':
+        return void safe(() => require('./conversas').onHistory(this.key, m));
       case 'eu':
         return void module.exports.onOutgoing?.(this.key, m);
       case 'voto':
@@ -357,6 +363,7 @@ class WhatsAppClient {
     try {
       result = await this.request('send', { to, ...step }, limit);
       console.log(`[envio ${this.key}] ${kind} confirmado`);
+      if (result?.id) safe(() => require('./conversas').onSent(this.key, to, step, result.id));
     } catch (err) {
       console.log(`[envio ${this.key}] ${kind} falhou: ${hideNumbers(err.message)}`);
       const code = err.message.match(/^nack:(.*)/)?.[1];

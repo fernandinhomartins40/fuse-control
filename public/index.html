@@ -25,6 +25,7 @@
         <p class="nav-title"><i class="fa-brands fa-whatsapp brand wa" aria-hidden="true"></i>WhatsApp</p>
         <button id="badge" class="status-chip" type="button" aria-haspopup="dialog" title="Conexão com o WhatsApp">...</button>
         <a href="#hoje" data-view="hoje">Painel</a>
+        <a href="#conversas" data-view="conversas">Conversas</a>
         <a href="#contatos" data-view="contatos">Contatos</a>
         <a href="#atendimento" data-view="atendimento">Atendimento</a>
         <a href="#verificar" data-view="verificar">Verificar números</a>
@@ -725,6 +726,28 @@
     </section>
 
     <!-- ================= VERIFICAR ================= -->
+    <section id="view-conversas" class="view" aria-labelledby="h-inbox" hidden>
+      <div class="view-head"><h1 id="h-inbox"><i class="fa-brands fa-whatsapp brand wa big" aria-hidden="true"></i>Conversas</h1>
+        <label class="inbox-num">WhatsApp <select id="inbox-slot" aria-label="Qual WhatsApp"></select></label></div>
+      <div id="inbox" class="inbox">
+        <aside class="inbox-list" aria-label="Conversas">
+          <label for="inbox-q" class="sr-only">Buscar conversa</label>
+          <input id="inbox-q" type="search" placeholder="Buscar nome ou número">
+          <ul id="inbox-chats"></ul>
+        </aside>
+        <section class="inbox-thread" aria-labelledby="inbox-title">
+          <header class="inbox-head"><button id="inbox-back" class="quiet small" type="button" aria-label="Voltar para a lista"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></button>
+            <span class="post-avatar" id="inbox-avatar" aria-hidden="true"></span><div><b id="inbox-title">Escolha uma conversa</b><small id="inbox-sub"></small></div></header>
+          <ol id="inbox-msgs" class="inbox-msgs" aria-live="polite"></ol>
+          <form id="inbox-form" class="inbox-form" hidden>
+            <label class="inbox-attach" title="Anexar arquivo"><i class="fa-solid fa-paperclip" aria-hidden="true"></i><span class="sr-only">Anexar arquivo</span><input id="inbox-file" type="file" hidden></label>
+            <div class="inbox-input"><span id="inbox-file-name" class="pill" hidden></span><label for="inbox-text" class="sr-only">Mensagem</label><textarea id="inbox-text" rows="1" placeholder="Mensagem"></textarea></div>
+            <button class="primary inbox-send" type="submit" aria-label="Enviar"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i></button>
+          </form>
+        </section>
+      </div>
+    </section>
+
     <section id="view-atendimento" class="view" aria-labelledby="h-atend" hidden>
       <div class="view-head"><h1 id="h-atend"><i class="fa-solid fa-headset nav-ico big" aria-hidden="true"></i>Atendimento</h1><span id="at-state" class="pill"></span></div>
       <p class="lead">A IA responde quem escreve para o <b>WhatsApp de atendimento</b>, usando só a base de conhecimento abaixo. Quando precisa de alguém, ela passa a conversa para a equipe e te avisa. Se você responder pelo celular, ela fica quieta naquela conversa.</p>

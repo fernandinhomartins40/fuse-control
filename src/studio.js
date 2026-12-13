@@ -60,7 +60,8 @@ for (const col of ['eleven_key', 'eleven_voice', 'voz_motor']) {
 }
 
 const ROLES = { logo: 'Logo', identidade: 'Identidade visual', produto: 'Produto / tela do app', referencia: 'Referência de estilo', pessoa: 'Pessoa / modelo' };
-const ENGINES = { claude: 'Claude Code', codex: 'Codex' };
+const ENGINES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
+const BIN = { claude: 'claude', codex: 'codex', antigravity: 'agy' };
 const PORT = Number(process.env.PORT) || 3000;
 const MAX_RUN_MS = 25 * 60 * 1000;
 
@@ -92,14 +93,16 @@ function onPath(bin) {
 const agentEnv = (uid) => ({
   PATH: process.env.PATH, HOME: homeDir(uid), CLAUDE_CONFIG_DIR: claudeDir(uid), CODEX_HOME: codexHome(uid),
   LANG: 'C.UTF-8', TZ: process.env.TZ || 'America/Sao_Paulo', IS_SANDBOX: '1', ZAPFUSE_KEY: agentKey(uid),
+  AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
 });
-const stripAnsi = (s) => String(s).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
+// Tira cores, movimentos de cursor e títulos (OSC) da saída do terminal.
+const stripAnsi = (s) => String(s).replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b[()][0-9A-Za-z]|\x1b[=>78DEHM]|\r/g, '');
 const lastLines = (s, n = 3) => stripAnsi(s).split('\n').map((l) => l.trim()).filter(Boolean).slice(-n).join(' ');
 const waitFor = async (fn, ms) => { const t = Date.now(); while (!fn() && Date.now() - t < ms) await new Promise((r) => setTimeout(r, 200)); return fn(); };
 
 async function credsOut(uid) {
   const owner = isOwner(uid);
-  const out = { owner, installed: { claude: onPath('claude'), codex: onPath('codex') }, claude: { ok: owner && claudeLogged(uid) }, codex: { ok: false }, voz: owner ? voiceOut(uid) : null };
+  const out = { owner, installed: { claude: onPath('claude'), codex: onPath('codex'), antigravity: onPath('agy') }, claude: { ok: owner && claudeLogged(uid) }, codex: { ok: false }, antigravity: { ok: owner && agyLogged(uid) }, voz: owner ? voiceOut(uid) : null };
   if (owner && out.installed.codex) {
     try {
       const a = await (await codexServer(uid)).req('account/read', {});
@@ -145,6 +148,82 @@ async function claudeLoginCode(uid, code) {
 function claudeLogout(uid) {
   assertOwner(uid);
   for (const f of ['.credentials.json', LOGIN_MARK]) fs.rmSync(path.join(claudeDir(uid), f), { force: true });
+  usageCache.delete(uid);
+  return { ok: true };
+}
+
+// Antigravity CLI (agy), conta Google (assinatura Google AI). Não tem comando de login: o login acontece na 1ª abertura
+// do agy no terminal. Em SSH ele mostra um link e pede o código que a página dá. Aqui ele abre num terminal virtual
+// ("script") como se fosse SSH, e a tela do Estúdio mostra o que ele escreve e manda o que você digita.
+// O agy-run (scripts/) dá a ele um chaveiro, onde ele guarda o login.
+const AGY_MARK = path.join('.gemini', '.zapfuse-login');
+const agyLogged = (uid) => fs.existsSync(path.join(homeDir(uid), AGY_MARK));
+const agySpawn = (uid, args, opts = {}) => spawn('agy-run', args, { cwd: homeDir(uid), env: agentEnv(uid), detached: true, ...opts });
+const killTree = (child) => { try { process.kill(-child.pid, 'SIGTERM'); } catch { try { child.kill('SIGTERM'); } catch { /* já saiu */ } } };
+// Tela do terminal em texto: posição do cursor vira quebra de linha, avanço vira espaço.
+const screenText = (raw) => stripAnsi(String(raw).replace(/\x1b\[\d*(?:;\d*)?[Hf]/g, '\n').replace(/\x1b\[\d*C/g, ' '))
+  .split('\n').map((l) => l.replace(/\s+$/, '')).filter((l, i, a) => l || a[i - 1]).slice(-40).join('\n');
+// Logado = "agy usage" responde (ele recusa sem login).
+async function agyCheck(uid) {
+  try {
+    const out = await runCli('agy-run', ['usage', '--json'], agentEnv(uid), 30000, homeDir(uid));
+    mk(path.join(homeDir(uid), '.gemini'));
+    fs.writeFileSync(path.join(homeDir(uid), AGY_MARK), new Date().toISOString());
+    return out;
+  } catch { return null; }
+}
+let agyLogin = null;
+function agyLoginStart(uid) {
+  assertOwner(uid);
+  if (!onPath('agy')) throw new Error('O Antigravity ainda não está instalado neste servidor; chega na próxima atualização.');
+  if (agyLogin && !agyLogin.done) killTree(agyLogin.child);
+  // Terminal largo para o link não quebrar em várias linhas; SSH_* faz o agy pedir o código em vez de abrir navegador.
+  const child = spawn('script', ['-qfec', 'stty cols 400 rows 50; exec agy-run', '/dev/null'], {
+    cwd: homeDir(uid), detached: true, stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...agentEnv(uid), TERM: 'xterm-256color', SSH_CONNECTION: '127.0.0.1 22 127.0.0.1 22', SSH_CLIENT: '127.0.0.1 22 22', BROWSER: 'false' },
+  });
+  const cur = (agyLogin = { child, raw: '', done: false, ok: false, checkedAt: Date.now() });
+  const add = (d) => { cur.raw = (cur.raw + d).slice(-20000); };
+  child.stdout.on('data', add);
+  child.stderr.on('data', add);
+  child.on('error', (err) => { cur.done = true; cur.raw += `\n${err.message}`; });
+  child.on('close', () => { cur.done = true; });
+  setTimeout(() => cur.done || killTree(child), 15 * 60 * 1000);
+  return agyLoginStatus(uid);
+}
+// Teclas que a tela pode mandar além do texto.
+const KEYS = { enter: '\r', up: '\x1b[A', down: '\x1b[B', esc: '\x1b', tab: '\t' };
+function agyLoginInput(uid, { text, key } = {}) {
+  assertOwner(uid);
+  const cur = agyLogin;
+  if (!cur || cur.done) throw new Error('O login do Google fechou. Clique em "Entrar com Google" de novo.');
+  const t = String(text ?? '').replace(/[\r\n]+/g, '').slice(0, 2000);
+  if (t) cur.child.stdin.write(t);
+  if (key && !KEYS[key]) throw new Error('Tecla desconhecida');
+  cur.child.stdin.write(KEYS[key] || (t ? '\r' : ''));
+  return { ok: true };
+}
+async function agyLoginStatus(uid) {
+  assertOwner(uid);
+  const cur = agyLogin;
+  if (!cur) return {};
+  // Depois de mandar o código o agy abre a tela normal dele: a cada 8 s confere se o login já vale.
+  if (!cur.ok && !cur.checking && Date.now() - cur.checkedAt > 8000) {
+    cur.checking = true;
+    cur.ok = !!(await agyCheck(uid));
+    Object.assign(cur, { checking: false, checkedAt: Date.now() });
+    if (cur.ok) { killTree(cur.child); cur.done = true; usageCache.delete(uid); }
+  }
+  const text = screenText(cur.raw);
+  const url = (text.match(/https:\/\/\S+/g) || []).find((u) => /google|oauth|auth/i.test(u)) || null;
+  return { done: cur.done, ok: cur.ok, url, screen: text };
+}
+async function agyLogout(uid) {
+  assertOwner(uid);
+  if (agyLogin && !agyLogin.done) killTree(agyLogin.child);
+  await runCli('agy-run', ['-p', '/logout'], agentEnv(uid), 30000, homeDir(uid)).catch(() => {});
+  fs.rmSync(path.join(homeDir(uid), AGY_MARK), { force: true });
+  fs.rmSync(path.join(homeDir(uid), '.local', 'share', 'keyrings'), { recursive: true, force: true });
   usageCache.delete(uid);
   return { ok: true };
 }
@@ -231,9 +310,9 @@ async function codexLogout(uid) {
 
 // ---- Uso dos planos: o mesmo que o /usage do Claude Code e o painel de limites da extensão do Codex ----
 const usageCache = new Map();
-function runCli(bin, args, env, ms = 20000) {
+function runCli(bin, args, env, ms = 20000, cwd = undefined) {
   return new Promise((ok, no) => {
-    const child = spawn(bin, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(bin, args, { env, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (out += d));
@@ -312,7 +391,16 @@ async function models(uid) {
       codex.push(...s.models);
     } catch { /* sem login no Codex: fica só o padrão */ }
   }
-  return { claude: CLAUDE_MODELS, codex };
+  return { claude: CLAUDE_MODELS, codex, antigravity: [{ id: '', label: 'Padrão' }] };
+}
+
+// shortcut: o formato de "agy usage --json" não está documentado; mostramos só se o login vale e o texto do erro.
+// Quando soubermos as chaves dele, viram barras como as do Claude e do Codex.
+async function agyUsage(uid) {
+  if (!agyLogged(uid)) return null;
+  const out = await agyCheck(uid);
+  if (out == null) return { limits: [], notes: [], error: 'O Google não confirmou o login agora. Se continuar, clique em Entrar de novo.' };
+  return { limits: [], notes: ['Imagens com Nano Banana pela cota da sua conta Google AI (Pro/Ultra).'] };
 }
 
 async function usage(uid, fresh = false) {
@@ -320,11 +408,12 @@ async function usage(uid, fresh = false) {
   const hit = usageCache.get(uid);
   if (hit && !fresh && Date.now() - hit.at < 60000) return hit.data;
   const fail = (err) => ({ error: err.message, limits: [], notes: [] });
-  const [claude, codex] = await Promise.all([
+  const [claude, codex, antigravity] = await Promise.all([
     onPath('claude') ? claudeUsage(uid).catch(fail) : null,
     onPath('codex') ? codexUsage(uid).catch(fail) : null,
+    onPath('agy') ? agyUsage(uid).catch(fail) : null,
   ]);
-  const data = { claude, codex, at: new Date().toISOString() };
+  const data = { claude, codex, antigravity, at: new Date().toISOString() };
   usageCache.set(uid, { at: Date.now(), data });
   return data;
 }
@@ -446,7 +535,7 @@ ${list.map(line).join('\n') || '(vazio)'}
 - Responda sempre em português do Brasil, de forma curta. Você está no Estúdio do ZapFuse criando campanhas publicitárias desta marca.
 - O LOGO É SAGRADO: nunca invente, redesenhe, recolora ou distorça o logo. Nas artes ele entra como camada com o arquivo
   ORIGINAL do acervo ("src": "midia:<id>"), nunca gerado.
-- Divisão de papéis: o Codex faz as imagens e artes; o Claude Code faz os vídeos.
+- Divisão de papéis: o Codex e o Antigravity (Nano Banana do Google) fazem as imagens e artes; o Claude Code faz os vídeos.
 - ARTES SÃO EM CAMADAS, EDITÁVEIS (skill "arte-em-camadas"): o $imagegen gera SÓ o fundo/cena e os elementos, sem nenhum texto
   nem logo; os textos de verdade, o logo original e as formas são montados no formato zapfuse-arte e salvos com criar_arte
   (MCP). Depois confira o PNG renderizado e corrija com editar_arte. A arte abre sozinha no editor do Estúdio.
@@ -481,6 +570,17 @@ const ENGINE_GUIDE = {
 - Se pedirem vídeo, reels animado, motion ou narração, não faça: responda curto que os vídeos são feitos pelo Claude Code
   e que basta trocar para "Claude Code" no topo do painel do agente e mandar o pedido de novo.
 `,
+  // O agy lê o AGENTS.md (do Codex) e o GEMINI.md juntos: este texto vale por cima do que é só do Codex.
+  antigravity: `
+## Você é o Antigravity (Google): você faz as imagens e artes com o Nano Banana
+- A seção "Você é o Codex" do AGENTS.md NÃO vale para você, nem o $imagegen e o comando "codex exec": as imagens você gera
+  com a sua própria ferramenta de gerar imagem (Nano Banana), sem texto e sem logo, usando as imagens de marca/ como referência.
+- Toda imagem que você gerar, salve (ou copie) na pasta da marca: fundos e elementos em camadas/, imagens chapadas prontas em saida/.
+- Toda arte segue a skill "arte-em-camadas": fundo e elementos gerados por você, textos e logo como camadas
+  ("arquivo:camadas/NOME.png"), criar_arte (MCP zapfuse), conferir.
+- Se pedirem vídeo, reels animado, motion ou narração, não faça: responda curto que os vídeos são feitos pelo Claude Code
+  e que basta trocar para "Claude Code" no topo do painel do agente e mandar o pedido de novo.
+`,
 };
 
 // Kit de vídeo (studio-video/: Remotion já instalado na imagem). Cada marca ganha uma cópia em video/ (uma vez, sem
@@ -512,7 +612,7 @@ const DOCS = path.join(__dirname, '..', 'docs');
 function prepareArtSkill(uid) {
   const skill = fs.readFileSync(path.join(DOCS, 'skills', 'arte-em-camadas', 'SKILL.md'));
   const format = fs.readFileSync(path.join(DOCS, 'arte-em-camadas.md'));
-  for (const base of [claudeDir(uid), codexHome(uid)]) {
+  for (const base of [claudeDir(uid), codexHome(uid), mk(path.join(homeDir(uid), '.gemini', 'config'))]) {
     const d = mk(path.join(base, 'skills', 'arte-em-camadas'));
     fs.writeFileSync(path.join(d, 'SKILL.md'), skill);
     fs.writeFileSync(path.join(d, 'formato.md'), format);
@@ -567,6 +667,7 @@ function prepareWorkspace(uid, b) {
   const guide = guideText(uid, b, files);
   fs.writeFileSync(path.join(dir, 'AGENTS.md'), guide + ENGINE_GUIDE.codex);
   fs.writeFileSync(path.join(dir, 'CLAUDE.md'), guide + ENGINE_GUIDE.claude);
+  fs.writeFileSync(path.join(dir, 'GEMINI.md'), ENGINE_GUIDE.antigravity);
   try { prepareVideoKit(uid, dir); } catch (err) { console.error('[estúdio] kit de vídeo', err.message); }
   try { prepareArtSkill(uid); } catch (err) { console.error('[estúdio] skill de arte', err.message); }
   return { dir, refs: files.map((f) => path.join(mdir, f)), logos: list.filter((m) => m.role === 'logo' || m.role === 'identidade').map((m) => path.join(mdir, files[list.indexOf(m)])) };
@@ -585,7 +686,7 @@ const cleanModel = (m) => String(m || '').trim().slice(0, 80).replace(/[^\w.:\-[
 function createChat(uid, brandId, engine, model = '') {
   assertOwner(uid);
   brand(uid, brandId);
-  if (!ENGINES[engine]) throw new Error('Escolha Claude Code ou Codex');
+  if (!ENGINES[engine]) throw new Error('Escolha Claude Code, Codex ou Antigravity');
   const r = sql.prepare('INSERT INTO studio_chats (user_id, brand_id, engine, model) VALUES (?, ?, ?, ?)').run(uid, Number(brandId), engine, cleanModel(model));
   return { ...chat(uid, r.lastInsertRowid), running: false, engineLabel: ENGINES[engine] };
 }
@@ -641,6 +742,34 @@ function codexItem(it, on) {
   else if (it.type === 'imageGeneration') {
     if (it.savedPath) on.msg('tool', 'imagem gerada');
     else on.msg('error', it.failure ? 'A geração de imagem falhou: o limite de uso do seu plano do ChatGPT pode ter acabado.' : 'A geração de imagem falhou.');
+  }
+}
+
+// Antigravity (agy -p --output-format stream-json): uma linha por evento (init, step_update, result). O texto da resposta
+// chega em pedaços (text_delta) e fecha com state DONE; texts guarda os pedaços por passo.
+function agyEvent(ev, on, texts) {
+  const s = ev.step_update;
+  if (ev.conversation_id || s?.conversation_id) on.session(ev.conversation_id || s.conversation_id);
+  if (s?.step_type === 'agent_response') {
+    const prev = texts.get(s.step_index) || '';
+    const d = s.text_delta || '';
+    const full = s.state === 'DONE' && prev && d.startsWith(prev) ? d : prev + d; // o DONE pode trazer o texto inteiro
+    if (s.state !== 'DONE') texts.set(s.step_index, full);
+    else { texts.delete(s.step_index); if (full.trim()) on.msg('assistant', full); }
+  } else if (s?.step_type === 'tool') {
+    const name = s.tool_info?.name || s.tool_name || 'ferramenta';
+    const k = `tool${s.step_index}`;
+    if (s.state !== 'DONE' && /image/i.test(name) && !texts.has(k)) { texts.set(k, ''); on.msg('tool', 'gerando imagem…'); }
+    if (s.state === 'DONE') {
+      texts.delete(k);
+      if (s.tool_info?.error) on.msg('error', `${name}: ${s.tool_info.error.message || 'falhou'}`);
+      else on.msg('tool', `${name.replace(/^mcp[_:]+zapfuse[_:/]+/, 'zapfuse: ')} ${short(s.tool_info?.parameters ?? '', 120)}`);
+    }
+  }
+  if (ev.event === 'result') {
+    on.ended = true;
+    const r = ev.result || {};
+    if (r.status && r.status !== 'SUCCESS') on.msg('error', r.error || `O Antigravity parou (${r.status})`);
   }
 }
 
@@ -700,6 +829,37 @@ function runClaude(run, prompt) {
   child.on('close', (code) => run.finish(code && !run.ended ? `O Claude Code parou (código ${code}). ${lastLines(errTail, 4)}`.trim() : null));
 }
 
+function runAgy(run, prompt) {
+  const { uid, c, ws } = run;
+  // MCP do ZapFuse no config global do agy (na home do Estúdio, fora da pasta da marca que o agente mexe).
+  fs.writeFileSync(path.join(mk(path.join(homeDir(uid), '.gemini', 'config')), 'mcp_config.json'),
+    JSON.stringify({ mcpServers: { zapfuse: { serverUrl: `http://127.0.0.1:${PORT}/mcp`, headers: { Authorization: `Bearer ${agentKey(uid)}` } } } }, null, 2), { mode: 0o600 });
+  const args = ['-p', prompt, '--output-format', 'stream-json', '--dangerously-skip-permissions', ...(c.model ? ['--model', c.model] : []), ...(c.agent_session ? ['--conversation', c.agent_session] : [])];
+  const child = agySpawn(uid, args, { cwd: ws.dir, stdio: ['ignore', 'pipe', 'pipe'] });
+  run.kill = () => killTree(child);
+  const texts = new Map();
+  let buf = '', errTail = '';
+  child.stdout.on('data', (d) => {
+    buf += d;
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (!line.startsWith('{')) continue;
+      try { agyEvent(JSON.parse(line), run, texts); } catch { /* linha que não é evento */ }
+    }
+  });
+  child.stderr.on('data', (d) => { errTail = (errTail + d).slice(-1500); });
+  child.on('error', (err) => run.finish(`Não consegui abrir o Antigravity: ${err.message}`));
+  child.on('close', (code) => {
+    if (/authentication required|not (?:signed|logged) in/i.test(errTail)) {
+      fs.rmSync(path.join(homeDir(uid), AGY_MARK), { force: true });
+      return run.finish('O login do Google não vale mais: entre de novo em Estúdio > Contas (Antigravity).');
+    }
+    run.finish(code && !run.ended ? `O Antigravity parou (código ${code}). ${lastLines(errTail, 4)}`.trim() : null);
+  });
+}
+
 async function runCodex(run, prompt, attPaths) {
   const { uid, c, ws } = run;
   const s = await codexServer(uid);
@@ -735,8 +895,9 @@ async function sendMessage(uid, chatId, { text, mediaIds = [] }) {
   if (running.has(c.id)) throw new Error('Espere o agente terminar a resposta atual (ou pare ele).');
   const prompt = String(text || '').trim();
   if (!prompt) throw new Error('Escreva o pedido');
-  if (!onPath(c.engine)) throw new Error(`O ${ENGINES[c.engine]} não está instalado neste servidor.`);
+  if (!onPath(BIN[c.engine])) throw new Error(`O ${ENGINES[c.engine]} não está instalado neste servidor.`);
   if (c.engine === 'claude' && !claudeLogged(uid)) throw new Error('Entre na sua conta Claude em Estúdio > Contas antes de usar.');
+  if (c.engine === 'antigravity' && !agyLogged(uid)) throw new Error('Entre na sua conta Google em Estúdio > Contas (Antigravity) antes de usar.');
 
   const b = brand(uid, c.brand_id);
   const ws = prepareWorkspace(uid, b);
@@ -778,7 +939,9 @@ async function sendMessage(uid, chatId, { text, mediaIds = [] }) {
   run.scanner = setInterval(() => { try { scan(false); } catch (err) { console.error('[estúdio] varredura', err.message); } }, 3000);
   run.timer = setTimeout(() => { run.msg('error', 'Passou de 25 minutos: parei o agente.'); run.kill(); run.finish(); }, MAX_RUN_MS);
   try {
-    if (c.engine === 'claude') runClaude(run, attPaths.length ? `${prompt}\n\nAnexos (imagens): ${attPaths.map((p) => path.relative(ws.dir, p)).join(', ')}` : prompt);
+    const withAtt = attPaths.length ? `${prompt}\n\nAnexos (imagens): ${attPaths.map((p) => path.relative(ws.dir, p)).join(', ')}` : prompt;
+    if (c.engine === 'claude') runClaude(run, withAtt);
+    else if (c.engine === 'antigravity') runAgy(run, withAtt);
     else await runCodex(run, prompt, attPaths);
   } catch (err) {
     run.finish(err.message);
@@ -798,6 +961,7 @@ function stop(uid, chatId) {
 
 module.exports = {
   ROLES, ENGINES, isOwner, credsOut, claudeLoginStart, claudeLoginCode, claudeLogout, codexLogin, codexLoginStatus, codexLogout,
+  agyLoginStart, agyLoginInput, agyLoginStatus, agyLogout, agyEvent,
   usage, claudeLimits, codexLimits, models, AGENT_KEY_NAME, voiceOut, setVoice,
   brands, brand, brandOut, saveBrand, removeBrand, addAssets, removeAsset, guideText,
   chats, createChat, setChatModel, removeChat, messages, sendMessage, stop, workFile, notePiece, prepareArtSkill,

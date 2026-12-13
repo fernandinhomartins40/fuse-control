@@ -19,16 +19,22 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 
-# Estúdio: agentes Claude Code e Codex (rodam na pasta de cada marca), Python/Pillow para o logo original nas artes,
-# e o kit de vídeo: Remotion (com o navegador de render), narração edge-tts (grátis) e numpy para a trilha.
+# Estúdio: agentes Claude Code, Codex e Antigravity CLI (agy) (rodam na pasta de cada marca), Python/Pillow para o logo
+# original nas artes, e o kit de vídeo: Remotion (com o navegador de render), narração edge-tts (grátis) e numpy para a trilha.
 # "Remover fundo" do editor: rembg com o modelo u2net (livre), já baixado na imagem. Não usar bria-rmbg (licença comercial).
+# O agy guarda o login no chaveiro do sistema: dbus + gnome-keyring, abertos pelo scripts/agy-run a cada execução.
+ENV PATH=/opt/agy/.local/bin:$PATH \
+    AGY_CLI_DISABLE_AUTO_UPDATE=true
 RUN apt-get update \
- && apt-get install -y --no-install-recommends python3 python3-pil python3-numpy python3-pip git ripgrep \
+ && apt-get install -y --no-install-recommends python3 python3-pil python3-numpy python3-pip git ripgrep curl dbus gnome-keyring \
  && rm -rf /var/lib/apt/lists/* \
  && pip3 install --no-cache-dir --break-system-packages edge-tts "rembg[cpu]" \
  && python3 -c "from rembg import new_session; new_session('u2net')" \
  && npm install -g @anthropic-ai/claude-code @openai/codex \
- && npm cache clean --force
+ && npm cache clean --force \
+ && mkdir -p /opt/agy && curl -fsSL https://antigravity.google/cli/install.sh | HOME=/opt/agy bash \
+ && /opt/agy/.local/bin/agy --version
+COPY --chmod=755 scripts/agy-run /usr/local/bin/agy-run
 
 COPY studio-video/package.json studio-video/package-lock.json ./studio-video/
 RUN cd studio-video && npm ci --no-audit --no-fund && npx remotion browser ensure && npm cache clean --force

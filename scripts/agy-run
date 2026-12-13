@@ -1,0 +1,5 @@
+#!/bin/sh
+# Roda o Antigravity CLI (agy) com um chaveiro: ele guarda o login no Secret Service e o contêiner não tem sessão D-Bus.
+# Cada execução sobe uma sessão com o gnome-keyring destravado; o arquivo do chaveiro fica em $HOME/.local/share/keyrings
+# (volume de dados). A senha só protege o arquivo dentro do volume, que já guarda o banco do app.
+exec dbus-run-session -- sh -c 'printf "%s" "${AGY_KEYRING_PASS:-zapfuse-estudio}" | gnome-keyring-daemon --unlock --components=secrets >/dev/null 2>&1; exec agy "$@"' agy-run "$@"

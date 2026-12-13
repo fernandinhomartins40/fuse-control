@@ -483,6 +483,7 @@
             <div class="sx-engine" role="radiogroup" aria-label="Agente">
               <button type="button" role="radio" data-engine="claude" aria-checked="true" title="Faz os vídeos"><i class="fa-solid fa-asterisk" aria-hidden="true"></i> Claude Code</button>
               <button type="button" role="radio" data-engine="codex" aria-checked="false" title="Faz as imagens e artes"><i class="fa-solid fa-terminal" aria-hidden="true"></i> Codex</button>
+              <button type="button" role="radio" data-engine="antigravity" aria-checked="false" title="Faz as imagens e artes com o Nano Banana do Google"><i class="fa-brands fa-google" aria-hidden="true"></i> Antigravity</button>
             </div>
             <div class="sx-head-actions">
               <button id="st-sessions-btn" class="sx-icon" type="button" aria-haspopup="true" aria-expanded="false" title="Conversas abertas"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i><span id="st-sessions-count" class="sx-count"></span><span class="sr-only">Conversas abertas</span></button>
@@ -514,7 +515,7 @@
 
           <div id="st-settings" class="sx-settings" hidden>
             <div class="sx-settings-head"><h2>Contas e limites</h2><button id="st-usage-refresh" class="quiet" type="button"><i class="fa-solid fa-rotate" aria-hidden="true"></i> Atualizar</button></div>
-            <p class="note">Os agentes rodam na sua VPS, como as extensões do VS Code: entram com a sua assinatura do Claude e a sua conta do ChatGPT. Sem chave de API.</p>
+            <p class="note">Os agentes rodam na sua VPS, como as extensões do VS Code: entram com a sua assinatura do Claude, a sua conta do ChatGPT e a sua conta Google AI. Sem chave de API.</p>
             <p id="st-not-owner" class="note" hidden>O Estúdio roda os agentes dentro do servidor. Por segurança, só a conta dona do ZapFuse pode usar.</p>
             <section class="sx-acc">
               <h3><i class="fa-solid fa-asterisk" aria-hidden="true"></i> Claude Code <span id="st-claude-state" class="pill"></span></h3>
@@ -537,6 +538,29 @@
               <div id="st-codex-usage" class="sx-usage"></div>
               <div class="row"><button id="st-codex-login" class="primary" type="button"><i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i> Entrar com ChatGPT</button><button id="st-codex-off" class="quiet danger" type="button">Sair da conta</button></div>
               <div id="st-codex-device" class="st-device" hidden></div>
+            </section>
+            <section class="sx-acc">
+              <h3><i class="fa-brands fa-google" aria-hidden="true"></i> Antigravity <span id="st-agy-state" class="pill"></span></h3>
+              <div id="st-agy-usage" class="sx-usage"></div>
+              <div class="row"><button id="st-agy-login" class="primary" type="button"><i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i> Entrar com Google</button><button id="st-agy-off" class="quiet danger" type="button">Sair da conta</button></div>
+              <div id="st-agy-flow" class="st-device" hidden>
+                <ol class="steps">
+                  <li>O Antigravity abre abaixo, como no terminal. Se ele fizer perguntas (cores, confiar na pasta), use <b>Enter</b> e as setas.</li>
+                  <li>Quando aparecer o link, abra <a id="st-agy-url" href="#" target="_blank" rel="noopener" hidden>a página de login do Google</a><span id="st-agy-nourl">a página de login do Google</span> (pode ser no celular) e entre na conta com a assinatura Google AI.</li>
+                  <li>A página mostra um código. Cole aqui e clique em Enviar. Esta tela confirma sozinha.</li>
+                </ol>
+                <pre id="st-agy-screen" class="st-term" aria-live="polite" aria-label="Tela do Antigravity"></pre>
+                <form id="st-agy-form" class="row">
+                  <div><label for="st-agy-input">Código ou resposta</label><input id="st-agy-input" type="text" autocomplete="off" spellcheck="false"></div>
+                  <button class="primary" type="submit">Enviar</button>
+                </form>
+                <div class="row" role="group" aria-label="Teclas">
+                  <button type="button" class="soft" data-agy-key="enter">Enter</button>
+                  <button type="button" class="soft" data-agy-key="up" aria-label="Seta para cima"><i class="fa-solid fa-arrow-up" aria-hidden="true"></i></button>
+                  <button type="button" class="soft" data-agy-key="down" aria-label="Seta para baixo"><i class="fa-solid fa-arrow-down" aria-hidden="true"></i></button>
+                  <button type="button" class="soft" data-agy-key="esc">Esc</button>
+                </div>
+              </div>
             </section>
             <section class="sx-acc">
               <h3><i class="fa-solid fa-microphone-lines" aria-hidden="true"></i> Voz dos vídeos <span id="st-voice-state" class="pill"></span></h3>

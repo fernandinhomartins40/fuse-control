@@ -62,7 +62,7 @@ app.post('/api/agent/report', express.json({ limit: '2mb' }), (req, res) => {
 });
 
 // ---------- Sessão ----------
-const parseCookies = (req) => Object.fromEntries((req.get('cookie') || '').split(';').map((p) => p.trim().split('=').map(decodeURIComponent)).filter((p) => p[0]));
+const parseCookies = (req) => Object.fromEntries((req.headers.cookie || '').split(';').map((p) => p.trim().split('=').map(decodeURIComponent)).filter((p) => p[0]));
 const admin = () => db.prepare('SELECT * FROM admin WHERE id = 1').get();
 
 function startSession(req, res) {
@@ -74,10 +74,14 @@ function startSession(req, res) {
   res.cookie('fc_session', token, { httpOnly: true, secure: req.secure, sameSite: 'lax', maxAge: SESSION_DAYS * 86_400_000, path: '/' });
 }
 
-function requireLogin(req, res, next) {
+// Também serve para upgrades de WebSocket (req sem os extras do Express).
+function loggedIn(req) {
   const token = parseCookies(req).fc_session;
-  const ok = token && db.prepare('SELECT 1 FROM sessions WHERE token_hash = ? AND expires_at > ?').get(auth.sha256(token), Date.now());
-  if (ok) return next();
+  return Boolean(token && db.prepare('SELECT 1 FROM sessions WHERE token_hash = ? AND expires_at > ?').get(auth.sha256(token), Date.now()));
+}
+
+function requireLogin(req, res, next) {
+  if (loggedIn(req)) return next();
   res.redirect(admin() ? '/login' : '/setup-pendente');
 }
 
@@ -164,7 +168,7 @@ function loadState() {
 // Contexto compartilhado com as áreas do painel (src/routes/*.js). Cada área registra suas rotas com
 // require('./routes/<area>')(app, ctx), sempre protegidas por ctx.requireLogin.
 const groups = require('./groups');
-const ctx = { db, apps, auth, monitor, views, requireLogin, form, loadState, owner: OWNER, audit: require('./audit')(db) };
+const ctx = { db, apps, auth, monitor, views, requireLogin, loggedIn, form, loadState, owner: OWNER, audit: require('./audit')(db) };
 // ÁREAS (uma linha por área):
 require('./routes/conector')(app, ctx);
 require('./routes/financeiro')(app, ctx);
@@ -177,6 +181,7 @@ require('./routes/remoto')(app, ctx);
 require('./routes/campanhas')(app, ctx);
 require('./routes/assistente')(app, ctx);
 require('./routes/mcp')(app, ctx);
+const projetosUpgrade = require('./routes/projetos')(app, ctx);
 
 app.get(groups.both('/'), requireLogin, async (req, res) => {
   const group = groups.groupOfReq(req);
@@ -238,4 +243,4 @@ app.listen(PORT, () => {
   });
   every(24 * 60 * 60_000, () => applogo.refresh(db, apps));
   every(60_000, evaluate);
-});
+}).on('upgrade', projetosUpgrade);

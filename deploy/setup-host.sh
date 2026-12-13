@@ -38,6 +38,8 @@ if [ -f "$AVAIL" ] && grep -q "managed by Certbot" "$AVAIL"; then
   # Envio de vídeos e fotos no Campanhas: só muda os dois limites, sem tocar no que o certbot escreveu.
   tmp=$(mktemp)
   sed -e 's/client_max_body_size 2m;/client_max_body_size 200m;/' -e 's/proxy_read_timeout 30s;/proxy_read_timeout 300s;/' "$AVAIL" > "$tmp"
+  # WebSocket (túnel do codefuse em /api/ponte e telas em /projetos/): repassa o Upgrade ao painel.
+  grep -q 'proxy_set_header Upgrade' "$tmp" || sed -i 's|^\( *\)proxy_set_header Host \$host;|&\n\1proxy_set_header Upgrade $http_upgrade;\n\1proxy_set_header Connection "upgrade";|' "$tmp"
   if ! cmp -s "$tmp" "$AVAIL"; then
     mkdir -p /root/backups-nginx
     bak="/root/backups-nginx/$CONF.$(date +%s)"

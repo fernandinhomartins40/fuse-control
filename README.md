@@ -23,6 +23,7 @@ Super painel de gestão das aplicações Fuse: catálogo, saúde das VPS e cont�
 | `AGENT_TOKEN` | Token que o agente usa para enviar dados |
 | `SETUP_TOKEN` | Link de primeiro acesso (`/setup?token=...`); não serve mais depois que o admin existe |
 | `CAMPANHAS_SSO_SECRET` | Segredo (32+ caracteres) que o painel usa para assinar o acesso ao módulo Campanhas e que o serviço usa para chamar o painel |
+| `PONTE_TOKEN` | Chave (48+ caracteres) do túnel do codefuse: o PC conecta em `wss://.../api/ponte` e o menu Projetos mostra as telas dele. Cópia no Gerenciador de Credenciais do PC (serviço `codefuse`, conta `ponte`) |
 | `GH_TOKEN` | Opcional. Token só leitura de Actions para mostrar o último workflow de cada app |
 
 ## Rodar local

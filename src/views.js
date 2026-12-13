@@ -43,15 +43,16 @@ const AREAS = [
   { id: 'fusai', label: 'Fusai', icon: 'bot', pages: [['/fusai', 'IAs e créditos'], ['/fusai/modelos', 'Modelos e preços'], ['/fusai/clientes', 'Clientes'], ['/fusai/pagamentos', 'Pagamentos'], ['/fusai/uso', 'Uso'], ['/fusai/ajustes', 'Pacotes e ajustes']] },
   { id: 'velomail', label: 'VeloMail', icon: 'mail', pages: [['/velomail', 'Visão geral'], ['/velomail/contas', 'Contas'], ['/velomail/planos', 'Planos'], ['/velomail/usuarios', 'Usuários'], ['/velomail/entregabilidade', 'Entregabilidade'], ['/velomail/auditoria', 'Auditoria'], ['/velomail/startups', 'Minhas startups']] },
   { id: 'estrutura', label: 'Estrutura', icon: 'server', pages: [['/dominios', 'Domínios'], ['/esteira', 'Esteira'], ['/auditoria', 'Auditoria'], ['/chaves', 'Chaves'], ['/remoto', 'Computador']] },
+  { id: 'projetos', label: 'Projetos', icon: 'folder-git-2', pages: [['/projetos', 'Projetos']] },
   { id: 'assistente', label: 'Fuseco', icon: 'sparkles', pages: [['/assistente', 'Fuseco']] },
 ];
-const STARTUPS_ONLY = ['/campanhas/', '/fusai', '/velomail', '/chaves', '/remoto']; // o resto existe nos dois painéis
+const STARTUPS_ONLY = ['/campanhas/', '/fusai', '/velomail', '/chaves', '/remoto', '/projetos']; // o resto existe nos dois painéis
 const BRAND = '<img src="/static/emblema.webp" alt="" width="26" height="32">Fuse Control';
 
 function header(active = '/', group = 'startups') {
   const base = prefix(group);
   // Auditoria é uma tela só, com filtro de grupo; o assistente enxerga os dois painéis.
-  const link = (href) => (['/campanhas/', '/assistente', '/remoto'].includes(href) ? href : href === '/auditoria' ? `/auditoria?grupo=${group}` : href === '/' ? base || '/' : base + href);
+  const link = (href) => (['/campanhas/', '/assistente', '/remoto', '/projetos'].includes(href) ? href : href === '/auditoria' ? `/auditoria?grupo=${group}` : href === '/' ? base || '/' : base + href);
   const visible = ([href]) => group === 'startups' || !STARTUPS_ONLY.some((p) => href.startsWith(p));
   const areas = AREAS.map((a) => ({ ...a, pages: a.pages.filter(visible) })).filter((a) => a.pages.length);
   const here = areas.find((a) => a.pages.some(([href]) => href === active)) || areas[0];

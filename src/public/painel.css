@@ -392,3 +392,9 @@ body.rm-full .rm-dock{bottom:calc(10px + env(safe-area-inset-bottom));right:calc
 .ticket.origem{opacity:.35}
 .ticket.salvando{opacity:.6}
 .lane.alvo{outline:2px dashed var(--violet);outline-offset:-2px;background:#e2dcff}
+
+/* Projetos: as telas do codefuse dentro do painel */
+.pj-main{padding-top:14px;padding-bottom:14px}
+.pj-frame{display:block;width:100%;height:calc(100dvh - 120px);min-height:420px;border:0;border-radius:14px;background:#fff}
+.pj-main .notice{margin:12px 0}
+@media (max-width:820px){.pj-main{padding:10px 8px}.pj-frame{height:calc(100dvh - 175px - env(safe-area-inset-bottom));border-radius:10px}}

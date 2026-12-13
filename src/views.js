@@ -35,15 +35,15 @@ ${poll ? `<meta http-equiv="refresh" content="${poll}">` : ''}${refresh ? `<scri
 }
 
 // Menu do painel: poucas áreas (trilho lateral, ou barra embaixo no celular) e as páginas de cada uma no topo.
-// Uma página nova entra em `pages` da sua área: [endereço, nome].
+// Uma página nova entra em `pages` da sua área: [endereço, nome]. Com 'mais' no fim, só aparece no "Mais" do celular, fora da faixa de páginas.
 const AREAS = [
   { id: 'inicio', label: 'Início', icon: 'house', pages: [['/', 'Início']] },
   { id: 'negocio', label: 'Negócio', icon: 'chart-no-axes-column', pages: [['/usuarios', 'Usuários'], ['/metricas', 'Métricas'], ['/financeiro', 'Financeiro']] },
   { id: 'campanhas', label: 'Campanhas', icon: 'megaphone', pages: [['/campanhas/', 'Campanhas']] },
   { id: 'fusai', label: 'Fusai', icon: 'bot', pages: [['/fusai', 'IAs e créditos'], ['/fusai/modelos', 'Modelos e preços'], ['/fusai/clientes', 'Clientes'], ['/fusai/pagamentos', 'Pagamentos'], ['/fusai/uso', 'Uso'], ['/fusai/ajustes', 'Pacotes e ajustes']] },
   { id: 'velomail', label: 'VeloMail', icon: 'mail', pages: [['/velomail', 'Visão geral'], ['/velomail/contas', 'Contas'], ['/velomail/planos', 'Planos'], ['/velomail/usuarios', 'Usuários'], ['/velomail/entregabilidade', 'Entregabilidade'], ['/velomail/auditoria', 'Auditoria'], ['/velomail/startups', 'Minhas startups']] },
-  { id: 'estrutura', label: 'Estrutura', icon: 'server', pages: [['/dominios', 'Domínios'], ['/esteira', 'Esteira'], ['/auditoria', 'Auditoria'], ['/chaves', 'Chaves'], ['/remoto', 'Computador']] },
-  { id: 'projetos', label: 'Projetos', icon: 'folder-git-2', pages: [['/projetos', 'Projetos']] },
+  { id: 'estrutura', label: 'Estrutura', icon: 'server', pages: [['/dominios', 'Domínios'], ['/esteira', 'Esteira'], ['/auditoria', 'Auditoria'], ['/chaves', 'Chaves']] },
+  { id: 'projetos', label: 'Projetos', icon: 'folder-git-2', pages: [['/projetos', 'Projetos'], ['/remoto', 'Computador (plano B)', 'mais']] },
   { id: 'assistente', label: 'Fuseco', icon: 'sparkles', pages: [['/assistente', 'Fuseco']] },
 ];
 const STARTUPS_ONLY = ['/campanhas/', '/fusai', '/velomail', '/chaves', '/remoto', '/projetos']; // o resto existe nos dois painéis
@@ -57,18 +57,19 @@ function header(active = '/', group = 'startups') {
   const areas = AREAS.map((a) => ({ ...a, pages: a.pages.filter(visible) })).filter((a) => a.pages.length);
   const here = areas.find((a) => a.pages.some(([href]) => href === active)) || areas[0];
   const rail = areas.map((a) => `<a class="area ${a.id}" href="${link(a.pages[0][0])}"${a === here ? ' aria-current="true"' : ''}><i>${icon(a.icon)}</i><span>${a.label}</span></a>`).join('');
-  const sub = here.pages.length > 1 ? `<nav class="subnav ${here.id}" aria-label="${here.label}">${here.pages.map(([href, label]) => `<a href="${link(href)}"${href === active ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>` : '';
+  const top = here.pages.filter((p) => !p[2]);
+  const sub = top.length > 1 ? `<nav class="subnav ${here.id}" aria-label="${here.label}">${top.map(([href, label]) => `<a href="${link(href)}"${href === active ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>` : '';
   const panel = (g, href, label) => `<a href="${href}"${g === group ? ' aria-current="true"' : ''}>${label}</a>`;
   const out = `<form class="out" method="post" action="/logout"><button title="Sair">${icon('log-out')}<span>Sair</span></button></form>`;
   // Celular: barra de app com 5 itens (Fuseco no meio, em destaque) e "Mais" com todas as áreas.
   const tab = (href, ico, label, on, cls = '') => `<a class="tab ${cls}" href="${href}"${on ? ' aria-current="page"' : ''}><i>${icon(ico)}</i><span>${label}</span></a>`;
-  const inTabs = ['inicio', 'campanhas', 'assistente'].includes(here.id) || active === '/remoto';
+  const inTabs = ['inicio', 'campanhas', 'assistente', 'projetos'].includes(here.id);
   const more = `<details class="tab more"${inTabs ? '' : ' data-on'}><summary><i>${icon('menu')}</i><span>Mais</span></summary>
 <div class="sheet" role="dialog" aria-label="Todas as áreas"><span class="grip" aria-hidden="true"></span>
 <nav class="switch" aria-label="Painel">${panel('startups', '/', 'Startups')}${panel('clientes', '/clientes', 'Clientes')}</nav>
 ${areas.filter((x) => !['inicio', 'assistente'].includes(x.id)).map((x) => `<section class="sheet-area ${x.id}"><h2><a href="${link(x.pages[0][0])}"${x === here ? ' aria-current="true"' : ''}><i>${icon(x.icon)}</i>${x.label}${icon('chevron-right')}</a></h2><div>${x.pages.map(([href, label]) => `<a href="${link(href)}"${href === active ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</div></section>`).join('')}
 <form method="post" action="/logout"><button class="ghost">${icon('log-out')}Sair</button></form></div></details>`;
-  const tabbar = `<nav class="tabbar" aria-label="Menu">${tab(base || '/', 'house', 'Início', here.id === 'inicio')}${tab('/campanhas/', 'megaphone', 'Campanhas', here.id === 'campanhas')}${tab('/assistente', 'sparkles', 'Fuseco', here.id === 'assistente', 'star')}${tab('/remoto', 'server', 'Computador', active === '/remoto')}${more}</nav>`;
+  const tabbar = `<nav class="tabbar" aria-label="Menu">${tab(base || '/', 'house', 'Início', here.id === 'inicio')}${tab('/campanhas/', 'megaphone', 'Campanhas', here.id === 'campanhas')}${tab('/assistente', 'sparkles', 'Fuseco', here.id === 'assistente', 'star')}${tab('/projetos', 'folder-git-2', 'Projetos', here.id === 'projetos')}${more}</nav>`;
   return `<header class="shell"><div class="rail"><a class="mark" href="${base || '/'}" aria-label="Fuse Control"><img src="/static/emblema.webp" alt="" width="30" height="37"></a><nav aria-label="Áreas">${rail}</nav>${out}</div>
 <div class="topbar"><div class="toprow"><a class="brand" href="${base || '/'}">${BRAND}</a><nav class="switch" aria-label="Painel">${panel('startups', '/', 'Startups')}${panel('clientes', '/clientes', 'Clientes')}</nav>${out}</div>${sub}</div>${tabbar}</header>`;
 }

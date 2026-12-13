@@ -79,9 +79,11 @@ module.exports = (app, ctx) => {
     // "/projetos" é a tela do painel; "/projetos/..." vai para o PC.
     if (req.originalUrl === PREFIX || req.originalUrl.startsWith(`${PREFIX}?`)) {
       if (Date.now() - state.audited > 30 * 60_000) { audit({ action: 'projetos.abrir' }); state.audited = Date.now(); }
+      // Plano B: a tela do computador, para quando o codefuse não responde.
+      const planoB = '<p class="pj-b"><a href="/remoto">Computador (plano B)</a></p>';
       const body = online()
-        ? `<iframe class="pj-frame" src="${PREFIX}/" title="Projetos do codefuse"></iframe>`
-        : `<h1>Projetos</h1><div class="notice"><b>Computador desligado.</b> ${lastSeen()}</div><p class="muted">Ligue o computador e abra o codefuse. Esta tela confere de novo a cada 30 s.</p>`;
+        ? `<iframe class="pj-frame" src="${PREFIX}/" title="Projetos do codefuse"></iframe>${planoB}`
+        : `<h1>Projetos</h1><div class="notice"><b>Computador desligado.</b> ${lastSeen()}</div><p class="muted">Ligue o computador e abra o codefuse. Esta tela confere de novo a cada 30 s.</p>${planoB}`;
       res.set('Content-Security-Policy', "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-src 'self'; form-action 'self'; frame-ancestors 'none'");
       return res.send(views.page('Projetos, Fuse Control', `${views.header('/projetos')}<main class="pj-main">${body}</main>`, { poll: online() ? 0 : 30 }));
     }

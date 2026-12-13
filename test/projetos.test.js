@@ -25,6 +25,12 @@ test('projetos: o PC liga pelo túnel com a chave, recebe os pedidos do dono e o
   // PC desligado: tela sem erro.
   let html = await (await fetch(`${base}/projetos`)).text();
   assert.match(html, /Computador desligado/);
+  assert.match(html, /href="\/remoto">Computador \(plano B\)/, 'plano B dentro de Projetos');
+  const barra = html.match(/<nav class="tabbar"[\s\S]*?<details/)[0];
+  assert.match(barra, /href="\/projetos"/, 'Projetos na barra do celular');
+  assert.doesNotMatch(barra, /\/remoto/, 'Computador fora da barra');
+  assert.doesNotMatch(html, /class="subnav projetos"/, 'plano B fora da faixa de páginas');
+  assert.match(html.match(/class="sheet"[\s\S]*?<\/details>/)[0], /href="\/remoto"[^>]*>Computador \(plano B\)/, 'plano B no Mais');
   assert.strictEqual((await fetch(`${base}/projetos/api/estado`)).status, 503);
 
   // Chave errada é recusada.

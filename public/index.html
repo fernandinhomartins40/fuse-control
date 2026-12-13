@@ -545,21 +545,14 @@
               <div class="row"><button id="st-agy-login" class="primary" type="button"><i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i> Entrar com Google</button><button id="st-agy-off" class="quiet danger" type="button">Sair da conta</button></div>
               <div id="st-agy-flow" class="st-device" hidden>
                 <ol class="steps">
-                  <li>O Antigravity abre abaixo, como no terminal. Se ele fizer perguntas (cores, confiar na pasta), use <b>Enter</b> e as setas.</li>
-                  <li>Quando aparecer o link, abra <a id="st-agy-url" href="#" target="_blank" rel="noopener" hidden>a página de login do Google</a><span id="st-agy-nourl">a página de login do Google</span> (pode ser no celular) e entre na conta com a assinatura Google AI.</li>
-                  <li>A página mostra um código. Cole aqui e clique em Enviar. Esta tela confirma sozinha.</li>
+                  <li>Abra <a id="st-agy-url" href="#" target="_blank" rel="noopener">a página de login do Google</a> (pode ser no celular).</li>
+                  <li>Escolha a conta com a assinatura Google AI e clique em <b>Permitir</b>.</li>
+                  <li>A página mostra um código. Copie e cole aqui:</li>
                 </ol>
-                <pre id="st-agy-screen" class="st-term" aria-live="polite" aria-label="Tela do Antigravity"></pre>
-                <form id="st-agy-form" class="row">
-                  <div><label for="st-agy-input">Código ou resposta</label><input id="st-agy-input" type="text" autocomplete="off" spellcheck="false"></div>
-                  <button class="primary" type="submit">Enviar</button>
+                <form id="st-agy-code-form" class="row">
+                  <div><label for="st-agy-code">Código do Google</label><input id="st-agy-code" type="text" autocomplete="off" spellcheck="false"></div>
+                  <button class="primary" type="submit">Confirmar</button>
                 </form>
-                <div class="st-keys" role="group" aria-label="Teclas">
-                  <button type="button" class="soft" data-agy-key="enter">Enter</button>
-                  <button type="button" class="soft" data-agy-key="up" aria-label="Seta para cima"><i class="fa-solid fa-arrow-up" aria-hidden="true"></i></button>
-                  <button type="button" class="soft" data-agy-key="down" aria-label="Seta para baixo"><i class="fa-solid fa-arrow-down" aria-hidden="true"></i></button>
-                  <button type="button" class="soft" data-agy-key="esc">Esc</button>
-                </div>
               </div>
             </section>
             <section class="sx-acc">

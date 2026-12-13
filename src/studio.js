@@ -153,9 +153,9 @@ function claudeLogout(uid) {
 }
 
 // Antigravity CLI (agy), conta Google (assinatura Google AI). Não tem comando de login: o login acontece na 1ª abertura
-// do agy no terminal. Em SSH ele mostra um link e pede o código que a página dá. Aqui ele abre num terminal virtual
-// ("script") como se fosse SSH, e a tela do Estúdio mostra o que ele escreve e manda o que você digita.
-// O agy-run (scripts/) dá a ele um chaveiro, onde ele guarda o login.
+// do agy no terminal. Aqui ele abre num terminal virtual ("script") como se fosse SSH (aí ele pede o código em vez de abrir
+// navegador); o servidor escolhe "Continue with Google" sozinho e a tela do Estúdio mostra só o link e o campo do código,
+// como no Claude. No contêiner o agy guarda o login em arquivo, na home do Estúdio.
 const AGY_MARK = path.join('.gemini', '.zapfuse-login');
 const agyLogged = (uid) => fs.existsSync(path.join(homeDir(uid), AGY_MARK));
 const agySpawn = (uid, args, opts = {}) => spawn('agy-run', args, { cwd: homeDir(uid), env: agentEnv(uid), detached: true, ...opts });
@@ -163,6 +163,8 @@ const killTree = (child) => { try { process.kill(-child.pid, 'SIGTERM'); } catch
 // Tela do terminal em texto: posição do cursor vira quebra de linha, avanço vira espaço.
 const screenText = (raw) => stripAnsi(String(raw).replace(/\x1b\[\d*(?:;\d*)?[Hf]/g, '\n').replace(/\x1b\[\d*C/g, ' '))
   .split('\n').map((l) => l.replace(/\s+$/, '')).filter((l, i, a) => l || a[i - 1]).slice(-40).join('\n');
+// Link do Google com a tela de escolher a conta (o agy manda só prompt=consent, que entra direto na conta aberta).
+const chooseAccount = (url) => (/[?&]prompt=/.test(url) ? url.replace(/([?&]prompt=)[^&]*/, '$1select_account%20consent') : `${url}&prompt=select_account%20consent`);
 // Logado = "agy usage" responde (ele recusa sem login).
 async function agyCheck(uid) {
   try {
@@ -173,57 +175,63 @@ async function agyCheck(uid) {
   } catch { return null; }
 }
 let agyLogin = null;
-function agyLoginStart(uid) {
+async function agyLoginStart(uid) {
   assertOwner(uid);
   if (!onPath('agy')) throw new Error('O Antigravity ainda não está instalado neste servidor; chega na próxima atualização.');
   if (agyLogin && !agyLogin.done) killTree(agyLogin.child);
-  // Terminal largo para o link não quebrar em várias linhas; SSH_* faz o agy pedir o código em vez de abrir navegador.
+  // Terminal largo: o link tem ~440 caracteres e não pode quebrar em várias linhas.
   const child = spawn('script', ['-qfec', 'stty cols 1500 rows 50; exec agy-run', '/dev/null'], {
     cwd: homeDir(uid), detached: true, stdio: ['pipe', 'pipe', 'pipe'],
     env: { ...agentEnv(uid), TERM: 'xterm-256color', SSH_CONNECTION: '127.0.0.1 22 127.0.0.1 22', SSH_CLIENT: '127.0.0.1 22 22', BROWSER: 'false' },
   });
-  const cur = (agyLogin = { child, raw: '', done: false, ok: false, checkedAt: Date.now() });
+  const cur = (agyLogin = { child, raw: '', done: false });
   const add = (d) => { cur.raw = (cur.raw + d).slice(-20000); };
   child.stdout.on('data', add);
   child.stderr.on('data', add);
   child.on('error', (err) => { cur.done = true; cur.raw += `\n${err.message}`; });
   child.on('close', () => { cur.done = true; });
   setTimeout(() => cur.done || killTree(child), 15 * 60 * 1000);
-  return agyLoginStatus(uid);
-}
-// Teclas que a tela pode mandar além do texto.
-const KEYS = { enter: '\r', up: '\x1b[A', down: '\x1b[B', esc: '\x1b', tab: '\t' };
-function agyLoginInput(uid, { text, key } = {}) {
-  assertOwner(uid);
-  const cur = agyLogin;
-  if (!cur || cur.done) throw new Error('O login do Google fechou. Clique em "Entrar com Google" de novo.');
-  const t = String(text ?? '').replace(/[\r\n]+/g, '').slice(0, 2000);
-  if (t) cur.child.stdin.write(t);
-  if (key && !KEYS[key]) throw new Error('Tecla desconhecida');
-  cur.child.stdin.write(KEYS[key] || (t ? '\r' : ''));
-  return { ok: true };
-}
-async function agyLoginStatus(uid) {
-  assertOwner(uid);
-  const cur = agyLogin;
-  if (!cur) return {};
-  // Depois de mandar o código o agy abre a tela normal dele: a cada 8 s confere se o login já vale.
-  if (!cur.ok && !cur.checking && Date.now() - cur.checkedAt > 8000) {
-    cur.checking = true;
-    cur.ok = !!(await agyCheck(uid));
-    Object.assign(cur, { checking: false, checkedAt: Date.now() });
-    if (cur.ok) { killTree(cur.child); cur.done = true; usageCache.delete(uid); }
+  const screen = () => screenText(cur.raw);
+  const url = () => (screen().match(/https:\/\/accounts\.google\.com\/\S+/) || [])[0];
+  // Menu "Select login method": a 1ª opção já é "Continue with Google".
+  await waitFor(() => /login method|Continue with Google/i.test(screen()) || url() || cur.done, 30000);
+  if (!url() && !cur.done) child.stdin.write('\r');
+  await waitFor(() => url() || cur.done, 30000);
+  if (!url()) {
+    killTree(child);
+    throw new Error(`O Antigravity não mostrou o link de login. ${lastLines(screen(), 2)}`.trim());
   }
-  const text = screenText(cur.raw);
-  const url = (text.match(/https:\/\/\S+/g) || []).find((u) => /google|oauth|auth/i.test(u)) || null;
-  return { done: cur.done, ok: cur.ok, url, screen: text };
+  return { url: chooseAccount(url()) };
+}
+async function agyLoginCode(uid, code) {
+  assertOwner(uid);
+  const cur = agyLogin;
+  const c = String(code || '').trim().replace(/\s+/g, '');
+  if (!c) throw new Error('Cole o código que apareceu depois de entrar na conta Google');
+  if (!cur || cur.done) throw new Error('O pedido de login expirou. Clique em "Entrar com Google" de novo.');
+  const before = cur.raw.length;
+  cur.child.stdin.write(c);
+  await new Promise((r) => setTimeout(r, 300));
+  cur.child.stdin.write('\r');
+  // O agy troca o código pelo acesso e abre a tela normal dele: confere até dar certo (ou ~40 s).
+  for (let i = 0; i < 8; i++) {
+    await new Promise((r) => setTimeout(r, 5000));
+    if (await agyCheck(uid)) {
+      killTree(cur.child);
+      usageCache.delete(uid);
+      return { ok: true };
+    }
+    if (cur.done) break;
+  }
+  if (!cur.done) killTree(cur.child);
+  const said = lastLines(screenText(cur.raw.slice(before)).replace(/https:\/\/\S+/g, ''), 2);
+  throw new Error(`O Google não aceitou o código. ${said} Clique em "Entrar com Google" e tente de novo.`.replace(/\s+/g, ' ').trim());
 }
 async function agyLogout(uid) {
   assertOwner(uid);
   if (agyLogin && !agyLogin.done) killTree(agyLogin.child);
   await runCli('agy-run', ['-p', '/logout'], agentEnv(uid), 30000, homeDir(uid)).catch(() => {});
   fs.rmSync(path.join(homeDir(uid), AGY_MARK), { force: true });
-  fs.rmSync(path.join(homeDir(uid), '.local', 'share', 'keyrings'), { recursive: true, force: true });
   usageCache.delete(uid);
   return { ok: true };
 }
@@ -961,7 +969,7 @@ function stop(uid, chatId) {
 
 module.exports = {
   ROLES, ENGINES, isOwner, credsOut, claudeLoginStart, claudeLoginCode, claudeLogout, codexLogin, codexLoginStatus, codexLogout,
-  agyLoginStart, agyLoginInput, agyLoginStatus, agyLogout, agyEvent,
+  agyLoginStart, agyLoginCode, agyLogout, agyEvent, chooseAccount,
   usage, claudeLimits, codexLimits, models, AGENT_KEY_NAME, voiceOut, setVoice,
   brands, brand, brandOut, saveBrand, removeBrand, addAssets, removeAsset, guideText,
   chats, createChat, setChatModel, removeChat, messages, sendMessage, stop, workFile, notePiece, prepareArtSkill,

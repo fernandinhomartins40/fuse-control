@@ -3514,13 +3514,13 @@ function renderAgy(r) {
   $('st-agy-nourl').hidden = !!r.url;
   if (r.url) $('st-agy-url').href = r.url;
   if (r.done) { $('st-agy-screen').textContent += '\n\n(O Antigravity fechou. Clique em Entrar com Google de novo.)'; return; }
-  agyPoll = setTimeout(async () => renderAgy(await api('/api/studio/agy-login').catch(() => ({ done: true }))), 2000);
+  agyPoll = setTimeout(async () => renderAgy(await api('api/studio/agy-login').catch(() => ({ done: true }))), 2000);
 }
 $('st-agy-login').onclick = async () => {
   $('st-agy-login').disabled = true;
-  try { renderAgy(await send('/api/studio/agy-login', 'POST')); $('st-agy-input').focus(); } catch (err) { toast(err.message, true); } finally { $('st-agy-login').disabled = false; }
+  try { renderAgy(await send('api/studio/agy-login', 'POST')); $('st-agy-input').focus(); } catch (err) { toast(err.message, true); } finally { $('st-agy-login').disabled = false; }
 };
-const agyInput = (body) => send('/api/studio/agy-login/input', 'POST', body).catch((err) => toast(err.message, true));
+const agyInput = (body) => send('api/studio/agy-login/input', 'POST', body).catch((err) => toast(err.message, true));
 $('st-agy-form').onsubmit = (e) => {
   e.preventDefault();
   agyInput({ text: $('st-agy-input').value });
@@ -3529,7 +3529,7 @@ $('st-agy-form').onsubmit = (e) => {
 document.querySelectorAll('[data-agy-key]').forEach((b) => { b.onclick = () => agyInput({ key: b.dataset.agyKey }); });
 $('st-agy-off').onclick = async () => {
   if (!(await confirmBox('Sair da conta Google', 'O Antigravity do Estúdio para de funcionar até você entrar de novo.', 'Sair'))) return;
-  try { await send('/api/studio/agy-logout', 'POST'); afterLogin(); } catch (err) { toast(err.message, true); }
+  try { await send('api/studio/agy-logout', 'POST'); afterLogin(); } catch (err) { toast(err.message, true); }
 };
 $('st-codex-login').onclick = async () => {
   clearTimeout(codexPoll);

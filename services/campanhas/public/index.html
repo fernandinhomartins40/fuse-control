@@ -488,7 +488,7 @@
         <aside class="sx-agent" aria-label="Agente">
           <div class="sx-agent-head">
             <div class="sx-engine" role="radiogroup" aria-label="Agente">
-              <button type="button" role="radio" data-engine="claude" aria-checked="true" title="Faz os vídeos"><i class="fa-solid fa-asterisk" aria-hidden="true"></i> Claude Code</button>
+              <button type="button" role="radio" data-engine="claude" aria-checked="true" title="Claude Code: faz os vídeos"><i class="fa-solid fa-asterisk" aria-hidden="true"></i> Claude</button>
               <button type="button" role="radio" data-engine="codex" aria-checked="false" title="Faz as imagens e artes"><i class="fa-solid fa-terminal" aria-hidden="true"></i> Codex</button>
               <button type="button" role="radio" data-engine="antigravity" aria-checked="false" title="Faz as imagens e artes com o Nano Banana do Google"><i class="fa-brands fa-google" aria-hidden="true"></i> Antigravity</button>
             </div>
@@ -561,7 +561,7 @@
                   <div><label for="st-agy-input">Código ou resposta</label><input id="st-agy-input" type="text" autocomplete="off" spellcheck="false"></div>
                   <button class="primary" type="submit">Enviar</button>
                 </form>
-                <div class="row" role="group" aria-label="Teclas">
+                <div class="st-keys" role="group" aria-label="Teclas">
                   <button type="button" class="soft" data-agy-key="enter">Enter</button>
                   <button type="button" class="soft" data-agy-key="up" aria-label="Seta para cima"><i class="fa-solid fa-arrow-up" aria-hidden="true"></i></button>
                   <button type="button" class="soft" data-agy-key="down" aria-label="Seta para baixo"><i class="fa-solid fa-arrow-down" aria-hidden="true"></i></button>
@@ -571,7 +571,7 @@
             </section>
             <section class="sx-acc">
               <h3><i class="fa-solid fa-microphone-lines" aria-hidden="true"></i> Voz dos vídeos <span id="st-voice-state" class="pill"></span></h3>
-              <p class="note">Os vídeos são feitos pelo Claude Code; as imagens e artes, pelo Codex. A narração é grátis (edge-tts). Com uma chave da ElevenLabs, os vídeos usam a voz Matheus, mais natural (gasta créditos da sua conta ElevenLabs).</p>
+              <p class="note">Os vídeos são feitos pelo Claude Code; as imagens e artes, pelo Codex e pelo Antigravity. A narração é grátis (edge-tts). Com uma chave da ElevenLabs, os vídeos usam a voz Matheus, mais natural (gasta créditos da sua conta ElevenLabs).</p>
               <form id="st-voice-form" class="row">
                 <div><label for="st-voice-motor">Voz</label><select id="st-voice-motor"><option value="edge">Grátis (edge-tts)</option><option value="elevenlabs">ElevenLabs</option></select></div>
                 <div><label for="st-voice-key">Chave da ElevenLabs</label><input id="st-voice-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk_..."></div>

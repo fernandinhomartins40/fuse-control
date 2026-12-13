@@ -178,7 +178,7 @@ function agyLoginStart(uid) {
   if (!onPath('agy')) throw new Error('O Antigravity ainda não está instalado neste servidor; chega na próxima atualização.');
   if (agyLogin && !agyLogin.done) killTree(agyLogin.child);
   // Terminal largo para o link não quebrar em várias linhas; SSH_* faz o agy pedir o código em vez de abrir navegador.
-  const child = spawn('script', ['-qfec', 'stty cols 400 rows 50; exec agy-run', '/dev/null'], {
+  const child = spawn('script', ['-qfec', 'stty cols 1500 rows 50; exec agy-run', '/dev/null'], {
     cwd: homeDir(uid), detached: true, stdio: ['pipe', 'pipe', 'pipe'],
     env: { ...agentEnv(uid), TERM: 'xterm-256color', SSH_CONNECTION: '127.0.0.1 22 127.0.0.1 22', SSH_CLIENT: '127.0.0.1 22 22', BROWSER: 'false' },
   });

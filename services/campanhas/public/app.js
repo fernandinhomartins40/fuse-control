@@ -3498,35 +3498,32 @@ function renderDevice(r) {
   box.innerHTML = `<ol class="steps"><li>Abra <a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a> (pode ser no celular).</li><li>Entre na sua conta do ChatGPT.</li><li>Digite este código:<div class="st-code">${esc(r.code)}</div></li><li>Esta tela confirma sozinha quando terminar.</li></ol><p class="note">A página não pediu código? A sua conta precisa da <b>autorização por código de dispositivo</b> ligada (ChatGPT &gt; Configurações &gt; Segurança).</p>`;
   codexPoll = setTimeout(async () => renderDevice(await api('api/studio/codex-login').catch(() => ({ done: true, text: 'falha ao consultar' }))), 3000);
 }
-// Login do Antigravity: a tela mostra o terminal do agy e manda o código (e Enter/setas) para ele.
-let agyPoll;
-function renderAgy(r) {
-  clearTimeout(agyPoll);
-  $('st-agy-flow').hidden = false;
-  if (r.ok) {
+// Login do Antigravity, igual ao do Claude: o servidor abre o agy e devolve o link; você cola o código do Google.
+$('st-agy-login').onclick = async () => {
+  const b = $('st-agy-login');
+  const label = b.innerHTML;
+  b.disabled = true;
+  b.textContent = 'Abrindo o login do Google…';
+  try {
+    const r = await send('api/studio/agy-login', 'POST');
+    $('st-agy-url').href = r.url;
+    $('st-agy-flow').hidden = false;
+    $('st-agy-code').value = '';
+    $('st-agy-code').focus();
+  } catch (err) { toast(err.message, true); } finally { b.disabled = false; b.innerHTML = label; }
+};
+$('st-agy-code-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const b = e.submitter;
+  b.disabled = true;
+  b.textContent = 'Conferindo…';
+  try {
+    await send('api/studio/agy-login/code', 'POST', { code: $('st-agy-code').value });
     $('st-agy-flow').hidden = true;
     toast('Antigravity conectado');
-    return afterLogin();
-  }
-  $('st-agy-screen').textContent = r.screen || 'Abrindo o Antigravity…';
-  $('st-agy-screen').scrollTop = $('st-agy-screen').scrollHeight;
-  $('st-agy-url').hidden = !r.url;
-  $('st-agy-nourl').hidden = !!r.url;
-  if (r.url) $('st-agy-url').href = r.url;
-  if (r.done) { $('st-agy-screen').textContent += '\n\n(O Antigravity fechou. Clique em Entrar com Google de novo.)'; return; }
-  agyPoll = setTimeout(async () => renderAgy(await api('api/studio/agy-login').catch(() => ({ done: true }))), 2000);
-}
-$('st-agy-login').onclick = async () => {
-  $('st-agy-login').disabled = true;
-  try { renderAgy(await send('api/studio/agy-login', 'POST')); $('st-agy-input').focus(); } catch (err) { toast(err.message, true); } finally { $('st-agy-login').disabled = false; }
+    afterLogin();
+  } catch (err) { toast(err.message, true); } finally { b.disabled = false; b.textContent = 'Confirmar'; }
 };
-const agyInput = (body) => send('api/studio/agy-login/input', 'POST', body).catch((err) => toast(err.message, true));
-$('st-agy-form').onsubmit = (e) => {
-  e.preventDefault();
-  agyInput({ text: $('st-agy-input').value });
-  $('st-agy-input').value = '';
-};
-document.querySelectorAll('[data-agy-key]').forEach((b) => { b.onclick = () => agyInput({ key: b.dataset.agyKey }); });
 $('st-agy-off').onclick = async () => {
   if (!(await confirmBox('Sair da conta Google', 'O Antigravity do Estúdio para de funcionar até você entrar de novo.', 'Sair'))) return;
   try { await send('api/studio/agy-logout', 'POST'); afterLogin(); } catch (err) { toast(err.message, true); }

@@ -1067,8 +1067,6 @@ body.studio-mode .main { max-width: none; padding: 0; }
 .sx-engine button { flex: 1 1 auto; min-width: 0; min-height: 0; padding: 7px 6px; border-radius: 9px; font-size: .875rem; font-weight: 700; background: transparent; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sx-engine button[aria-checked=true] { background: var(--ink); color: #fff; }
 @media (max-width: 520px) { .sx-engine button i { display: none; } }
-.st-keys { display: flex; flex-wrap: wrap; gap: 8px; }
-.st-keys button { flex: 0 0 auto; min-width: 48px; }
 .sx-head-actions { display: flex; gap: 2px; }
 .sx-count { position: absolute; top: 2px; right: 1px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--lilac); color: #fff; font-size: .625rem; font-weight: 700; line-height: 16px; }
 .sx-count:empty { display: none; }
@@ -1139,7 +1137,6 @@ body.studio-mode .main { max-width: none; padding: 0; }
 .sx-acc .note { font-size: .875rem; margin: 4px 0; }
 .sx-warn { color: var(--ink-2); }
 .st-device { margin-top: 12px; background: var(--paper); border-radius: var(--r-sm); padding: 12px 16px; }
-.st-term { margin: 10px 0; max-height: 260px; overflow: auto; background: #111; color: #e8e8e8; border-radius: var(--r-sm); padding: 10px 12px; font: .78rem/1.35 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
 .st-device .st-code { font-family: var(--display); font-size: 2rem; font-weight: 800; letter-spacing: .08em; }
 .sx-settings .steps, #dlg-brand .steps { padding-left: 20px; line-height: 1.6; }
 

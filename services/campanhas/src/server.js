@@ -862,6 +862,11 @@ app.post('/api/studio/codex-login', noKey, wrap(async (req, res) => res.json(awa
 // Login do Codex feito no computador (auth.json): lido só da memória, nunca gravado em uploads.
 app.get('/api/studio/codex-login', wrap(async (req, res) => res.json(await studio.codexLoginStatus(req.user.id))));
 app.post('/api/studio/codex-logout', noKey, wrap(async (req, res) => res.json(await studio.codexLogout(req.user.id))));
+// Antigravity (conta Google): o login roda num terminal virtual; a tela lê o que ele escreve e manda texto e teclas.
+app.post('/api/studio/agy-login', noKey, wrap(async (req, res) => res.json(await studio.agyLoginStart(req.user.id))));
+app.get('/api/studio/agy-login', wrap(async (req, res) => res.json(await studio.agyLoginStatus(req.user.id))));
+app.post('/api/studio/agy-login/input', noKey, wrap(async (req, res) => res.json(studio.agyLoginInput(req.user.id, req.body || {}))));
+app.post('/api/studio/agy-logout', noKey, wrap(async (req, res) => res.json(await studio.agyLogout(req.user.id))));
 app.get('/api/studio/usage', wrap(async (req, res) => res.json(await studio.usage(req.user.id, req.query.fresh === '1'))));
 const studioRoute = (fn) => (req, res) => { try { res.json(fn(req)); } catch (err) { res.status(400).json({ error: err.message }); } };
 // Voz dos vídeos (edge-tts grátis ou ElevenLabs com a chave do usuário): só pela tela, a chave nunca volta inteira.

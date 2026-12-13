@@ -2970,10 +2970,11 @@ $('ch-editor').addEventListener('submit', async (e) => {
 
 // ---- Estúdio: uma tela só. Ferramentas (esquerda), palco com a arte (centro) e o agente (direita) ----
 const st = {
-  data: null, brandId: Number(localStorage.getItem('st-brand')) || null, engine: localStorage.getItem('st-engine') === 'codex' ? 'codex' : 'claude',
+  data: null, brandId: Number(localStorage.getItem('st-brand')) || null, engine: ['codex', 'antigravity'].includes(localStorage.getItem('st-engine')) ? localStorage.getItem('st-engine') : 'claude',
   chats: [], chatId: null, chat: null, msgs: [], lastId: 0, poll: null, att: [], models: null, settings: false, piece: null, artes: [],
 };
-const ENGINE_LABEL = { claude: 'Claude Code', codex: 'Codex' };
+const ENGINE_LABEL = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
+const ENGINE_ICON = { claude: 'fa-solid fa-asterisk', codex: 'fa-solid fa-terminal', antigravity: 'fa-brands fa-google' };
 const curBrand = () => st.data?.brands.find((b) => b.id === st.brandId) || null;
 const mdLite = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`\n]+)`/g, '<code>$1</code>')
   .split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
@@ -3067,7 +3068,7 @@ async function refreshChats() {
 function renderSessions() {
   $('st-sessions-count').textContent = st.chats.length || '';
   $('st-chat-list').innerHTML = st.chats.length
-    ? st.chats.map((c) => `<li><button type="button" class="sx-session" data-chat="${c.id}" aria-current="${c.id === st.chatId}"><i class="fa-solid ${c.engine === 'claude' ? 'fa-asterisk' : 'fa-terminal'}" aria-hidden="true"></i><span><b>${esc(c.title || 'Conversa nova')}</b><small>${esc(c.engineLabel)}, ${esc(shortDate(c.updated_at))}${c.running ? ', trabalhando' : ''}</small></span></button><button type="button" class="sx-icon" data-del-chat="${c.id}" aria-label="Apagar a conversa ${esc(c.title || 'nova')}"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button></li>`).join('')
+    ? st.chats.map((c) => `<li><button type="button" class="sx-session" data-chat="${c.id}" aria-current="${c.id === st.chatId}"><i class="${ENGINE_ICON[c.engine] || ENGINE_ICON.codex}" aria-hidden="true"></i><span><b>${esc(c.title || 'Conversa nova')}</b><small>${esc(c.engineLabel)}, ${esc(shortDate(c.updated_at))}${c.running ? ', trabalhando' : ''}</small></span></button><button type="button" class="sx-icon" data-del-chat="${c.id}" aria-label="Apagar a conversa ${esc(c.title || 'nova')}"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button></li>`).join('')
     : '<li class="empty-line">Nenhuma conversa nesta marca.</li>';
 }
 function toggleSessions(open = $('st-sessions').hidden) {
@@ -3168,7 +3169,9 @@ function renderThread(scroll) {
   else if (!st.msgs.length) {
     out.push(st.engine === 'claude'
       ? `<li class="sx-hello"><b>Claude Code</b> planeja a campanha, escreve os textos, faz vídeos e chama o Codex para gerar as imagens de <b>${esc(curBrand()?.name || 'sua marca')}</b>.<br>Ex.: “Faça um reels de 20 segundos com narração mostrando o app”.</li>`
-      : `<li class="sx-hello"><b>Codex</b> gera as imagens com o acervo de <b>${esc(curBrand()?.name || 'sua marca')}</b> como referência.<br>Ex.: “Crie 3 posts de feed para o Natal, com o logo no canto”.</li>`);
+      : st.engine === 'antigravity'
+        ? `<li class="sx-hello"><b>Antigravity</b> gera as imagens com o Nano Banana do Google, usando o acervo de <b>${esc(curBrand()?.name || 'sua marca')}</b> como referência.<br>Ex.: “Crie 3 posts de feed para o Natal, com o logo no canto”.</li>`
+        : `<li class="sx-hello"><b>Codex</b> gera as imagens com o acervo de <b>${esc(curBrand()?.name || 'sua marca')}</b> como referência.<br>Ex.: “Crie 3 posts de feed para o Natal, com o logo no canto”.</li>`);
   }
   $('st-log').innerHTML = out.join('');
   $('st-stop').hidden = !c?.running;
@@ -3251,7 +3254,7 @@ $('st-form').onsubmit = async (e) => {
   const text = $('st-input').value.trim();
   if (!text || !st.brandId) return;
   if (!st.data.creds[st.engine].ok) {
-    toast(`Entre na sua conta ${st.engine === 'claude' ? 'Claude' : 'do ChatGPT'} primeiro`, true);
+    toast(`Entre na sua conta ${{ claude: 'Claude', codex: 'do ChatGPT', antigravity: 'Google' }[st.engine]} primeiro`, true);
     return showSettings(true);
   }
   stopDictation();
@@ -3405,6 +3408,7 @@ async function loadUsage(fresh = false) {
     const u = await api('api/studio/usage' + (fresh ? '?fresh=1' : ''));
     $('st-claude-usage').innerHTML = usageHtml(u.claude);
     $('st-codex-usage').innerHTML = usageHtml(u.codex);
+    $('st-agy-usage').innerHTML = usageHtml(u.antigravity);
   } catch (err) { toast(err.message, true); } finally { $('st-usage-refresh').disabled = false; }
 }
 function renderCreds() {
@@ -3413,6 +3417,10 @@ function renderCreds() {
   const pill = (el, ok) => { $(el).textContent = ok ? 'Conectado' : 'Não conectado'; $(el).className = 'pill' + (ok ? ' ok' : ''); };
   pill('st-claude-state', c.claude.ok);
   pill('st-codex-state', c.codex.ok);
+  pill('st-agy-state', c.antigravity.ok);
+  $('st-agy-off').hidden = !c.antigravity.ok;
+  $('st-agy-login').innerHTML = `<i class="fa-brands fa-google" aria-hidden="true"></i> ${c.antigravity.ok ? 'Entrar de novo' : 'Entrar com Google'}`;
+  if (!c.antigravity.ok) $('st-agy-usage').innerHTML = '';
   $('st-claude-off').hidden = !c.claude.ok;
   $('st-codex-off').hidden = !c.codex.ok;
   $('st-claude-login').textContent = c.claude.ok ? 'Entrar de novo' : 'Entrar com Claude';
@@ -3428,7 +3436,7 @@ function renderCreds() {
     $('st-voice-id').value = c.voz.vozId;
     $('st-voice-forget').hidden = !c.voz.temChave;
   }
-  const miss = ['claude', 'codex'].filter((k) => !c.installed[k]);
+  const miss = ['claude', 'codex', 'antigravity'].filter((k) => !c.installed[k]);
   $('st-install').hidden = !miss.length;
   $('st-install').textContent = miss.length ? 'Os agentes ainda não estão instalados neste servidor; chegam na próxima atualização.' : '';
 }
@@ -3490,6 +3498,39 @@ function renderDevice(r) {
   box.innerHTML = `<ol class="steps"><li>Abra <a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a> (pode ser no celular).</li><li>Entre na sua conta do ChatGPT.</li><li>Digite este código:<div class="st-code">${esc(r.code)}</div></li><li>Esta tela confirma sozinha quando terminar.</li></ol><p class="note">A página não pediu código? A sua conta precisa da <b>autorização por código de dispositivo</b> ligada (ChatGPT &gt; Configurações &gt; Segurança).</p>`;
   codexPoll = setTimeout(async () => renderDevice(await api('api/studio/codex-login').catch(() => ({ done: true, text: 'falha ao consultar' }))), 3000);
 }
+// Login do Antigravity: a tela mostra o terminal do agy e manda o código (e Enter/setas) para ele.
+let agyPoll;
+function renderAgy(r) {
+  clearTimeout(agyPoll);
+  $('st-agy-flow').hidden = false;
+  if (r.ok) {
+    $('st-agy-flow').hidden = true;
+    toast('Antigravity conectado');
+    return afterLogin();
+  }
+  $('st-agy-screen').textContent = r.screen || 'Abrindo o Antigravity…';
+  $('st-agy-screen').scrollTop = $('st-agy-screen').scrollHeight;
+  $('st-agy-url').hidden = !r.url;
+  $('st-agy-nourl').hidden = !!r.url;
+  if (r.url) $('st-agy-url').href = r.url;
+  if (r.done) { $('st-agy-screen').textContent += '\n\n(O Antigravity fechou. Clique em Entrar com Google de novo.)'; return; }
+  agyPoll = setTimeout(async () => renderAgy(await api('/api/studio/agy-login').catch(() => ({ done: true }))), 2000);
+}
+$('st-agy-login').onclick = async () => {
+  $('st-agy-login').disabled = true;
+  try { renderAgy(await send('/api/studio/agy-login', 'POST')); $('st-agy-input').focus(); } catch (err) { toast(err.message, true); } finally { $('st-agy-login').disabled = false; }
+};
+const agyInput = (body) => send('/api/studio/agy-login/input', 'POST', body).catch((err) => toast(err.message, true));
+$('st-agy-form').onsubmit = (e) => {
+  e.preventDefault();
+  agyInput({ text: $('st-agy-input').value });
+  $('st-agy-input').value = '';
+};
+document.querySelectorAll('[data-agy-key]').forEach((b) => { b.onclick = () => agyInput({ key: b.dataset.agyKey }); });
+$('st-agy-off').onclick = async () => {
+  if (!(await confirmBox('Sair da conta Google', 'O Antigravity do Estúdio para de funcionar até você entrar de novo.', 'Sair'))) return;
+  try { await send('/api/studio/agy-logout', 'POST'); afterLogin(); } catch (err) { toast(err.message, true); }
+};
 $('st-codex-login').onclick = async () => {
   clearTimeout(codexPoll);
   $('st-codex-login').disabled = true;

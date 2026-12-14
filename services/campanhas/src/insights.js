@@ -205,6 +205,20 @@ async function comments(userId, { rede, conta, post, limite = 50 }) {
   const r = await graph(`/${post}/comments`, { token: acc.token, params: { fields: 'id,message,from,created_time,like_count,comment_count', limit: n, order: 'reverse_chronological' } });
   return (r.data || []).map((c) => ({ id: c.id, autor: c.from?.name || null, texto: c.message, quando: when(c.created_time).data, curtidas: c.like_count, respostas: c.comment_count }));
 }
+// Foto e nome de perfis do Instagram pelo business_discovery (só contas profissionais; as pessoais voltam sem foto).
+async function profiles(userId, { conta, usuarios = [] }) {
+  const acc = social.findAccount(userId, 'instagram', conta);
+  const lista = [...new Set((Array.isArray(usuarios) ? usuarios : String(usuarios).split(/[\s,]+/)).map((u) => String(u).replace(/^@/, '').toLowerCase()).filter((u) => /^[a-z0-9._]{1,30}$/.test(u)))].slice(0, 20);
+  return Promise.all(lista.map(async (u) => {
+    try {
+      const r = await graph(`/${acc.ext_id}`, { token: acc.token, params: { fields: `business_discovery.username(${u}){username,name,profile_picture_url}` } });
+      const b = r.business_discovery || {};
+      return { usuario: u, nome: b.name || null, foto: b.profile_picture_url || null };
+    } catch {
+      return { usuario: u, nome: null, foto: null };
+    }
+  }));
+}
 async function replyComment(userId, { rede, conta, comentario, texto }) {
   const net = /^f/i.test(rede || '') ? 'facebook' : 'instagram';
   const acc = social.findAccount(userId, net, conta);
@@ -285,4 +299,4 @@ async function adUpdate(userId, { id, status, orcamento_diario }) {
   return { ok: true, id, ...params, daily_budget: undefined, orcamento_diario: orcamento_diario ?? undefined };
 }
 
-module.exports = { igPosts, igAccount, fbPosts, fbPage, posts, best, comments, replyComment, adAccounts, adInsights, adCampaigns, adUpdate, PRESETS };
+module.exports = { igPosts, igAccount, fbPosts, fbPage, posts, best, comments, profiles, replyComment, adAccounts, adInsights, adCampaigns, adUpdate, PRESETS };

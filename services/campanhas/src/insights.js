@@ -191,8 +191,16 @@ async function comments(userId, { rede, conta, post, limite = 50 }) {
   const acc = social.findAccount(userId, net, conta);
   const n = String(Math.min(Number(limite) || 50, 100));
   if (net === 'instagram') {
-    const r = await graph(`/${post}/comments`, { token: acc.token, params: { fields: 'id,text,username,timestamp,like_count,replies{id,text,username,timestamp}', limit: n } });
-    return (r.data || []).map((c) => ({ id: c.id, autor: c.username, texto: c.text, quando: when(c.timestamp).data, curtidas: c.like_count, respostas: (c.replies?.data || []).map((x) => ({ id: x.id, autor: x.username, texto: x.text })) }));
+    // A Graph API entrega no máximo 100 por página: segue o cursor até o limite pedido (até 2000, para sorteios).
+    const max = Math.min(Number(limite) || 50, 2000);
+    const todos = [];
+    let after;
+    do {
+      const r = await graph(`/${post}/comments`, { token: acc.token, params: { fields: 'id,text,username,timestamp,like_count,replies{id,text,username,timestamp}', limit: n, ...(after ? { after } : {}) } });
+      todos.push(...(r.data || []));
+      after = r.paging?.next ? r.paging?.cursors?.after : undefined;
+    } while (after && todos.length < max);
+    return todos.slice(0, max).map((c) => ({ id: c.id, autor: c.username, texto: c.text, quando: when(c.timestamp).data, curtidas: c.like_count, respostas: (c.replies?.data || []).map((x) => ({ id: x.id, autor: x.username, texto: x.text })) }));
   }
   const r = await graph(`/${post}/comments`, { token: acc.token, params: { fields: 'id,message,from,created_time,like_count,comment_count', limit: n, order: 'reverse_chronological' } });
   return (r.data || []).map((c) => ({ id: c.id, autor: c.from?.name || null, texto: c.message, quando: when(c.created_time).data, curtidas: c.like_count, respostas: c.comment_count }));

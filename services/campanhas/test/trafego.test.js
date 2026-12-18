@@ -100,6 +100,20 @@ test('campanha nasce pausada, com o pixel e o vídeo, otimizando para cadastro',
   assert.match(r.situacao, /PAUSADA/);
 });
 
+test('com post_instagram anuncia o Reels já publicado, sem subir vídeo nem criar post', async () => {
+  trafego.configurar(uid, { pixel_id: '777' });
+  await trafego.criarCampanha(uid, { ...base, midia: null, post_instagram: '18000111' });
+  const posts = chamadas.filter((c) => c.method === 'POST');
+  assert.deepEqual(posts.map((c) => c.p), ['/act_9/campaigns', '/act_9/adsets', '/act_9/adcreatives', '/act_9/ads']);
+  const cr = posts[2].params;
+  assert.equal(cr.source_instagram_media_id, '18000111');
+  assert.equal(cr.instagram_user_id, '222');
+  assert.equal(cr.object_id, '111');
+  assert.equal(cr.object_story_spec, undefined);
+  assert.equal(JSON.parse(cr.call_to_action).value.link, base.link);
+  await assert.rejects(trafego.criarCampanha(uid, { ...base, midia: null, post_instagram: 'abc' }), /id numérico/);
+});
+
 test('se uma etapa falha, a campanha criada é apagada', async () => {
   trafego.configurar(uid, { pixel_id: '777' });
   resposta = (p, method) => (p.endsWith('/adsets') ? new Error('público inválido') : { id: '900' });

@@ -198,7 +198,10 @@ async function criarCampanha(userId, a = {}) {
   const cidades = (a.cidades || []).map((c) => ({ key: String(c.chave), radius: Math.min(Math.max(Number(c.raio_km) || 25, 17), 80), distance_unit: 'kilometer' }));
   if (!cidades.length) throw new Error('Informe ao menos uma cidade (buscar_cidade_anuncio dá a chave)');
   const midia = a.midia;
-  if (!midia || !midia.id) throw new Error('Informe a mídia (vídeo ou imagem da biblioteca)');
+  // Post já publicado no Instagram (como o Impulsionar): não cria post novo, o que app em desenvolvimento não pode.
+  const postIg = String(a.post_instagram || '').trim();
+  if (postIg && !/^\d+$/.test(postIg)) throw new Error('post_instagram: id numérico do post (metricas_posts)');
+  if (!postIg && (!midia || !midia.id)) throw new Error('Informe a mídia (vídeo ou imagem da biblioteca) ou o post_instagram');
   const cta = CTA[a.botao || 'cadastrar'];
   if (!cta) throw new Error(`botao: ${Object.keys(CTA).join(', ')}`);
 
@@ -207,6 +210,7 @@ async function criarCampanha(userId, a = {}) {
   const pagina = social.findAccount(userId, 'facebook', a.pagina);
   let instagram;
   try { instagram = social.findAccount(userId, 'instagram', a.instagram); } catch { instagram = null; }
+  if (postIg && !instagram) throw new Error('post_instagram precisa da conta do Instagram (instagram: "@conta")');
   const nome = String(a.nome).trim().slice(0, 200);
 
   const campanha = await g(`/${act.id}/campaigns`, { method: 'POST', token, params: { name: nome, objective: objetivo === 'venda' ? 'OUTCOME_SALES' : 'OUTCOME_LEADS', status: 'PAUSED', special_ad_categories: [], is_adset_budget_sharing_enabled: false } });
@@ -222,7 +226,8 @@ async function criarCampanha(userId, a = {}) {
     const texto = String(a.texto).slice(0, 2000);
     const titulo = String(a.titulo || '').slice(0, 255) || undefined;
     let spec;
-    if (midia.kind === 'video') {
+    if (postIg) spec = null;
+    else if (midia.kind === 'video') {
       const v = await g(`/${act.id}/advideos`, { method: 'POST', token, params: { file_url: social.publicUrl(userId, midia), name: midia.name } });
       await videoPronto(v.id, token);
       const th = await g(`/${v.id}/thumbnails`, { token, params: {} });
@@ -231,12 +236,11 @@ async function criarCampanha(userId, a = {}) {
     } else {
       spec = { link_data: { link: a.link, message: texto, name: titulo, picture: social.publicUrl(userId, midia), call_to_action: { type: cta, value: { link: a.link } } } };
     }
+    const url_tags = 'utm_source=meta&utm_medium=pago&utm_campaign={{campaign.id}}&utm_content={{ad.id}}';
     const criativo = await g(`/${act.id}/adcreatives`, {
-      method: 'POST', token, params: {
-        name: nome,
-        object_story_spec: { page_id: pagina.ext_id, ...(instagram ? { instagram_user_id: instagram.ext_id } : {}), ...spec },
-        url_tags: 'utm_source=meta&utm_medium=pago&utm_campaign={{campaign.id}}&utm_content={{ad.id}}',
-      },
+      method: 'POST', token, params: postIg
+        ? { name: nome, object_id: pagina.ext_id, instagram_user_id: instagram.ext_id, source_instagram_media_id: postIg, call_to_action: { type: cta, value: { link: a.link } }, url_tags }
+        : { name: nome, object_story_spec: { page_id: pagina.ext_id, ...(instagram ? { instagram_user_id: instagram.ext_id } : {}), ...spec }, url_tags },
     });
     const anuncio = await g(`/${act.id}/ads`, { method: 'POST', token, params: { name: nome, adset_id: conjunto.id, creative: { creative_id: criativo.id }, status: 'PAUSED' } });
     return {

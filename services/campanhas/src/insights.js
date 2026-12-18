@@ -276,8 +276,18 @@ async function adInsights(userId, { conta_anuncio, nivel = 'campaign', periodo =
 async function adCampaigns(userId, { conta_anuncio } = {}) {
   const act = await findAdAccount(userId, conta_anuncio);
   const token = act.token;
-  const r = await graph(`/${act.id}/campaigns`, { token, params: { fields: 'id,name,status,effective_status,objective,daily_budget,lifetime_budget,start_time,stop_time', limit: '200' } });
-  return (r.data || []).map((c) => ({ id: c.id, nome: c.name, status: c.status, situacao: c.effective_status, objetivo: c.objective, orcamento_diario: c.daily_budget ? Number(c.daily_budget) / 100 : null, orcamento_total: c.lifetime_budget ? Number(c.lifetime_budget) / 100 : null, inicio: c.start_time, fim: c.stop_time || null }));
+  const r = await graph(`/${act.id}/campaigns`, { token, params: { fields: 'id,name,status,effective_status,objective,daily_budget,lifetime_budget,start_time,stop_time,adsets.limit(50){daily_budget}', limit: '200' } });
+  // Orçamento no conjunto (campanhas criadas pelo painel): soma o dos conjuntos.
+  const doConjunto = (c) => (c.adsets?.data || []).reduce((s, a) => s + (Number(a.daily_budget) || 0), 0);
+  return (r.data || []).map((c) => ({ id: c.id, nome: c.name, status: c.status, situacao: c.effective_status, objetivo: c.objective, orcamento_diario: c.daily_budget ? Number(c.daily_budget) / 100 : doConjunto(c) ? doConjunto(c) / 100 : null, orcamento_total: c.lifetime_budget ? Number(c.lifetime_budget) / 100 : null, inicio: c.start_time, fim: c.stop_time || null }));
+}
+// Saldo da conta (pré-paga mostra "Saldo disponível") e quanto falta para o limite de gastos.
+async function adSaldo(userId, { conta_anuncio } = {}) {
+  const act = await findAdAccount(userId, conta_anuncio);
+  const a = await graph(`/${act.id}`, { token: act.token, params: { fields: 'currency,amount_spent,spend_cap,is_prepay_account,funding_source_details' } });
+  const gasto = Number(a.amount_spent || 0) / 100;
+  const limite = Number(a.spend_cap || 0) / 100;
+  return { moeda: a.currency, pre_paga: !!a.is_prepay_account, saldo: a.funding_source_details?.display_string || null, gasto_total: gasto, limite_restante: limite ? Math.round((limite - gasto) * 100) / 100 : null };
 }
 // Pausar/ativar e mudar o orçamento diário de uma campanha, conjunto ou anúncio (mexe em dinheiro: só quando pedido).
 async function adUpdate(userId, { id, status, orcamento_diario }) {
@@ -299,4 +309,4 @@ async function adUpdate(userId, { id, status, orcamento_diario }) {
   return { ok: true, id, ...params, daily_budget: undefined, orcamento_diario: orcamento_diario ?? undefined };
 }
 
-module.exports = { igPosts, igAccount, fbPosts, fbPage, posts, best, comments, profiles, replyComment, adAccounts, findAdAccount, adInsights, adCampaigns, adUpdate, PRESETS };
+module.exports = { igPosts, igAccount, fbPosts, fbPage, posts, best, comments, profiles, replyComment, adAccounts, findAdAccount, adInsights, adCampaigns, adSaldo, adUpdate, PRESETS };

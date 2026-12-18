@@ -2648,9 +2648,16 @@ async function loadMetrics() {
       if (!mt.adAccounts.length) { body.innerHTML = '<p class="empty">Nenhuma conta de anúncio liberada. Gere um token novo marcando as contas de anúncio e cole em Ajustes.</p>'; return; }
       body.innerHTML = '<p class="note">Buscando os anúncios na Meta...</p>';
       const q = new URLSearchParams({ conta_anuncio: sel.value, periodo: $('mt-period').value, nivel: $('mt-level').value });
-      const r = await api('api/ads/insights?' + q);
+      const dias = { last_7d: 7, last_14d: 14, last_30d: 30, last_90d: 90 }[$('mt-period').value] || 30;
+      const conta = new URLSearchParams({ conta_anuncio: sel.value });
+      const [r, camp, saldo, vendas] = await Promise.all([
+        api('api/ads/insights?' + q),
+        api('api/ads/campaigns?' + conta).catch(() => []),
+        api('api/ads/saldo?' + conta).catch(() => null),
+        api(`api/vendas?dias=${dias}&${conta}`).catch(() => null),
+      ]);
       if (seq !== mt.seq) return;
-      return renderAds(r);
+      return renderAds(r, { camp, saldo, vendas });
     }
     if (!socialAccounts.length) socialAccounts = (await api('api/social')).accounts;
     const net = mt.src === 'ig' ? 'instagram' : 'facebook';
@@ -2709,13 +2716,35 @@ function renderSocialMetrics(net, a, b) {
     </div>
     <p class="note">Peça para a IA: "use melhores_conteudos do ${ig ? 'Instagram' : 'Facebook'} e crie 5 ideias de post no estilo dos que mais engajaram".</p>`;
 }
-function renderAds(r) {
+// Campanhas com ligar/pausar e os cadastros e compras da central de vendas (utm_campaign = id da campanha).
+function adsCampaignsCard(r, { camp = [], vendas } = {}) {
+  const gastoLinha = Object.fromEntries(r.nivel === 'campaign' ? r.linhas.map((l) => [l.campanha_id, l.gasto]) : []);
+  const vivas = camp.filter((c) => c.status === 'ACTIVE' || gastoLinha[c.id] != null);
+  if (!vivas.length) return '';
+  const vend = Object.fromEntries((vendas?.por_campanha || []).map((v) => [v.campanha, v]));
+  const sit = { ACTIVE: 'Ativa', PAUSED: 'Pausada', CAMPAIGN_PAUSED: 'Pausada', IN_PROCESS: 'Em análise', PENDING_REVIEW: 'Em análise', WITH_ISSUES: 'Com problema', DISAPPROVED: 'Reprovada' };
+  return `<section class="card"><h2>Campanhas</h2><div class="table-wrap"><table class="data">
+    <thead><tr><th scope="col">Campanha</th><th scope="col">Situação</th><th scope="col">Orçamento/dia</th><th scope="col">Gasto</th><th scope="col">Cadastros</th><th scope="col">Custo por cadastro</th><th scope="col">Compras</th><th scope="col">Custo por compra</th><th scope="col"><span class="sr-only">Ação</span></th></tr></thead>
+    <tbody>${vivas.map((c) => {
+      const v = vend[c.id] || {};
+      const g = gastoLinha[c.id] ?? v.gasto;
+      const ativa = c.status === 'ACTIVE';
+      return `<tr><th scope="row">${esc(c.nome)}</th><td>${esc(sit[c.situacao] || c.situacao || '–')}</td><td>${c.orcamento_diario != null ? money(c.orcamento_diario, r.moeda) : '–'}</td>
+      <td>${g != null ? money(g, r.moeda) : '–'}</td><td>${num(v.cadastros || 0)}</td><td>${g && v.cadastros ? money(g / v.cadastros, r.moeda) : '–'}</td><td>${num(v.compras || 0)}</td><td>${g && v.compras ? money(g / v.compras, r.moeda) : '–'}</td>
+      <td><button type="button" class="btn small${ativa ? '' : ' primary'}" data-camp="${esc(c.id)}" data-status="${ativa ? 'PAUSED' : 'ACTIVE'}" data-nome="${esc(c.nome)}">${ativa ? 'Pausar' : 'Ativar'}</button></td></tr>`;
+    }).join('')}</tbody>
+  </table></div></section>`;
+}
+function renderAds(r, extra = {}) {
   const res = (o) => Object.entries(o || {}).map(([k, v]) => `${k.replace(/_/g, ' ')}: ${num(v)}`).join(' · ') || '–';
   const cpr = (o) => Object.entries(o || {}).map(([k, v]) => `${k.replace(/_/g, ' ')}: ${money(v, r.moeda)}`).join(' · ') || '–';
   const nameOf = (x) => (r.nivel === 'ad' ? x.anuncio : r.nivel === 'adset' ? x.conjunto : x.campanha);
   const t = r.total;
+  const s = extra.saldo, vd = extra.vendas;
   $('mt-body').innerHTML = `
+    ${s ? `<div class="kpis">${[tile('Saldo da conta', esc(s.saldo || '–'), s.pre_paga ? 'pré-paga' : ''), tile('Até o limite de gastos', s.limite_restante != null ? money(s.limite_restante, s.moeda) : 'sem limite'), ...(vd ? [tile('Cadastros', num(vd.cadastros || 0), 'no período'), tile('Compras', num(vd.compras || 0), money(vd.receita || 0, r.moeda))] : [])].join('')}</div>` : ''}
     <div class="kpis">${[tile('Gasto', money(t.gasto, r.moeda)), tile('Alcance', num(t.alcance)), tile('Impressões', num(t.impressoes)), tile('Cliques no link', num(t.cliques_no_link)), tile('Custo por clique', t.cliques_no_link ? money(t.gasto / t.cliques_no_link, r.moeda) : '–'), tile('CTR', t.impressoes ? num((t.cliques_no_link / t.impressoes) * 100, 2) + '%' : '–')].join('')}</div>
+    ${adsCampaignsCard(r, extra)}
     ${r.linhas.length ? `<section class="card"><h2>Gasto por ${r.nivel === 'ad' ? 'anúncio' : r.nivel === 'adset' ? 'conjunto' : 'campanha'}</h2>${hbars(r.linhas.slice(0, 12).map((x) => ({ ...x, nome: nameOf(x) })), 'nome', 'gasto', (v) => money(v, r.moeda))}</section>
     <section class="card"><h2>Detalhes</h2><div class="table-wrap"><table class="data">
       <thead><tr><th scope="col">${r.nivel === 'ad' ? 'Anúncio' : r.nivel === 'adset' ? 'Conjunto' : 'Campanha'}</th><th scope="col">Gasto</th><th scope="col">Alcance</th><th scope="col">Freq.</th><th scope="col">Cliques no link</th><th scope="col">CTR</th><th scope="col">CPC</th><th scope="col">CPM</th><th scope="col">Resultados</th><th scope="col">Custo por resultado</th></tr></thead>
@@ -2725,6 +2754,15 @@ function renderAds(r) {
 }
 $('mt-source').onclick = (e) => { const b = e.target.closest('button[data-src]'); if (!b) return; mt.src = b.dataset.src; $('mt-account').innerHTML = ''; loadMetrics(); };
 ['mt-account', 'mt-period', 'mt-level'].forEach((id) => ($(id).onchange = loadMetrics));
+$('mt-body').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-camp]');
+  if (!b) return;
+  const ativar = b.dataset.status === 'ACTIVE';
+  if (!(await confirmBox(`${ativar ? 'Ativar' : 'Pausar'} campanha`, `${ativar ? 'Ativar' : 'Pausar'} "${b.dataset.nome}"?${ativar ? ' Ela volta a gastar o orçamento diário.' : ''}`, ativar ? 'Ativar' : 'Pausar'))) return;
+  b.disabled = true;
+  try { await api('api/ads/campanha-status', { method: 'POST', body: JSON.stringify({ id: b.dataset.camp, status: b.dataset.status }) }); toast(ativar ? 'Campanha ativada' : 'Campanha pausada'); loadMetrics(); }
+  catch (err) { b.disabled = false; toast(err.message, true); }
+});
 $('mt-reload').onclick = () => { mt.adAccounts = null; loadMetrics(); };
 
 

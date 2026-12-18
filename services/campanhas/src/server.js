@@ -20,6 +20,7 @@ const apikeys = require('./apikeys');
 const mcp = require('./mcp');
 const social = require('./social');
 const insights = require('./insights');
+const trafego = require('./trafego');
 const outreach = require('./outreach');
 const studio = require('./studio');
 const arte = require('./arte');
@@ -819,7 +820,13 @@ app.get('/api/insights/comments', wrap(async (req, res) => res.json(await insigh
 app.get('/api/ads/accounts', wrap(async (req, res) => res.json(await insights.adAccounts(req.user.id))));
 app.get('/api/ads/campaigns', wrap(async (req, res) => res.json(await insights.adCampaigns(req.user.id, req.query))));
 app.get('/api/ads/insights', wrap(async (req, res) => res.json(await insights.adInsights(req.user.id, req.query))));
-app.post('/api/ads/update', wrap(async (req, res) => res.json(await insights.adUpdate(req.user.id, req.body || {}))));
+app.post('/api/ads/update', wrap(async (req, res) => {
+  if (req.body?.orcamento_diario != null) trafego.confereTeto(req.user.id, req.body.orcamento_diario);
+  res.json(await insights.adUpdate(req.user.id, req.body || {}));
+}));
+// Central de vendas: os produtos mandam cadastro e compra com a chave de API (Authorization: Bearer zf_...).
+app.post('/api/vendas/evento', wrap(async (req, res) => res.json(await trafego.registrarEvento(req.user.id, req.body || {}))));
+app.get('/api/vendas', wrap(async (req, res) => res.json(await trafego.resumo(req.user.id, req.query))));
 
 app.get('/api/social', (req, res) => res.json({ ...social.appOut(req.user.id), accounts: social.accounts(req.user.id), redirectUri: `${baseUrl(req)}/api/social/callback`, siteUrl: baseUrl(req) }));
 app.put('/api/social/app', noKey, (req, res) => {

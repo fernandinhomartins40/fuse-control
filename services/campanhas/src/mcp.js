@@ -23,6 +23,7 @@ const checker = require('./checker');
 const numeros = require('./numeros');
 const social = require('./social');
 const insights = require('./insights');
+const trafego = require('./trafego');
 const outreach = require('./outreach');
 const studio = require('./studio');
 const arte = require('./arte');
@@ -45,6 +46,10 @@ Campanhas por canal (além do WhatsApp): e-mail pelo Velomail (adicionar_emails 
 (sincronizar_conversas -> criar_campanha_canal; a Meta só entrega a quem falou com a conta nas últimas 24h). E-mail de publicidade só para quem aceitou receber.
 Métricas: melhores_conteudos (o que engaja por formato, dia e hora) e metricas_posts/metricas_conta antes de sugerir conteúdo;
 anúncios (gestão de tráfego): contas_anuncio -> metricas_anuncios (nivel campaign/ad) -> alterar_anuncio só com confirmação do usuário.
+Central de vendas e campanhas novas: vendas (cadastros, compras, receita e custo por venda por campanha) antes de sugerir anúncio;
+criar campanha: pixels_anuncio (ou criar_pixel) -> configurar_vendas -> buscar_cidade_anuncio -> subir o vídeo -> criar_campanha_anuncio (sai PAUSADA,
+dentro do teto diário) -> mostre o resumo ao usuário -> ativar_campanha_anuncio só depois do ok dele. Objetivo "cadastro" enquanto houver menos de
+10 a 15 compras por semana; depois "venda".
 Mídias são citadas pelo nome do arquivo na biblioteca ou por "#id". Mantenha a biblioteca organizada em pastas: ao subir, passe "pasta"
 (ex.: "Instagram - Reels", "Aulas de março"); para arrumar o que já existe, listar_pastas + listar_midias -> mover_midias / renomear_pasta. Marcas (Estúdio): antes de criar peças para um app/produto, ver_marca traz o guia e o acervo (logo e referências, por id); nunca altere o logo. Configurar uma marca: salvar_marca + acervo_marca (o logo pode ir direto em base64 ou url). Os agentes do Estúdio (Claude Code e Codex na VPS): estudio_entrar, uso_agentes, estudio_pedir e estudio_mensagens. Artes estáticas são EM CAMADAS e editáveis: fundo/cena gerado sem texto + textos de verdade + logo original do acervo, salvos com criar_arte (formato em guia_arte; modelos prontos em listar_modelos), conferidos pela imagem devolvida e ajustados com editar_arte; imagem chapada só se o usuário pedir. Comece por painel para ver o estado. Ritmo Inteligente (limite por dia, plano progressivo e divisão entre campanhas): ver_ritmo / configurar_ritmo. Depois de criar campanhas, use iniciar_envios e leia os bloqueios (diagnostico_envios explica por que não sai). Não é para envio em massa a desconhecidos.`;
 
@@ -148,6 +153,13 @@ const TOOLS = [
   { name: 'campanhas_anuncio', description: 'Campanhas de anúncio de uma conta: status, objetivo e orçamento.', inputSchema: obj({ conta_anuncio: str('Nome ou id (contas_anuncio); opcional se só houver uma') }) },
   { name: 'metricas_anuncios', description: 'Desempenho dos anúncios (gestão de tráfego): gasto, alcance, impressões, frequência, cliques no link, CTR, CPC, CPM, resultados (leads, conversas, compras...) e custo por resultado, por conta, campanha, conjunto ou anúncio.', inputSchema: obj({ conta_anuncio: str(), nivel: { type: 'string', enum: ['account', 'campaign', 'adset', 'ad'] }, periodo: { type: 'string', enum: insights.PRESETS }, de: str('"AAAA-MM-DD" (em vez de periodo)'), ate: str('"AAAA-MM-DD"') }) },
   { name: 'alterar_anuncio', description: 'Pausa/ativa ou muda o orçamento diário (na moeda da conta, ex.: 30 = R$ 30/dia) de uma campanha, conjunto ou anúncio. Mexe em dinheiro: só faça quando o usuário pedir e confirme o valor com ele antes.', inputSchema: obj({ id: str('id da campanha, conjunto ou anúncio'), status: { type: 'string', enum: ['ACTIVE', 'PAUSED'] }, orcamento_diario: { type: 'number' } }, ['id']) },
+  { name: 'vendas', description: 'Central de vendas: cadastros, compras e receita por dia e por campanha (com gasto e custo por cadastro/compra da Meta), vindos dos produtos (ex.: Fuse Aprova).', inputSchema: obj({ dias: { type: 'number' }, origem: str('ex.: fuseaprova (opcional)'), conta_anuncio: str() }) },
+  { name: 'configurar_vendas', description: 'Pixel (conjunto de dados) que recebe os eventos de venda e teto de orçamento diário por campanha (padrão 50 = R$ 50/dia). Mudar o teto só quando o usuário pedir.', inputSchema: obj({ pixel_id: str(), teto_diario: { type: 'number' } }) },
+  { name: 'pixels_anuncio', description: 'Pixels (conjuntos de dados) da conta de anúncio, com o último evento recebido.', inputSchema: obj({ conta_anuncio: str() }) },
+  { name: 'criar_pixel', description: 'Cria um pixel (conjunto de dados) na conta de anúncio. Só quando não houver um para o produto.', inputSchema: obj({ conta_anuncio: str(), nome: str() }, ['nome']) },
+  { name: 'buscar_cidade_anuncio', description: 'Chave de cidade da Meta para o público do anúncio (ex.: Palmital).', inputSchema: obj({ cidade: str() }, ['cidade']) },
+  { name: 'criar_campanha_anuncio', description: 'Cria campanha + conjunto + anúncio com um vídeo ou imagem da biblioteca, tudo PAUSADO (nada é gasto), otimizando para cadastro ou venda no pixel configurado. O link ganha utm_campaign com o id da campanha para a central de vendas. Recusa orçamento acima do teto.', inputSchema: obj({ nome: str(), objetivo: { type: 'string', enum: ['cadastro', 'venda'] }, orcamento_diario: { type: 'number' }, midia: str('nome do arquivo ou #id na biblioteca'), texto: str('texto principal do anúncio'), titulo: str(), link: str('https://...'), botao: { type: 'string', enum: ['cadastrar', 'saiba_mais', 'comprar', 'assinar'] }, cidades: { type: 'array', items: obj({ chave: str(), raio_km: { type: 'number' } }, ['chave']) }, idade_min: { type: 'number' }, idade_max: { type: 'number' }, pagina: str('Página do Facebook (opcional se só houver uma)'), instagram: str('@conta (opcional)'), conta_anuncio: str() }, ['nome', 'orcamento_diario', 'midia', 'texto', 'link', 'cidades']) },
+  { name: 'ativar_campanha_anuncio', description: 'Ativa (ou pausa) a campanha inteira: campanha, conjuntos e anúncios. Começa a gastar: só depois do ok explícito do usuário.', inputSchema: obj({ id: str(), status: { type: 'string', enum: ['ACTIVE', 'PAUSED'] } }, ['id']) },
   { name: 'listar_redes', description: 'Contas do Instagram e Páginas do Facebook conectadas (para usar em "rede"/"conta" no agendar_lote).', inputSchema: obj({}) },
   { name: 'guia_formato', description: 'Formato completo do lote de envios programados, com exemplo.', inputSchema: obj({}) },
   // mídias
@@ -639,7 +651,24 @@ async function callTool(user, name, a = {}) {
     case 'contas_anuncio': return insights.adAccounts(uid);
     case 'campanhas_anuncio': return insights.adCampaigns(uid, a);
     case 'metricas_anuncios': return insights.adInsights(uid, a);
+    case 'vendas': return trafego.resumo(uid, a);
+    case 'configurar_vendas': return trafego.configurar(uid, a);
+    case 'pixels_anuncio': return trafego.pixels(uid, a);
+    case 'criar_pixel': { const r = await trafego.criarPixel(uid, a); store.event(uid, 'info', `Pixel "${a.nome}" criado pela IA.`); return r; }
+    case 'buscar_cidade_anuncio': return trafego.buscarCidade(uid, a);
+    case 'criar_campanha_anuncio': {
+      const m = findMedia(uid, a.midia);
+      const r = await trafego.criarCampanha(uid, { ...a, midia: m });
+      store.event(uid, 'info', `Campanha de anúncio "${a.nome}" criada PAUSADA pela IA (${a.orcamento_diario}/dia).`);
+      return r;
+    }
+    case 'ativar_campanha_anuncio': {
+      const r = await trafego.statusCampanha(uid, a);
+      store.event(uid, 'info', `Campanha de anúncio ${r.campanha} ${r.status === 'ACTIVE' ? 'ativada' : 'pausada'} pela IA.`);
+      return r;
+    }
     case 'alterar_anuncio': {
+      if (a.orcamento_diario != null) trafego.confereTeto(uid, a.orcamento_diario);
       const r = await insights.adUpdate(uid, a);
       store.event(uid, 'info', `Anúncio ${a.id} alterado pela IA${a.status ? ` (${a.status === 'PAUSED' ? 'pausado' : 'ativado'})` : ''}${a.orcamento_diario != null ? ` · orçamento diário ${a.orcamento_diario}` : ''}.`);
       return r;

@@ -299,4 +299,4 @@ async function adUpdate(userId, { id, status, orcamento_diario }) {
   return { ok: true, id, ...params, daily_budget: undefined, orcamento_diario: orcamento_diario ?? undefined };
 }
 
-module.exports = { igPosts, igAccount, fbPosts, fbPage, posts, best, comments, profiles, replyComment, adAccounts, adInsights, adCampaigns, adUpdate, PRESETS };
+module.exports = { igPosts, igAccount, fbPosts, fbPage, posts, best, comments, profiles, replyComment, adAccounts, findAdAccount, adInsights, adCampaigns, adUpdate, PRESETS };

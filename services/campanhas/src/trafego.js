@@ -1,0 +1,271 @@
+// Gestão de tráfego: central de vendas (eventos de cadastro e compra que os produtos mandam, repassados ao Meta pela
+// API de Conversões) e criação de campanhas na Meta, sempre PAUSADAS e dentro do teto de orçamento diário do usuário.
+const crypto = require('crypto');
+const db = require('./db');
+const social = require('./social');
+const insights = require('./insights');
+
+const sql = db.raw;
+sql.exec(`
+  CREATE TABLE IF NOT EXISTS vendas_config (
+    user_id     INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    pixel_id    TEXT,
+    teto_diario REAL NOT NULL DEFAULT 50
+  );
+  CREATE TABLE IF NOT EXISTS vendas_eventos (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    origem     TEXT NOT NULL,
+    evento     TEXT NOT NULL,
+    event_id   TEXT NOT NULL,
+    cliente    TEXT,
+    valor      REAL,
+    moeda      TEXT,
+    campanha   TEXT,
+    criado_em  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    meta_ok    INTEGER NOT NULL DEFAULT 0,
+    meta_erro  TEXT,
+    UNIQUE (user_id, event_id)
+  );
+  CREATE INDEX IF NOT EXISTS vendas_eventos_cliente ON vendas_eventos (user_id, cliente);
+`);
+
+// A Graph API recebe objetos (targeting, promoted_object, data...) como JSON no corpo.
+const g = (path, { params = {}, ...o } = {}) =>
+  social.graph(path, { ...o, params: Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined).map(([k, v]) => [k, typeof v === 'object' ? JSON.stringify(v) : String(v)])) });
+
+/* ---------- Ajustes ---------- */
+function config(userId) {
+  return sql.prepare('SELECT pixel_id, teto_diario FROM vendas_config WHERE user_id = ?').get(userId) || { pixel_id: null, teto_diario: 50 };
+}
+function configurar(userId, { pixel_id, teto_diario } = {}) {
+  const c = config(userId);
+  if (pixel_id !== undefined && pixel_id !== null && !/^\d+$/.test(String(pixel_id))) throw new Error('pixel_id: só números (veja pixels_anuncio)');
+  const teto = teto_diario === undefined ? c.teto_diario : Number(teto_diario);
+  if (!(teto >= 1)) throw new Error('teto_diario inválido');
+  const pixel = pixel_id === undefined ? c.pixel_id : pixel_id ? String(pixel_id) : null;
+  sql.prepare('INSERT INTO vendas_config (user_id, pixel_id, teto_diario) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET pixel_id = excluded.pixel_id, teto_diario = excluded.teto_diario').run(userId, pixel, teto);
+  return config(userId);
+}
+function confereTeto(userId, valor) {
+  const { teto_diario } = config(userId);
+  if (Number(valor) > teto_diario) throw new Error(`orçamento de ${valor}/dia passa do teto de ${teto_diario}/dia. O dono muda o teto em configurar_vendas.`);
+}
+
+/* ---------- Pixels (conjuntos de dados) ---------- */
+async function pixels(userId, { conta_anuncio } = {}) {
+  const act = await insights.findAdAccount(userId, conta_anuncio);
+  const r = await g(`/${act.id}/adspixels`, { token: act.token, params: { fields: 'id,name,last_fired_time,creation_time,is_unavailable', limit: 50 } });
+  const em_uso = config(userId).pixel_id;
+  return (r.data || []).map((p) => ({ id: p.id, nome: p.name, ultimo_evento: p.last_fired_time || null, criado: p.creation_time, em_uso: p.id === em_uso }));
+}
+async function criarPixel(userId, { conta_anuncio, nome }) {
+  const act = await insights.findAdAccount(userId, conta_anuncio);
+  if (!String(nome || '').trim()) throw new Error('Informe o nome do pixel');
+  const r = await g(`/${act.id}/adspixels`, { method: 'POST', token: act.token, params: { name: String(nome).trim().slice(0, 100) } });
+  return { id: r.id, nome };
+}
+
+/* ---------- Eventos de venda ---------- */
+const EVENTO = { cadastro: 'CompleteRegistration', compra: 'Purchase' };
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const normEmail = (e) => String(e || '').trim().toLowerCase();
+function normFone(f) {
+  const d = String(f || '').replace(/\D/g, '');
+  if (!d) return '';
+  return d.length <= 11 ? '55' + d : d; // celular brasileiro sem o 55
+}
+
+// Um token que enxergue o pixel: o de cada empresa e o da conexão comum, na ordem.
+async function comToken(userId, fn) {
+  let erro;
+  for (const token of social.adTokens(userId)) {
+    try { return await fn(token); } catch (err) { erro = err; }
+  }
+  throw erro;
+}
+
+/**
+ * Registra um evento (vindo do produto pela chave de API) e repassa ao Meta. Idempotente por event_id.
+ * Campos: evento (cadastro|compra), event_id, origem, email, telefone, cliente_id, valor, moeda, url, ip, navegador, fbc, campanha.
+ */
+async function registrarEvento(userId, e = {}) {
+  const evento = String(e.evento || '');
+  if (!EVENTO[evento]) throw new Error('evento: cadastro ou compra');
+  const eventId = String(e.event_id || '').trim().slice(0, 120);
+  if (!eventId) throw new Error('event_id obrigatório (o mesmo id não conta duas vezes)');
+  const origem = String(e.origem || 'site').trim().slice(0, 60);
+  const cliente = e.cliente_id ? sha(`${origem}:${e.cliente_id}`) : e.email ? sha(normEmail(e.email)) : null;
+  const valor = e.valor == null ? null : Number(e.valor);
+  if (evento === 'compra' && !(valor > 0)) throw new Error('valor da compra obrigatório');
+  // A campanha da compra é a do cadastro do mesmo cliente, quando a compra não traz a sua.
+  const campanha = String(e.campanha || '').trim().slice(0, 60)
+    || (cliente && sql.prepare("SELECT campanha FROM vendas_eventos WHERE user_id = ? AND cliente = ? AND campanha IS NOT NULL ORDER BY id DESC LIMIT 1").get(userId, cliente)?.campanha) || null;
+
+  const ins = sql.prepare('INSERT OR IGNORE INTO vendas_eventos (user_id, origem, evento, event_id, cliente, valor, moeda, campanha) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(userId, origem, evento, eventId, cliente, valor, valor == null ? null : String(e.moeda || 'BRL'), campanha);
+  if (!ins.changes) return { ok: true, repetido: true };
+
+  const { pixel_id } = config(userId);
+  if (!pixel_id) {
+    sql.prepare('UPDATE vendas_eventos SET meta_erro = ? WHERE id = ?').run('sem pixel configurado', ins.lastInsertRowid);
+    return { ok: true, meta: 'sem pixel configurado (configurar_vendas)' };
+  }
+  const user_data = {
+    em: e.email ? [sha(normEmail(e.email))] : undefined,
+    ph: normFone(e.telefone) ? [sha(normFone(e.telefone))] : undefined,
+    external_id: e.cliente_id ? [sha(String(e.cliente_id))] : undefined,
+    client_ip_address: e.ip || undefined,
+    client_user_agent: e.navegador || undefined,
+    fbc: e.fbc || undefined,
+  };
+  const data = [{
+    event_name: EVENTO[evento],
+    event_time: Math.floor(Date.now() / 1000),
+    event_id: eventId,
+    action_source: 'website',
+    event_source_url: e.url || undefined,
+    user_data: JSON.parse(JSON.stringify(user_data)),
+    custom_data: valor == null ? undefined : { value: valor, currency: String(e.moeda || 'BRL') },
+  }];
+  try {
+    await comToken(userId, (token) => g(`/${pixel_id}/events`, { method: 'POST', token, params: { data } }));
+    sql.prepare('UPDATE vendas_eventos SET meta_ok = 1 WHERE id = ?').run(ins.lastInsertRowid);
+    return { ok: true, meta: 'enviado' };
+  } catch (err) {
+    sql.prepare('UPDATE vendas_eventos SET meta_erro = ? WHERE id = ?').run(String(err.message).slice(0, 300), ins.lastInsertRowid);
+    return { ok: true, meta: `falhou: ${err.message}` };
+  }
+}
+
+/** Resumo da central: cadastros, compras e receita por dia e por campanha (com o gasto da Meta e o custo por venda). */
+async function resumo(userId, { dias = 30, origem, conta_anuncio } = {}) {
+  const n = Math.min(Math.max(Number(dias) || 30, 1), 365);
+  const where = `user_id = ? AND criado_em >= datetime('now', 'localtime', ?)${origem ? ' AND origem = ?' : ''}`;
+  const args = [userId, `-${n} days`, ...(origem ? [origem] : [])];
+  const tot = sql.prepare(`SELECT SUM(evento = 'cadastro') AS cadastros, SUM(evento = 'compra') AS compras, ROUND(SUM(CASE WHEN evento = 'compra' THEN valor ELSE 0 END), 2) AS receita, SUM(meta_ok = 0) AS nao_enviados_meta FROM vendas_eventos WHERE ${where}`).get(...args);
+  const porDia = sql.prepare(`SELECT substr(criado_em, 1, 10) AS dia, SUM(evento = 'cadastro') AS cadastros, SUM(evento = 'compra') AS compras, ROUND(SUM(CASE WHEN evento = 'compra' THEN valor ELSE 0 END), 2) AS receita FROM vendas_eventos WHERE ${where} GROUP BY dia ORDER BY dia DESC`).all(...args);
+  const porCampanha = sql.prepare(`SELECT COALESCE(campanha, 'sem campanha') AS campanha, SUM(evento = 'cadastro') AS cadastros, SUM(evento = 'compra') AS compras, ROUND(SUM(CASE WHEN evento = 'compra' THEN valor ELSE 0 END), 2) AS receita FROM vendas_eventos WHERE ${where} GROUP BY 1 ORDER BY compras DESC, cadastros DESC`).all(...args);
+  const ultimoErro = sql.prepare(`SELECT meta_erro FROM vendas_eventos WHERE ${where} AND meta_ok = 0 AND meta_erro IS NOT NULL ORDER BY id DESC LIMIT 1`).get(...args)?.meta_erro;
+  // Gasto por campanha na Meta (o link dos anúncios leva utm_campaign={{campaign.id}}).
+  let gastos = {};
+  try {
+    const r = await insights.adInsights(userId, { conta_anuncio, nivel: 'campaign', de: new Date(Date.now() - n * 86400000).toISOString().slice(0, 10) });
+    gastos = Object.fromEntries(r.linhas.map((l) => [l.campanha_id, { nome: l.campanha, gasto: l.gasto }]));
+  } catch { /* sem anúncios conectados: o resumo sai sem gasto */ }
+  const campanhas = porCampanha.map((c) => {
+    const m = gastos[c.campanha];
+    return { ...c, nome: m?.nome, gasto: m?.gasto, custo_por_cadastro: m && c.cadastros ? Math.round((m.gasto / c.cadastros) * 100) / 100 : undefined, custo_por_compra: m && c.compras ? Math.round((m.gasto / c.compras) * 100) / 100 : undefined };
+  });
+  return { dias: n, ...tot, pixel: config(userId).pixel_id, ultimo_erro_meta: ultimoErro || undefined, por_campanha: campanhas, por_dia: porDia };
+}
+
+/* ---------- Campanhas ---------- */
+async function buscarCidade(userId, { cidade }) {
+  if (!String(cidade || '').trim()) throw new Error('Informe a cidade');
+  const r = await comToken(userId, (token) => g('/search', { token, params: { type: 'adgeolocation', location_types: ['city'], q: cidade, country_code: 'BR', limit: 10 } }));
+  return (r.data || []).map((c) => ({ chave: c.key, cidade: c.name, estado: c.region, pais: c.country_code }));
+}
+
+async function videoPronto(id, token) {
+  for (let i = 0; i < 60; i++) {
+    const v = await g(`/${id}`, { token, params: { fields: 'status' } });
+    const s = v.status?.video_status;
+    if (s === 'ready') return;
+    if (s === 'error') throw new Error('a Meta recusou o vídeo (formato ou tamanho)');
+    await new Promise((r) => setTimeout(r, criarCampanha.espera));
+  }
+  throw new Error('o vídeo demorou demais para processar na Meta; tente de novo em alguns minutos');
+}
+
+const CTA = { cadastrar: 'SIGN_UP', saiba_mais: 'LEARN_MORE', comprar: 'SHOP_NOW', assinar: 'SUBSCRIBE' };
+
+/**
+ * Cria campanha + conjunto + criativo + anúncio, tudo PAUSADO. Objetivo "cadastro" otimiza para CompleteRegistration;
+ * "venda" para Purchase (precisa do pixel). Se uma etapa falhar, apaga a campanha criada.
+ */
+async function criarCampanha(userId, a = {}) {
+  const objetivo = a.objetivo || 'cadastro';
+  if (!['cadastro', 'venda'].includes(objetivo)) throw new Error('objetivo: cadastro ou venda');
+  const orcamento = Number(a.orcamento_diario);
+  if (!(orcamento >= 1)) throw new Error('orcamento_diario obrigatório (ex.: 30 = R$ 30/dia)');
+  confereTeto(userId, orcamento);
+  const { pixel_id } = config(userId);
+  if (!pixel_id) throw new Error('Configure o pixel primeiro (pixels_anuncio -> configurar_vendas)');
+  if (!String(a.nome || '').trim()) throw new Error('Informe o nome da campanha');
+  if (!/^https:\/\//.test(String(a.link || ''))) throw new Error('link: endereço https da página de destino');
+  if (!String(a.texto || '').trim()) throw new Error('Informe o texto do anúncio');
+  const cidades = (a.cidades || []).map((c) => ({ key: String(c.chave), radius: Math.min(Math.max(Number(c.raio_km) || 25, 17), 80), distance_unit: 'kilometer' }));
+  if (!cidades.length) throw new Error('Informe ao menos uma cidade (buscar_cidade_anuncio dá a chave)');
+  const midia = a.midia;
+  if (!midia || !midia.id) throw new Error('Informe a mídia (vídeo ou imagem da biblioteca)');
+  const cta = CTA[a.botao || 'cadastrar'];
+  if (!cta) throw new Error(`botao: ${Object.keys(CTA).join(', ')}`);
+
+  const act = await insights.findAdAccount(userId, a.conta_anuncio);
+  const token = act.token;
+  const pagina = social.findAccount(userId, 'facebook', a.pagina);
+  let instagram;
+  try { instagram = social.findAccount(userId, 'instagram', a.instagram); } catch { instagram = null; }
+  const nome = String(a.nome).trim().slice(0, 200);
+
+  const campanha = await g(`/${act.id}/campaigns`, { method: 'POST', token, params: { name: nome, objective: objetivo === 'venda' ? 'OUTCOME_SALES' : 'OUTCOME_LEADS', status: 'PAUSED', special_ad_categories: [], is_adset_budget_sharing_enabled: false } });
+  try {
+    const conjunto = await g(`/${act.id}/adsets`, {
+      method: 'POST', token, params: {
+        name: nome, campaign_id: campanha.id, status: 'PAUSED', daily_budget: Math.round(orcamento * 100),
+        billing_event: 'IMPRESSIONS', optimization_goal: 'OFFSITE_CONVERSIONS', bid_strategy: 'LOWEST_COST_WITHOUT_CAP', destination_type: 'WEBSITE',
+        promoted_object: { pixel_id, custom_event_type: objetivo === 'venda' ? 'PURCHASE' : 'COMPLETE_REGISTRATION' },
+        targeting: { geo_locations: { cities: cidades }, age_min: Math.max(Number(a.idade_min) || 18, 18), age_max: Math.min(Number(a.idade_max) || 65, 65), targeting_automation: { advantage_audience: 0 } },
+      },
+    });
+    const texto = String(a.texto).slice(0, 2000);
+    const titulo = String(a.titulo || '').slice(0, 255) || undefined;
+    let spec;
+    if (midia.kind === 'video') {
+      const v = await g(`/${act.id}/advideos`, { method: 'POST', token, params: { file_url: social.publicUrl(userId, midia), name: midia.name } });
+      await videoPronto(v.id, token);
+      const th = await g(`/${v.id}/thumbnails`, { token, params: {} });
+      const capa = (th.data || []).find((t) => t.is_preferred) || (th.data || [])[0];
+      spec = { video_data: { video_id: v.id, image_url: capa?.uri, message: texto, title: titulo, call_to_action: { type: cta, value: { link: a.link } } } };
+    } else {
+      spec = { link_data: { link: a.link, message: texto, name: titulo, picture: social.publicUrl(userId, midia), call_to_action: { type: cta, value: { link: a.link } } } };
+    }
+    const criativo = await g(`/${act.id}/adcreatives`, {
+      method: 'POST', token, params: {
+        name: nome,
+        object_story_spec: { page_id: pagina.ext_id, ...(instagram ? { instagram_user_id: instagram.ext_id } : {}), ...spec },
+        url_tags: 'utm_source=meta&utm_medium=pago&utm_campaign={{campaign.id}}&utm_content={{ad.id}}',
+      },
+    });
+    const anuncio = await g(`/${act.id}/ads`, { method: 'POST', token, params: { name: nome, adset_id: conjunto.id, creative: { creative_id: criativo.id }, status: 'PAUSED' } });
+    return {
+      situacao: 'PAUSADA: nada foi gasto. Mostre o resumo ao dono e só ative (ativar_campanha_anuncio) depois do ok dele.',
+      campanha_id: campanha.id, conjunto_id: conjunto.id, anuncio_id: anuncio.id,
+      objetivo, orcamento_diario: orcamento, cidades: a.cidades, pagina: pagina.name, instagram: instagram ? '@' + instagram.username : null, link: a.link,
+      gerenciador: `https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=${act.id.replace('act_', '')}&selected_campaign_ids=${campanha.id}`,
+    };
+  } catch (err) {
+    await g(`/${campanha.id}`, { method: 'DELETE', token }).catch(() => {});
+    throw new Error(`não deu para criar a campanha (nada ficou na conta): ${err.message}`);
+  }
+}
+criarCampanha.espera = 5000;
+
+/** Ativa (ou pausa) a campanha com os conjuntos e anúncios dela. Mexe em dinheiro: só com o ok do dono. */
+async function statusCampanha(userId, { id, status = 'ACTIVE' }) {
+  if (!/^\d+$/.test(String(id || ''))) throw new Error('Informe o id da campanha');
+  if (!['ACTIVE', 'PAUSED'].includes(status)) throw new Error('status: ACTIVE ou PAUSED');
+  return comToken(userId, async (token) => {
+    const c = await g(`/${id}`, { token, params: { fields: 'id,name,daily_budget' } });
+    const conjuntos = (await g(`/${id}/adsets`, { token, params: { fields: 'id,daily_budget', limit: 100 } })).data || [];
+    if (status === 'ACTIVE') for (const s of conjuntos) if (s.daily_budget) confereTeto(userId, Number(s.daily_budget) / 100);
+    const anuncios = (await g(`/${id}/ads`, { token, params: { fields: 'id', limit: 200 } })).data || [];
+    // Ao ativar, de baixo para cima (anúncio, conjunto, campanha); ao pausar, a campanha primeiro.
+    const ordem = status === 'ACTIVE' ? [...anuncios, ...conjuntos, c] : [c, ...conjuntos, ...anuncios];
+    for (const x of ordem) await g(`/${x.id}`, { method: 'POST', token, params: { status } });
+    return { ok: true, campanha: c.name, status, conjuntos: conjuntos.length, anuncios: anuncios.length };
+  });
+}
+
+module.exports = { config, configurar, confereTeto, pixels, criarPixel, registrarEvento, resumo, buscarCidade, criarCampanha, statusCampanha, normFone };

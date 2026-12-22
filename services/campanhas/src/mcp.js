@@ -15,6 +15,13 @@ function convOf(uid, a) {
 }
 const nativo = require('./nativo');
 const waClient = (uid) => wa.get(uid);
+// Cria e administra grupo por outro número da conta (o dono divide a criação entre os números).
+const waNumero = (uid, slot = '1') => {
+  if (!Object.hasOwn(numeros.LABEL, slot)) throw new Error('WhatsApp inválido: use 1, 2, 3 ou v (verificador)');
+  const c = numeros.client(uid, slot);
+  if (!numeros.isOn(uid, slot) || c.state !== 'ready') throw new Error(`${numeros.LABEL[slot]} não está conectado`);
+  return c;
+};
 const media = require('./media');
 const engine = require('./engine');
 const ritmo = require('./ritmo');
@@ -122,11 +129,11 @@ const TOOLS = [
   { name: 'listar_conversas_whatsapp', description: 'Conversas de um WhatsApp (1, 2, 3 ou v): pessoas e grupos, última mensagem e não lidas, como no WhatsApp.', inputSchema: obj({ whatsapp: { type: 'string', enum: ['1', '2', '3', 'v'] }, busca: str(), limite: int() }) },
   { name: 'ver_mensagens_whatsapp', description: 'Mensagens de uma conversa (grupo ou pessoa) de um WhatsApp, da mais antiga para a mais nova.', inputSchema: obj({ whatsapp: { type: 'string', enum: ['1', '2', '3', 'v'] }, grupo: str(), para: str(), limite: int() }) },
   { name: 'enviar_mensagem_whatsapp', description: 'Manda agora uma mensagem (texto e/ou mídias da biblioteca) por um WhatsApp escolhido (1, 2 ou 3) para um grupo ou pessoa.', inputSchema: obj({ whatsapp: { type: 'string', enum: ['1', '2', '3'] }, grupo: str(), para: str(), texto: str(), midias: MIDIAS }) },
-  { name: 'criar_grupo', description: 'Cria um grupo do WhatsApp com este número como admin.', inputSchema: obj({ nome: str(), telefones: arr(str(), 'Participantes (com DDD)'), descricao: str() }, ['nome']) },
+  { name: 'criar_grupo', description: 'Cria um grupo do WhatsApp com o número escolhido como admin (padrão 1). Para o painel cuidar do grupo depois, inclua o número do WhatsApp 1 nos participantes e promova com membros_grupo.', inputSchema: obj({ whatsapp: { type: 'string', enum: ['1', '2', '3', 'v'] }, nome: str(), telefones: arr(str(), 'Participantes (com DDD)'), descricao: str() }, ['nome']) },
   { name: 'configurar_grupo', description: 'Muda nome, descrição ou foto e abre/fecha o grupo agora (o número precisa ser admin). Para fazer num horário, agende um envio com acao_grupo.', inputSchema: obj({ grupo: str(), nome: str(), descricao: str(), foto: str('Imagem da biblioteca'), fechar: bool('true = só admins enviam'), travar: bool('true = só admins mudam os dados'), mensagens_temporarias: { type: 'string', enum: ['off', '24h', '7d', '90d'] } }, ['grupo']) },
   { name: 'convite_grupo', description: 'Link de convite do grupo (novo_link=true cancela o antigo e cria outro).', inputSchema: obj({ grupo: str(), novo_link: bool() }, ['grupo']) },
   { name: 'pedidos_grupo', description: 'Quem pediu para entrar no grupo (quando a aprovação de entrada está ligada).', inputSchema: obj({ grupo: str() }, ['grupo']) },
-  { name: 'membros_grupo', description: 'Adiciona, remove, promove a admin, rebaixa, aprova ou recusa pedidos de entrada. Vai de 5 em 5 com pausa (adicionar muita gente de uma vez bloqueia o número).', inputSchema: obj({ grupo: str(), acao: { type: 'string', enum: ['adicionar', 'remover', 'promover', 'rebaixar', 'aprovar', 'recusar'] }, telefones: arr(str()) }, ['grupo', 'acao', 'telefones']) },
+  { name: 'membros_grupo', description: 'Adiciona, remove, promove a admin, rebaixa, aprova ou recusa pedidos de entrada. Vai de 5 em 5 com pausa (adicionar muita gente de uma vez bloqueia o número). whatsapp = qual número faz (padrão 1; precisa ser admin; nos outros, passe o id ...@g.us).', inputSchema: obj({ whatsapp: { type: 'string', enum: ['1', '2', '3', 'v'] }, grupo: str(), acao: { type: 'string', enum: ['adicionar', 'remover', 'promover', 'rebaixar', 'aprovar', 'recusar'] }, telefones: arr(str()) }, ['grupo', 'acao', 'telefones']) },
   { name: 'foto_perfil_pagina', description: 'Troca a foto de perfil de uma Página do Facebook por uma foto da biblioteca (suba antes com subir_midia_*). Quadrada, mínimo 320x320.', inputSchema: obj({ pagina: str('Nome da Página (listar_redes)'), midia: str('Nome na biblioteca ou "#id"') }, ['pagina', 'midia']) },
   { name: 'capa_pagina', description: 'Troca a capa de uma Página do Facebook por uma foto da biblioteca. Tamanho recomendado 1640x624 (mínimo 400x150).', inputSchema: obj({ pagina: str('Nome da Página (listar_redes)'), midia: str('Nome na biblioteca ou "#id"') }, ['pagina', 'midia']) },
   { name: 'ver_pagina', description: 'Informações de uma Página do Facebook: nome, sobre, descrição, site, telefone, curtidas, seguidores, foto e capa.', inputSchema: obj({ pagina: str('Nome da Página (listar_redes)') }, ['pagina']) },
@@ -569,8 +576,8 @@ async function callTool(user, name, a = {}) {
     }
     case 'criar_grupo': {
       const phones = (a.telefones || []).map((t) => require('./phone').normalizePhone(t)).filter(Boolean);
-      const r = await waClient(uid).action('group_create', { name: a.nome, members: phones, description: a.descricao });
-      store.event(uid, 'ok', `Grupo "${a.nome}" criado pela IA.`);
+      const r = await waNumero(uid, a.whatsapp).action('group_create', { name: a.nome, members: phones, description: a.descricao });
+      store.event(uid, 'ok', `Grupo "${a.nome}" criado pelo ${numeros.LABEL[a.whatsapp || '1']} (pela IA).`);
       return { id: r.id, nome: r.name || a.nome, participantes: phones.length };
     }
     case 'configurar_grupo': {
@@ -599,7 +606,8 @@ async function callTool(user, name, a = {}) {
       return list.map((r) => ({ telefone: r.phone || undefined, nome: (r.phone && store.contactByPhone(uid, r.phone)?.name) || undefined, id: r.jid }));
     }
     case 'membros_grupo': {
-      const g = await targetOf(uid, { grupo: a.grupo });
+      const c = waNumero(uid, a.whatsapp);
+      const g = /@g\.us$/.test(a.grupo) && (a.whatsapp || '1') !== '1' ? { target: a.grupo, targetName: a.grupo } : await targetOf(uid, { grupo: a.grupo });
       const action = { adicionar: 'add', remover: 'remove', promover: 'promote', rebaixar: 'demote', aprovar: 'approve', recusar: 'reject' }[a.acao];
       if (!action) throw new Error('acao inválida');
       const who = (a.telefones || []).map((t) => require('./phone').normalizePhone(t)).filter(Boolean);
@@ -608,7 +616,7 @@ async function callTool(user, name, a = {}) {
       const out = [];
       for (let i = 0; i < who.length; i += 5) {
         if (i) await new Promise((r) => setTimeout(r, 5000));
-        out.push(...(await waClient(uid).action('group_members', { chat: g.target, action, members: who.slice(i, i + 5) }, 90000)).result);
+        out.push(...(await c.action('group_members', { chat: g.target, action, members: who.slice(i, i + 5) }, 90000)).result);
       }
       store.event(uid, 'info', `Grupo ${g.targetName}: ${a.acao} ${who.length} pessoa(s) pela IA.`);
       return { grupo: g.targetName, resultado: out };

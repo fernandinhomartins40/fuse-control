@@ -34,7 +34,7 @@ sql.exec(`
 // poll: enquete (JSON, ver poll.js) que sai logo depois do texto e das mídias. Só WhatsApp.
 // extras: opções nativas (JSON, ver nativo.js). wa_ids: mensagens enviadas [{ kind, id }] (editar, apagar, reagir, fixar).
 // Destinos do WhatsApp além de grupo/pessoa: "st:status" (Status do número) e "nl:<id>" (Canal; "nl:?" = achar pelo nome).
-for (const col of ['format', 'link', 'poll', 'extras', 'wa_ids']) if (!sql.prepare('PRAGMA table_info(posts)').all().some((c) => c.name === col)) sql.exec(`ALTER TABLE posts ADD COLUMN ${col} TEXT`);
+for (const col of ['format', 'link', 'poll', 'extras', 'wa_ids', 'numero']) if (!sql.prepare('PRAGMA table_info(posts)').all().some((c) => c.name === col)) sql.exec(`ALTER TABLE posts ADD COLUMN ${col} TEXT`);
 
 const pad = (n) => String(n).padStart(2, '0');
 const stamp = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -219,7 +219,8 @@ function retry(userId, id, sendAt) {
 
 const dueList = (userId, limit = 10) => sql.prepare("SELECT * FROM posts WHERE user_id = ? AND status = 'pending' AND send_at <= ? ORDER BY send_at, id LIMIT ?").all(userId, stamp(new Date()), limit);
 const pendingCount = (userId) => sql.prepare("SELECT COUNT(*) AS n FROM posts WHERE user_id = ? AND status = 'pending'").get(userId).n;
-const markSent = (id, link = null, waIds = null) => sql.prepare("UPDATE posts SET status = 'sent', error = NULL, link = ?, wa_ids = ?, sent_at = datetime('now', 'localtime') WHERE id = ?").run(link, waIds ? JSON.stringify(waIds) : null, id);
+// numero: WhatsApp que enviou (só ele edita ou apaga a mensagem depois).
+const markSent = (id, link = null, waIds = null, numero = null) => sql.prepare("UPDATE posts SET status = 'sent', error = NULL, link = ?, wa_ids = ?, numero = ?, sent_at = datetime('now', 'localtime') WHERE id = ?").run(link, waIds ? JSON.stringify(waIds) : null, numero, id);
 const markFailed = (id, error) => sql.prepare("UPDATE posts SET status = 'failed', error = ? WHERE id = ?").run(String(error).slice(0, 300), id);
 const setTarget = (id, target, name) => sql.prepare('UPDATE posts SET target = ?, target_name = ? WHERE id = ?').run(target, name, id);
 // Edita um programado que ainda não saiu: texto, data/hora e mídias (nome, "#id").

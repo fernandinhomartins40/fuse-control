@@ -36,6 +36,71 @@ test('criar_grupo e membros_grupo usam o número pedido; sem ele, o 1', async ()
 test('número desligado ou inexistente é recusado sem criar nada', async () => {
   const antes = chamadas.length;
   await assert.rejects(mcp.callTool(user, 'criar_grupo', { nome: 'C', whatsapp: '3' }), /não está conectado/);
-  await assert.rejects(mcp.callTool(user, 'criar_grupo', { nome: 'C', whatsapp: '9' }), /inválido/);
+  await assert.rejects(mcp.callTool(user, 'criar_grupo', { nome: 'C', whatsapp: '11' }), /inválido/);
   assert.equal(chamadas.length, antes);
+});
+
+test('número protegido não envia: o grupo sai por outro que participa, e pessoas ficam de fora', async () => {
+  const engine = require('../src/engine');
+  const antigo = wa.get;
+  const usados = [];
+  const v = `check-${user.id}`;
+  const estado = { [v]: 'ready', [`${user.id}-4`]: 'ready' };
+  const grupos = { [v]: ['1@g.us'], [`${user.id}-4`]: ['2@g.us'] };
+  wa.get = (key) => ({
+    ...antigo(key), key: String(key), me: `55${key}`, state: String(key) === String(user.id) ? 'ready' : estado[key] || 'stopped',
+    getStatus() { return { state: this.state, me: this.me }; }, paired: true, async chatsWith() { return []; },
+    async listGroups() { return (grupos[key] || ['1@g.us', '2@g.us', '3@g.us']).map((id) => ({ id, name: id })); },
+    async sendMessage({ chatId }) { usados.push([String(key), chatId]); return { text: 'x', ids: [{ kind: 'texto', id: 'M' }] }; },
+  });
+  for (const k of ['checker_on', 'checker_send', 'wa4_on']) db.setSetting(user.id, k, '1');
+  db.setSetting(user.id, 'wa2_on', '0');
+  await mcp.callTool(user, 'gerenciar_whatsapps', { whatsapp: '1', acao: 'proteger' });
+  await assert.rejects(mcp.callTool(user, 'gerenciar_whatsapps', { whatsapp: '1', acao: 'trocar' }), /protegido/);
+  const envios = [1, 2, 3, 1].map((n, i) => ({ grupo: `${n}@g.us`, quando: `2099-01-0${i + 1} 08:00`, texto: 'a' }));
+  await mcp.callTool(user, 'agendar_lote', { lote: 'L', envios });
+  const ids = db.raw.prepare("SELECT id FROM posts WHERE batch = 'L' ORDER BY id").all().map((p) => p.id);
+  await engine.runPostNow(user.id, ids[0]);
+  await engine.runPostNow(user.id, ids[1]);
+  assert.deepEqual(usados, [[v, '1@g.us'], [`${user.id}-4`, '2@g.us']]);
+  // só o protegido está no grupo 3: não envia
+  await assert.rejects(engine.runPostNow(user.id, ids[2]), /participa deste grupo/);
+  estado[v] = 'stopped';
+  await assert.rejects(engine.runPostNow(user.id, ids[3]), /participa deste grupo/);
+  assert.equal(usados.length, 2);
+
+  // ciclo automático: o que não tem número não prende os outros da fila
+  estado[v] = 'ready';
+  db.raw.prepare("UPDATE posts SET send_at = strftime('%Y-%m-%d %H:%M', 'now', 'localtime') WHERE batch = 'L' AND status = 'pending'").run();
+  engine.state(user.id).postNext = {};
+  await engine.tick(user.id);
+  assert.deepEqual(usados[2], [v, '1@g.us']);
+  await engine.tick(user.id);
+  assert.equal(usados.length, 3);
+  wa.get = antigo;
+});
+
+test('a trava fica no próprio WhatsApp: nada sai do protegido nem para pessoas', async () => {
+  const cliente = (key, me) => {
+    const c = new wa.WhatsAppClient(key);
+    const pedidos = [];
+    Object.assign(c, { state: 'ready', me, request: async (op) => { pedidos.push(op); return { id: 'x' }; } });
+    return { c, pedidos };
+  };
+  const um = cliente(String(user.id), `55${user.id}`);
+  for (const fn of [
+    () => um.c.sendMessage({ chatId: '1@g.us', template: 'a' }), () => um.c.postStatus({ text: 'a' }),
+    () => um.c.action('group_create', {}), () => um.c.action('group_members', { action: 'add' }), () => um.c.action('react', {}),
+  ]) await assert.rejects(fn(), /protegido/);
+  assert.deepEqual(um.pedidos, []);
+  await um.c.action('group_members', { action: 'promote' }); // administrar continua valendo
+  assert.deepEqual(um.pedidos, ['group_members']);
+
+  db.setSetting(user.id, 'wa_so_grupos', '1');
+  const dois = cliente(`${user.id}-2`, '5599');
+  await assert.rejects(dois.c.sendMessage({ phone: '5542988887777', template: 'a' }), /pessoas está desligado/);
+  await assert.rejects(dois.c.sendMessage({ chatId: '5542988887777@s.whatsapp.net', template: 'a' }), /pessoas está desligado/);
+  assert.deepEqual(dois.pedidos, []);
+  await dois.c.sendMessage({ chatId: '1@g.us', template: 'a' });
+  assert.deepEqual(dois.pedidos, ['send']);
 });

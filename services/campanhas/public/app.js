@@ -160,13 +160,13 @@ function renderProfile(id, s) {
     <span><b>${esc(name)}</b><span>${esc(formatPhone(s.me))}</span></span><span class="pill ok">Conectado</span>`;
 }
 
-// ---- WhatsApps de envio (2 e 3) ----
+// ---- WhatsApps de envio (2 a 10) ----
 let numbersHtml = '';
 const HEALTH = { green: '🟢 Saudável', yellow: '🟡 Atenção', red: '🔴 Descansando' };
-const numberInfo = (n) => [n.state === 'ready' && n.sends ? `${HEALTH[n.color]}. ${n.sentToday} de ${n.limit ?? 0} mensagens de campanha hoje.` : '',
+const numberInfo = (n) => (n.protected ? 'Protegido: fica só como administrador dos grupos e não envia mensagens.' : [n.state === 'ready' && n.sends ? `${HEALTH[n.color]}. ${n.sentToday} de ${n.limit ?? 0} mensagens de campanha hoje.` : '',
   n.color === 'yellow' ? n.why : '',
   n.restUntil ? `Descansando até ${new Date(n.restUntil).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}. Depois volta com metade do limite.` : '',
-  n.repeated ? 'Este número já está conectado em outro lugar daqui. Use um celular diferente.' : ''].filter(Boolean).join(' ');
+  n.repeated ? 'Este número já está conectado em outro lugar daqui. Use um celular diferente.' : ''].filter(Boolean).join(' '));
 function renderNumbers(list) {
   const by = Object.fromEntries(list.map((n) => [n.slot, n]));
   $('send-info').textContent = by[1] ? numberInfo(by[1]) : '';
@@ -174,13 +174,16 @@ function renderNumbers(list) {
     $('check-sends').checked = by.v.sends;
     $('check-sends').parentElement.hidden = !by.v.enabled;
   }
-  const html = ['2', '3'].filter((s) => by[s]).map((s) => {
+  // Os já ligados e mais um lugar livre para conectar o próximo celular.
+  const extras = list.filter((n) => !['1', 'v'].includes(n.slot));
+  const free = extras.find((n) => !n.enabled);
+  const html = extras.filter((n) => n.enabled || n === free).map(({ slot: s }) => {
     const n = by[s];
     const msg = n.state === 'ready' ? `Conectado no número ${formatPhone(n.me || '')}. ${numberInfo(n)}`
       : n.state === 'qr' ? 'No celular, abra o WhatsApp, toque em Aparelhos conectados, depois em Conectar aparelho, e aponte para o código:'
       : n.state === 'error' ? (n.error || 'Erro ao abrir o WhatsApp') + '. Toque em Reconectar.' : STATE_LABEL[n.state] || n.state;
     return `<section class="conn-box"><h3>${esc(n.label)} <span class="opt">opcional</span></h3>
-      <p class="note">${n.enabled ? esc(msg) : 'Conecte outro celular para dividir as campanhas.'}</p>
+      <p class="note">${n.enabled ? esc(msg) : 'Conecte outro celular para dividir os envios. Dá para ter até 10 números.'}</p>
       ${n.enabled && n.state === 'qr' && n.qr ? `<img class="conn-qr" src="${esc(n.qr)}" alt="QR Code para conectar o ${esc(n.label)}">` : ''}
       <div class="dlg-actions">${n.enabled
         ? `<button class="soft" type="button" data-num="${s}" data-acao="reconectar">Reconectar</button><button class="soft danger" type="button" data-num="${s}" data-acao="trocar">Trocar número</button><button class="soft danger" type="button" data-num="${s}" data-acao="remover">Remover</button>`

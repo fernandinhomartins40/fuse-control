@@ -35,6 +35,13 @@ const getRow = db.raw.prepare('SELECT * FROM wa_book WHERE client = ? AND phone 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Erro de verificação antes de tentar enviar (nada foi tentado): não marca o contato como falho.
 const precheckError = (msg) => Object.assign(new Error(msg), { precheck: true });
+// Número protegido não envia nada; com "só grupos" ligado, ninguém envia para pessoas (ver numeros.js).
+function guard(client, opts) {
+  const reason = require('./numeros').blockedReason(client, opts);
+  if (reason) throw Object.assign(precheckError(reason), { code: 'barrado' });
+}
+// Ações que contam como mensagem ou que o WhatsApp costuma punir.
+const SPEAKS = (op, args) => ['group_create', 'react', 'edit'].includes(op) || (op === 'group_members' && args?.action === 'add');
 // Celular brasileiro antigo sem o 9 (55 + DDD + 8 dígitos começando em 6-9): põe o 9, igual à lista de contatos.
 const norm9 = (p) => (/^55\d{2}[6-9]\d{7}$/.test(p) ? p.slice(0, 4) + '9' + p.slice(4) : p);
 const cleanName = (v) => {
@@ -384,6 +391,7 @@ class WhatsAppClient {
   //   localização, contato e evento. Devolve { text, ids: [{ kind, id }], poll: { id, secret, creator } }.
   async sendMessage({ phone, chatId, template, listName, imagePath, imageFirst = false, files = [], poll = null, extras = null }) {
     if (this.state !== 'ready') throw precheckError('WhatsApp não está conectado');
+    guard(this, { person: !/@(g\.us|newsletter)$/.test(String(chatId || '')) });
     if (this.busy) throw precheckError('Já existe um envio em andamento, aguarde');
     const x = extras || {};
     if (imagePath) {
@@ -464,6 +472,7 @@ class WhatsAppClient {
   // Ações em mensagens já enviadas e no grupo (ver motor/src/extra.rs).
   action(op, args, timeoutMs = 60000) {
     if (this.state !== 'ready') return Promise.reject(precheckError('WhatsApp não está conectado'));
+    if (SPEAKS(op, args)) try { guard(this); } catch (err) { return Promise.reject(err); }
     this.lastSeen = Date.now();
     return this.request(op, args, timeoutMs);
   }
@@ -471,6 +480,7 @@ class WhatsAppClient {
   // Status do WhatsApp: vê quem está na agenda do celular (contatos salvos). Texto sozinho ou uma mídia por vez.
   async postStatus({ text = '', files = [] }) {
     if (this.state !== 'ready') throw precheckError('WhatsApp não está conectado');
+    guard(this, { person: true });
     const recipients = db.raw.prepare('SELECT phone FROM wa_book WHERE client = ? AND saved = 1').all(this.key).map((r) => `${r.phone}@s.whatsapp.net`);
     if (!recipients.length) throw precheckError('Ainda não sei quem são os contatos salvos deste WhatsApp (abra a agenda no celular ou espere sincronizar)');
     if (this.me) recipients.push(`${this.me}@s.whatsapp.net`);
@@ -539,4 +549,4 @@ async function stopAll() {
 
 const stats = () => ({ running: [...clients.values()].filter((c) => c.proc).length });
 
-module.exports = { get, ensureStarted, stopAll, stats };
+module.exports = { WhatsAppClient, get, ensureStarted, stopAll, stats };

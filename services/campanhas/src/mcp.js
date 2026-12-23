@@ -17,7 +17,7 @@ const nativo = require('./nativo');
 const waClient = (uid) => wa.get(uid);
 // Cria e administra grupo por outro número da conta (o dono divide a criação entre os números).
 const waNumero = (uid, slot = '1') => {
-  if (!Object.hasOwn(numeros.LABEL, slot)) throw new Error('WhatsApp inválido: use 1, 2, 3 ou v (verificador)');
+  if (!Object.hasOwn(numeros.LABEL, slot)) throw new Error('WhatsApp inválido: use 1 a 10 ou v (verificador)');
   const c = numeros.client(uid, slot);
   if (!numeros.isOn(uid, slot) || c.state !== 'ready') throw new Error(`${numeros.LABEL[slot]} não está conectado`);
   return c;
@@ -28,6 +28,7 @@ const ritmo = require('./ritmo');
 const store = require('./store');
 const checker = require('./checker');
 const numeros = require('./numeros');
+const { SLOTS } = numeros;
 const social = require('./social');
 const insights = require('./insights');
 const trafego = require('./trafego');
@@ -106,7 +107,7 @@ const TOOLS = [
   // visão geral
   { name: 'painel', description: 'Estado de hoje: WhatsApp conectado (número), saúde do número, envios de campanha, agendamentos e programados do dia, pausas e últimos eventos.', inputSchema: obj({}) },
   { name: 'historico', description: 'Últimos envios feitos (campanha, programado, recorrente), com situação e erro.', inputSchema: obj({ limite: int('Padrão 50, máx. 300') }) },
-  { name: 'listar_grupos', description: 'Grupos do WhatsApp conectado (id, nome, participantes).', inputSchema: obj({}) },
+  { name: 'listar_grupos', description: 'Grupos do WhatsApp conectado (id, nome, participantes). whatsapp = de qual número (padrão 1).', inputSchema: obj({ whatsapp: { type: 'string', enum: SLOTS } }) },
   // funções nativas do WhatsApp
   { name: 'listar_canais', description: 'Canais do WhatsApp que este número segue ou administra (id, nome, seguidores, papel). Para publicar: envio com "canal".', inputSchema: obj({}) },
   { name: 'listar_enquetes', description: 'Enquetes e quizzes enviados, com quantos votaram e a % de acerto.', inputSchema: obj({ grupo: str('Nome ou id do grupo (opcional)'), limite: int() }) },
@@ -117,7 +118,7 @@ const TOOLS = [
   { name: 'conversa_whatsapp', description: 'Na conversa com um grupo ou pessoa: arquivar, desarquivar, fixar, desafixar, silenciar (horas; sem = para sempre), reativar o som, marcar como lida ou não lida.', inputSchema: obj({ grupo: str(), para: str(), acao: { type: 'string', enum: ['arquivar', 'desarquivar', 'fixar', 'desafixar', 'silenciar', 'reativar_som', 'marcar_lida', 'marcar_nao_lida'] }, horas: int() }, ['acao']) },
   { name: 'etiquetas_whatsapp', description: 'Etiquetas do WhatsApp Business do número: listar, criar, marcar ou desmarcar uma conversa (grupo ou pessoa).', inputSchema: obj({ acao: { type: 'string', enum: ['listar', 'criar', 'marcar', 'desmarcar'] }, nome: str('Nome da etiqueta (criar)'), etiqueta: str('Nome ou id (marcar/desmarcar)'), grupo: str(), para: str() }, ['acao']) },
   // atendimento automático pelo WhatsApp
-  { name: 'atendimento_ajustes', description: 'Vê ou muda o atendimento por IA: ligado, qual WhatsApp atende (2 ou 3, um número só para isso), telefone para avisar quando precisar de humano, horário da equipe ("08:00-18:00", seg a sex), empresa que atende (marca), chave da IA (Fusai) e modelo. Sem campos = só mostra.', inputSchema: obj({ ligado: bool(), whatsapp: { type: 'string', enum: ['2', '3'] }, avisar: str('Telefone do dono'), horario: str('"08:00-18:00"'), empresa: str('Marca (nome ou id)'), saudacao: str(), chave_ia: str('Chave fai_live_ da Fusai'), modelo: str('Padrão fuse/auto') }) },
+  { name: 'atendimento_ajustes', description: 'Vê ou muda o atendimento por IA: ligado, qual WhatsApp atende (2 a 10, um número só para isso), telefone para avisar quando precisar de humano, horário da equipe ("08:00-18:00", seg a sex), empresa que atende (marca), chave da IA (Fusai) e modelo. Sem campos = só mostra.', inputSchema: obj({ ligado: bool(), whatsapp: { type: 'string', enum: ['2', '3'] }, avisar: str('Telefone do dono'), horario: str('"08:00-18:00"'), empresa: str('Marca (nome ou id)'), saudacao: str(), chave_ia: str('Chave fai_live_ da Fusai'), modelo: str('Padrão fuse/auto') }) },
   { name: 'listar_produtos', description: 'Base de conhecimento do atendimento: produtos de cada empresa (marca) com preço, pagamento, links e dúvidas.', inputSchema: obj({ marca: str(), todos: bool('Inclui desativados') }) },
   { name: 'salvar_produto', description: 'Cria ou altera um produto da base do atendimento (passe id para alterar; campos ausentes ficam como estão). A IA só responde o que estiver aqui.', inputSchema: obj({ id: int(), marca: str('Empresa (nome ou id da marca)'), nome: str(), resumo: str('O que é e para quem'), planos: str('Planos e preços, um por linha'), pagamento: str('Formas de pagamento'), links: str('Um por linha: "Rótulo: https://..."'), duvidas: str('P: pergunta / R: resposta, uma por linha'), nunca_dizer: str(), quando_chamar_humano: str(), palavras_chave: str(), ativo: bool() }) },
   { name: 'apagar_produto', description: 'Apaga um produto da base do atendimento.', inputSchema: obj({ id: int() }, ['id']) },
@@ -126,14 +127,14 @@ const TOOLS = [
   { name: 'ver_conversa', description: 'Mensagens de uma conversa do atendimento.', inputSchema: obj({ id: int(), telefone: str() }) },
   { name: 'responder_conversa', description: 'Responde um cliente pelo número de atendimento como equipe (a IA fica quieta nessa conversa por 12 h).', inputSchema: obj({ id: int(), telefone: str(), texto: str() }, ['texto']) },
   { name: 'situacao_conversa', description: 'Passa a conversa para a equipe (a IA para) ou devolve para a IA.', inputSchema: obj({ id: int(), telefone: str(), para: { type: 'string', enum: ['ia', 'equipe'] }, motivo: str() }, ['para']) },
-  { name: 'listar_conversas_whatsapp', description: 'Conversas de um WhatsApp (1, 2, 3 ou v): pessoas e grupos, última mensagem e não lidas, como no WhatsApp.', inputSchema: obj({ whatsapp: { type: 'string', enum: ['1', '2', '3', 'v'] }, busca: str(), limite: int() }) },
-  { name: 'ver_mensagens_whatsapp', description: 'Mensagens de uma conversa (grupo ou pessoa) de um WhatsApp, da mais antiga para a mais nova.', inputSchema: obj({ whatsapp: { type: 'string', enum: ['1', '2', '3', 'v'] }, grupo: str(), para: str(), limite: int() }) },
-  { name: 'enviar_mensagem_whatsapp', description: 'Manda agora uma mensagem (texto e/ou mídias da biblioteca) por um WhatsApp escolhido (1, 2 ou 3) para um grupo ou pessoa.', inputSchema: obj({ whatsapp: { type: 'string', enum: ['1', '2', '3'] }, grupo: str(), para: str(), texto: str(), midias: MIDIAS }) },
-  { name: 'criar_grupo', description: 'Cria um grupo do WhatsApp com o número escolhido como admin (padrão 1). Para o painel cuidar do grupo depois, inclua o número do WhatsApp 1 nos participantes e promova com membros_grupo.', inputSchema: obj({ whatsapp: { type: 'string', enum: ['1', '2', '3', 'v'] }, nome: str(), telefones: arr(str(), 'Participantes (com DDD)'), descricao: str() }, ['nome']) },
+  { name: 'listar_conversas_whatsapp', description: 'Conversas de um WhatsApp (1, 2, 3 ou v): pessoas e grupos, última mensagem e não lidas, como no WhatsApp.', inputSchema: obj({ whatsapp: { type: 'string', enum: SLOTS }, busca: str(), limite: int() }) },
+  { name: 'ver_mensagens_whatsapp', description: 'Mensagens de uma conversa (grupo ou pessoa) de um WhatsApp, da mais antiga para a mais nova.', inputSchema: obj({ whatsapp: { type: 'string', enum: SLOTS }, grupo: str(), para: str(), limite: int() }) },
+  { name: 'enviar_mensagem_whatsapp', description: 'Manda agora uma mensagem (texto e/ou mídias da biblioteca) por um WhatsApp para um grupo ou pessoa. Sem "whatsapp", o painel escolhe um número que esteja no grupo.', inputSchema: obj({ whatsapp: { type: 'string', enum: SLOTS }, grupo: str(), para: str(), texto: str(), midias: MIDIAS }) },
+  { name: 'criar_grupo', description: 'Cria um grupo do WhatsApp com o número escolhido como admin (padrão 1). Para o painel cuidar do grupo depois, inclua o número do WhatsApp 1 nos participantes e promova com membros_grupo.', inputSchema: obj({ whatsapp: { type: 'string', enum: SLOTS }, nome: str(), telefones: arr(str(), 'Participantes (com DDD)'), descricao: str() }, ['nome']) },
   { name: 'configurar_grupo', description: 'Muda nome, descrição ou foto e abre/fecha o grupo agora (o número precisa ser admin). Para fazer num horário, agende um envio com acao_grupo.', inputSchema: obj({ grupo: str(), nome: str(), descricao: str(), foto: str('Imagem da biblioteca'), fechar: bool('true = só admins enviam'), travar: bool('true = só admins mudam os dados'), mensagens_temporarias: { type: 'string', enum: ['off', '24h', '7d', '90d'] } }, ['grupo']) },
   { name: 'convite_grupo', description: 'Link de convite do grupo (novo_link=true cancela o antigo e cria outro).', inputSchema: obj({ grupo: str(), novo_link: bool() }, ['grupo']) },
   { name: 'pedidos_grupo', description: 'Quem pediu para entrar no grupo (quando a aprovação de entrada está ligada).', inputSchema: obj({ grupo: str() }, ['grupo']) },
-  { name: 'membros_grupo', description: 'Adiciona, remove, promove a admin, rebaixa, aprova ou recusa pedidos de entrada. Vai de 5 em 5 com pausa (adicionar muita gente de uma vez bloqueia o número). whatsapp = qual número faz (padrão 1; precisa ser admin; nos outros, passe o id ...@g.us).', inputSchema: obj({ whatsapp: { type: 'string', enum: ['1', '2', '3', 'v'] }, grupo: str(), acao: { type: 'string', enum: ['adicionar', 'remover', 'promover', 'rebaixar', 'aprovar', 'recusar'] }, telefones: arr(str()) }, ['grupo', 'acao', 'telefones']) },
+  { name: 'membros_grupo', description: 'Adiciona, remove, promove a admin, rebaixa, aprova ou recusa pedidos de entrada. Vai de 5 em 5 com pausa (adicionar muita gente de uma vez bloqueia o número). whatsapp = qual número faz (padrão 1; precisa ser admin; nos outros, passe o id ...@g.us).', inputSchema: obj({ whatsapp: { type: 'string', enum: SLOTS }, grupo: str(), acao: { type: 'string', enum: ['adicionar', 'remover', 'promover', 'rebaixar', 'aprovar', 'recusar'] }, telefones: arr(str()) }, ['grupo', 'acao', 'telefones']) },
   { name: 'foto_perfil_pagina', description: 'Troca a foto de perfil de uma Página do Facebook por uma foto da biblioteca (suba antes com subir_midia_*). Quadrada, mínimo 320x320.', inputSchema: obj({ pagina: str('Nome da Página (listar_redes)'), midia: str('Nome na biblioteca ou "#id"') }, ['pagina', 'midia']) },
   { name: 'capa_pagina', description: 'Troca a capa de uma Página do Facebook por uma foto da biblioteca. Tamanho recomendado 1640x624 (mínimo 400x150).', inputSchema: obj({ pagina: str('Nome da Página (listar_redes)'), midia: str('Nome na biblioteca ou "#id"') }, ['pagina', 'midia']) },
   { name: 'ver_pagina', description: 'Informações de uma Página do Facebook: nome, sobre, descrição, site, telefone, curtidas, seguidores, foto e capa.', inputSchema: obj({ pagina: str('Nome da Página (listar_redes)') }, ['pagina']) },
@@ -262,8 +263,8 @@ const TOOLS = [
   { name: 'andamento_campanha', description: 'Andamento de uma campanha: enviados x total, últimos envios (com hora e falhas), próximos da fila e quando sai o próximo. canal: whatsapp (padrão) ou email/instagram/facebook.', inputSchema: obj({ id: int(), canal: { type: 'string', enum: ['whatsapp', 'email', 'instagram', 'facebook'] } }, ['id']) },
   { name: 'diagnostico_envios', description: 'Por que não está enviando? WhatsApp: conexão, envio automático, pausa, horário, limite do dia, fila e descanso de 7 dias. Com campanha_canal, também a campanha de e-mail/Direct/Messenger.', inputSchema: obj({ campanha_canal: int() }) },
   { name: 'envio_automatico', description: 'Liga ou desliga o envio automático das campanhas ativas.', inputSchema: obj({ ligado: bool() }, ['ligado']) },
-  { name: 'gerenciar_whatsapps', description: 'WhatsApps da conta: 1 (principal), 2 e 3 (extras de envio) e v (verificador). As campanhas se dividem entre os conectados; grupos, agendamentos e programados saem sempre do 1. Sem acao lista todos; com whatsapp e sem acao devolve o QR Code, se houver. "trocar" e "remover" desconectam o celular: confirme com o usuário antes. "enviar"/"nao_enviar" só para v: usar ou não o verificador também nas campanhas.', inputSchema: obj({
-    acao: { type: 'string', enum: ['listar', 'conectar', 'reconectar', 'trocar', 'remover', 'enviar', 'nao_enviar'] }, whatsapp: { type: 'string', enum: ['1', '2', '3', 'v'] } }) },
+  { name: 'gerenciar_whatsapps', description: 'WhatsApps da conta: 1 (principal), 2 a 10 (extras de envio) e v (verificador). As campanhas se dividem entre os conectados; grupos, agendamentos e programados saem do 1. "proteger": o número fica só como administrador dos grupos e não envia mais nada; os programados saem por outro número conectado que esteja no grupo ("desproteger" desfaz, só com ordem do usuário). "so_grupos"/"com_pessoas": desliga ou volta a permitir mensagem para pessoas, em todos os números. Sem acao lista todos; com whatsapp e sem acao devolve o QR Code, se houver. "trocar" e "remover" desconectam o celular: confirme com o usuário antes. "enviar"/"nao_enviar" só para v: usar ou não o verificador também nas campanhas.', inputSchema: obj({
+    acao: { type: 'string', enum: ['listar', 'conectar', 'reconectar', 'trocar', 'remover', 'enviar', 'nao_enviar', 'proteger', 'desproteger', 'so_grupos', 'com_pessoas'] }, whatsapp: { type: 'string', enum: SLOTS } }) },
   { name: 'retomar_envios', description: 'Tira a pausa de proteção antes da hora (use com cuidado: a pausa existe porque o WhatsApp reclamou).', inputSchema: obj({}) },
   // verificação
   { name: 'verificar_numeros', description: 'Põe números na fila do WhatsApp verificador e começa a conferir. Precisa do verificador conectado.', inputSchema: obj({ texto: str('Um por linha, com ou sem nome'), contatos_nao_verificados: bool('Põe na fila os contatos ainda não verificados'), iniciar: bool('Padrão true') }) },
@@ -417,7 +418,7 @@ async function artOut(uid, a, pagina = 1) {
 const fileOut = (uid, m) => ({ id: m.id, nome: m.name, url: `/api/media/${m.id}/file`, caminho: media.fullPath(uid, media.get(uid, m.id)) });
 
 const numbersOut = (uid) => engine.numberList(uid).map((n) => ({
-  whatsapp: n.slot, nome: n.label, ligado: n.enabled, estado: n.enabled ? n.state : 'desligado', numero: n.me, envia_campanhas: n.sends, enviados_hoje: n.sentToday, limite_hoje: n.limit, saude: { green: 'verde', yellow: 'amarelo', red: 'vermelho' }[n.color], motivo: n.why || undefined,
+  whatsapp: n.slot, nome: n.label, ligado: n.enabled, estado: n.enabled ? n.state : 'desligado', numero: n.me, protegido: n.protected || undefined, envia_campanhas: n.sends && !n.protected, enviados_hoje: n.sentToday, limite_hoje: n.limit, saude: { green: 'verde', yellow: 'amarelo', red: 'vermelho' }[n.color], motivo: n.why || undefined,
   descansa_ate: n.restUntil ? new Date(n.restUntil).toLocaleString('pt-BR') : undefined, aviso: n.repeated ? 'Este número já está conectado em outro WhatsApp da lista' : undefined,
 }));
 
@@ -430,12 +431,13 @@ async function callTool(user, name, a = {}) {
     }
     case 'gerenciar_whatsapps': {
       const slot = String(a.whatsapp || '');
-      if (a.acao && a.acao !== 'listar') await numeros.act(uid, slot, a.acao);
+      if (['so_grupos', 'com_pessoas'].includes(a.acao)) db.setSetting(uid, 'wa_so_grupos', a.acao === 'so_grupos' ? '1' : '0');
+      else if (a.acao && a.acao !== 'listar') await numeros.act(uid, slot, a.acao);
       // Abrir o navegador leva alguns segundos: espera o QR Code (ou a conexão) para já devolver.
       const c = ['conectar', 'reconectar', 'trocar'].includes(a.acao) || (slot && !a.acao) ? numeros.client(uid, slot) : null;
       for (let i = 0; c && i < 40 && !['qr', 'ready', 'error', 'waiting'].includes(c.state); i++) await new Promise((r) => setTimeout(r, 1000));
       const qr = c?.getStatus().qr;
-      return { whatsapps: numbersOut(uid), ...(qr ? { qr_code: 'Na imagem. No celular: WhatsApp > Aparelhos conectados > Conectar aparelho. Muda a cada poucos segundos; se expirar, peça de novo.', _imagem: { data: qr.split(',')[1], mimeType: 'image/png' } } : {}) };
+      return { so_grupos: numeros.groupsOnly(uid), whatsapps: numbersOut(uid), ...(qr ? { qr_code: 'Na imagem. No celular: WhatsApp > Aparelhos conectados > Conectar aparelho. Muda a cada poucos segundos; se expirar, peça de novo.', _imagem: { data: qr.split(',')[1], mimeType: 'image/png' } } : {}) };
     }
     case 'historico':
       return db.raw.prepare('SELECT created_at AS quando, kind AS tipo, phone AS destino, status, error AS erro, substr(message, 1, 120) AS texto FROM send_log WHERE user_id = ? ORDER BY id DESC LIMIT ?')
@@ -452,7 +454,9 @@ async function callTool(user, name, a = {}) {
       const r = nativo.ranking(uid, g.target, { from: a.de, to: a.ate, limit: Math.min(Number(a.limite) || 10, 50) });
       if (a.enviar) {
         if (!r.ranking.length) throw new Error('Ninguém respondeu os quizzes nesse período: nada enviado');
-        await waClient(uid).sendMessage({ chatId: g.target, template: nativo.rankingText(r, a.titulo) });
+        const from = await engine.pickSender(uid, g.target);
+        if (!from) throw new Error('Nenhum WhatsApp de envio conectado participa deste grupo');
+        await from.client.sendMessage({ chatId: g.target, template: nativo.rankingText(r, a.titulo) });
         store.event(uid, 'ok', `Ranking do quiz enviado para ${g.targetName} pela IA.`);
       }
       return { grupo: g.targetName, ...r, enviado: !!a.enviar };
@@ -465,7 +469,7 @@ async function callTool(user, name, a = {}) {
       const chat = p.target === 'st:status' ? 'status@broadcast' : p.target.replace(/^nl:/, '');
       const pick = a.parte ? p.wa_ids[Number(a.parte) - 1] : (a.acao === 'editar' ? p.wa_ids.find((m) => m.kind === 'texto') : p.wa_ids[0]);
       if (!pick && !(a.acao === 'apagar' && !a.parte)) throw new Error('Essa parte do envio não existe');
-      const c = waClient(uid);
+      const c = numeros.client(uid, p.numero || '1');
       if (a.acao === 'editar') {
         if (pick.kind !== 'texto') throw new Error('Só dá para editar mensagem de texto');
         if (!String(a.texto || '').trim()) throw new Error('Informe o novo "texto"');
@@ -565,13 +569,15 @@ async function callTool(user, name, a = {}) {
         .map((m) => ({ de: m.from_me ? 'eu' : m.name || m.sender || 'contato', tipo: m.type, texto: m.body, quando: new Date(m.ts * 1000).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) }));
     }
     case 'enviar_mensagem_whatsapp': {
-      const c = wa.get(numeros.key(uid, a.whatsapp || '1'));
       const t = await targetOf(uid, a);
       if (!t.target) throw new Error('Informe "grupo" ou "para"');
+      const from = a.whatsapp ? { slot: a.whatsapp, client: waNumero(uid, a.whatsapp) } : await engine.pickSender(uid, t.target);
+      if (!from) throw new Error('Nenhum WhatsApp de envio conectado participa deste grupo');
+      const c = from.client;
       const files = (await mediaIds(uid, a.midias)).map((id) => { const m = media.get(uid, id); return { path: media.fullPath(uid, m), kind: m.kind, mime: m.mime, name: m.name }; });
       const isGroup = t.target.endsWith('@g.us');
       const r = await c.sendMessage({ chatId: isGroup ? t.target : undefined, phone: isGroup ? undefined : t.target, template: a.texto || '', files });
-      store.event(uid, 'info', `Mensagem enviada pelo ${numeros.LABEL[a.whatsapp || '1']} para ${t.targetName || t.target} (pela IA).`);
+      store.event(uid, 'info', `Mensagem enviada pelo ${numeros.LABEL[from.slot]} para ${t.targetName || t.target} (pela IA).`);
       return { ok: true, mensagens: r.ids.length };
     }
     case 'criar_grupo': {
@@ -622,7 +628,7 @@ async function callTool(user, name, a = {}) {
       return { grupo: g.targetName, resultado: out };
     }
     case 'listar_grupos': {
-      const g = await groupsOf(uid);
+      const g = a.whatsapp ? await waNumero(uid, a.whatsapp).listGroups() : await groupsOf(uid);
       if (!g) throw new Error('O WhatsApp de envio não está conectado');
       return g;
     }

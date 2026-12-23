@@ -73,7 +73,7 @@ function saveConfig(userId, c) {
   const set = (k, v) => v !== undefined && db.setSetting(userId, k, String(v ?? ''));
   if (c.on !== undefined) set('atend_on', c.on ? '1' : '0');
   if (c.slot !== undefined) {
-    if (!['2', '3'].includes(String(c.slot))) throw new Error('O atendimento usa o WhatsApp 2 ou 3 (um número só para isso)');
+    if (!require('./numeros').EXTRAS.includes(String(c.slot))) throw new Error('O atendimento usa um dos WhatsApps de 2 a 10 (um número só para isso)');
     set('atend_slot', String(c.slot));
   }
   if (c.owner !== undefined) {

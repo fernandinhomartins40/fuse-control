@@ -118,7 +118,7 @@ function imagePath(userId, file) {
 const states = new Map();
 function state(userId) {
   let s = states.get(userId);
-  if (!s) states.set(userId, (s = { working: false, nextAt: null, numNext: {}, fails: {}, sched: new Map(), postRetry: new Map(), groups: null, lastForce: {}, warned: {} }));
+  if (!s) states.set(userId, (s = { working: false, nextAt: null, numNext: {}, fails: {}, sched: new Map(), postRetry: new Map(), memberOf: new Map(), postNext: {}, groups: null, lastForce: {}, warned: {} }));
   return s;
 }
 // Avisa uma vez por motivo (até o motivo mudar), para o histórico não encher de repetição.
@@ -168,7 +168,7 @@ function dailyRollover(userId, cfg, now) {
 }
 
 async function keepAlive(userId, st) {
-  const list = numeros.senders(userId);
+  const list = numeros.active(userId);
   for (const { slot, label, client: c } of list) {
     // Sem QR Code lido não adianta abrir: espera alguém na tela.
     if (!c.paired) {
@@ -194,7 +194,8 @@ function scheduleDue(s, now, today, st) {
 
 async function runSchedule(userId, s, now, st, { manual = false } = {}) {
   const today = dayKey(now);
-  const client = wa.get(userId);
+  const from = await senderFor(userId, st, s.target);
+  const client = from?.client || { state: 'stopped' };
   if (!manual && minutesOf(now) - hm(s.time) > 120) {
     store.markScheduleRun(s.id, today);
     store.event(userId, 'warn', `"${s.name}" não saiu às ${s.time} (WhatsApp ou servidor fora do ar nesse horário). Ficou para o próximo dia.`);
@@ -258,13 +259,35 @@ async function groupsCached(userId, st, client) {
   return st.groups.list;
 }
 
+// Quem envia para este destino: { slot, client } ou null. Sem número protegido, é sempre o WhatsApp 1.
+// Com proteção, um número conectado que participa do grupo, o mesmo para cada grupo; se ele cair, outro assume.
+async function senderFor(userId, st, target) {
+  const main = wa.get(userId);
+  if (!numeros.isProtected(userId, main)) return { slot: '1', client: main };
+  const free = numeros.ready(userId);
+  if (!String(target || '').endsWith('@g.us')) return free[0] || null;
+  const inside = [];
+  for (const n of free) {
+    const k = keyOf(n);
+    let c = st.memberOf.get(k);
+    // Relê a cada 30 min; se o grupo não aparece, a cada 5 min (o número pode ter acabado de entrar).
+    if (!c || Date.now() - c.at > (c.ids.has(target) ? 30 : 5) * 60000) {
+      const list = await n.client.listGroups().catch(() => null);
+      if (list) st.memberOf.set(k, (c = { at: Date.now(), ids: new Set(list.map((g) => g.id)) }));
+    }
+    if (c?.ids.has(target)) inside.push(n);
+  }
+  if (!inside.length) return null;
+  const sum = [...target].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 0);
+  return inside[sum % inside.length];
+}
+
 // manual: botão "Enviar agora" — manda na hora, sem limite de atraso, e devolve o erro para a tela.
 async function runPost(userId, p, st, { manual = false } = {}) {
   const label = `Programado de ${p.send_at.slice(8, 10)}/${p.send_at.slice(5, 7)} ${p.send_at.slice(11)} para ${p.target_name || p.target}`;
   if (social.isSocial(p.target)) return runSocial(userId, p, st, label, manual);
-  const client = wa.get(userId);
-  if (client.state !== 'ready' && manual) throw new Error('Conecte o WhatsApp antes de enviar');
-  if (client.state !== 'ready') return warnOnce(userId, st, 'offline', 'error', `${label} está na hora, mas o WhatsApp não está conectado. Ele sai assim que conectar (até 6 h de atraso).`);
+  const from = await senderFor(userId, st, p.target);
+  const client = from?.client;
   const fail = (msg) => {
     posts.markFailed(p.id, msg);
     st.postRetry.delete(p.id);
@@ -272,12 +295,19 @@ async function runPost(userId, p, st, { manual = false } = {}) {
     if (manual) throw new Error(msg);
   };
   if (!manual && Date.now() - posts.parseWhen(p.send_at).getTime() > 6 * 3600000) return fail('passou mais de 6 h do horário (WhatsApp ou servidor fora do ar).');
+  if (!client) {
+    const msg = 'nenhum WhatsApp de envio conectado participa deste grupo';
+    if (manual) throw new Error(`Não dá para enviar: ${msg}`);
+    return warnOnce(userId, st, 'semnumero', 'error', `${label} está na hora, mas ${msg}. Ele sai assim que um entrar (até 6 h de atraso).`);
+  }
+  if (client.state !== 'ready' && manual) throw new Error('Conecte o WhatsApp antes de enviar');
+  if (client.state !== 'ready') return warnOnce(userId, st, 'offline', 'error', `${label} está na hora, mas o WhatsApp não está conectado. Ele sai assim que conectar (até 6 h de atraso).`);
   let target = p.target;
   if (!target) {
-    const g = posts.findGroup(await groupsCached(userId, st, client).catch(() => null), p.target_name);
+    const g = posts.findGroup(await groupsCached(userId, st, wa.get(userId)).catch(() => null), p.target_name);
     if (!g) return fail(`não achei o grupo "${p.target_name}" no WhatsApp.`);
     posts.setTarget(p.id, g.id, g.name);
-    target = g.id;
+    return runPost(userId, { ...p, target: g.id, target_name: g.name }, st, { manual }); // agora com o número que está no grupo
   }
   if (target === 'nl:?') {
     const c = posts.findChannel(await client.action('channels', {}).catch(() => null), p.target_name);
@@ -300,12 +330,16 @@ async function runPost(userId, p, st, { manual = false } = {}) {
     const r = isStatus
       ? await client.postStatus({ text: renderText(p.text, null), files })
       : await sendWith(userId, client, { chatId: isGroup ? chatId : undefined, phone: isGroup ? undefined : target, template: p.text, listName: contact?.name || p.target_name, files, imageFirst: !!p.media_first, poll: pollOf(p.poll), extras: nativo.fromJson(p.extras) }, { postId: p.id, chatName: p.target_name });
-    posts.markSent(p.id, null, r.ids);
+    posts.markSent(p.id, null, r.ids, from.slot);
     st.postRetry.delete(p.id);
+    st.warned.semnumero = false;
+    // Ritmo de gente: o mesmo número espera um tempo sorteado antes do próximo grupo.
+    st.postNext[from.slot] = Date.now() + randInt(45, 130) * 1000;
     store.logSend(userId, { kind: 'post', contactId: contact?.id, target, status: 'sent', message: r.text });
     store.event(userId, 'ok', `${label}: enviado${manual ? ' agora (adiantado)' : ''}.`);
   } catch (err) {
     store.logSend(userId, { kind: 'post', contactId: contact?.id, target, status: 'failed', error: err.message });
+    if (err.code === 'barrado') return fail(err.message);
     if (err.code === 'no_whatsapp') return fail('o número não tem WhatsApp.');
     if (err.code === 'restricted') return fail('o WhatsApp está impedindo este número de iniciar conversas novas (463).');
     if (manual) throw err; // na tela: mostra o erro; o envio continua programado
@@ -532,11 +566,19 @@ async function tick(userId) {
     const due = schedules.find((s) => scheduleDue(s, now, today, st));
     if (due) return await runSchedule(userId, due, now, st);
     // Posts das redes não esperam o WhatsApp: com ele desconectado, passam na frente.
-    const duePosts = posts.dueList(userId, 30).filter((p) => !(st.postRetry.get(p.id)?.at > Date.now()));
-    const post = duePosts.find((p) => client.state === 'ready' || social.isSocial(p.target)) || duePosts[0];
-    if (post) return await runPost(userId, post, st);
+    let stuck = null;
+    for (const p of posts.dueList(userId, 200)) {
+      if (st.postRetry.get(p.id)?.at > Date.now()) continue;
+      if (!social.isSocial(p.target)) {
+        const from = await senderFor(userId, st, p.target);
+        if (from?.client.state !== 'ready') { stuck ||= p; continue; }
+        if (st.postNext[from.slot] > Date.now()) continue;
+      }
+      return await runPost(userId, p, st);
+    }
+    if (stuck) return await runPost(userId, stuck, st); // avisa ou, passadas 6 h, desiste
 
-    if (!cfg.autoOn) { st.nextAt = null; return; }
+    if (!cfg.autoOn || numeros.groupsOnly(userId)) { st.nextAt = null; return; }
     if (cfg.pauseUntil > Date.now()) { st.nextAt = null; return; }
     if (cfg.pauseUntil) {
       cfg.pauseUntil = 0;
@@ -637,7 +679,7 @@ function numberList(userId) {
     const key = client.me || slot;
     const until = cfg.nums?.[key]?.until;
     const h = ritmo.health(userId, cfg, key);
-    return { slot, label: numeros.LABEL[slot], enabled: numeros.isOn(userId, slot), sends: slot !== 'v' || numeros.checkerSends(userId),
+    return { slot, label: numeros.LABEL[slot], enabled: numeros.isOn(userId, slot), sends: slot !== 'v' || numeros.checkerSends(userId), protected: !!client.me && numeros.isProtected(userId, client),
       ...client.getStatus(), sentToday: sent[key] || 0, limit: share[key] ?? null, color: h.color, why: h.why, restUntil: until > Date.now() ? until : null };
   });
   // O mesmo celular lido em dois lugares não divide nada: a tela avisa.
@@ -673,7 +715,7 @@ function dashboard(userId) {
     limit: s.limit, dailyLimit: cfg.dailyLimit * Math.max(1, ritmo.inUse(cfg).length), warmup: cfg.warmup, warmupLevel: s.limit,
     sentToday, failedToday, windows,
     allowedDay: cfg.days.includes(dow),
-    canSend: s.canSend && cfg.autoOn && !paused,
+    canSend: s.canSend && cfg.autoOn && !paused && !numeros.groupsOnly(userId),
     nextAt: cfg.autoOn && !paused ? st.nextAt : null,
     nextOpen: cfg.autoOn && !paused && !s.canSend ? s.nextOpen : null,
     pending,
@@ -700,6 +742,7 @@ function diagnose(userId) {
   const s = slot(cfg, now, sentToday);
   const f = store.queueStats(userId, cfg.cooldownDays);
   const bloqueios = [];
+  if (numeros.groupsOnly(userId)) bloqueios.push('O envio para pessoas está desligado: só saem mensagens em grupos.');
   if (!cfg.autoOn) bloqueios.push('O envio automático das campanhas está desligado.');
   if (cfg.pauseUntil > Date.now()) bloqueios.push(`Pausa de segurança até ${clock(cfg.pauseUntil)}: ${cfg.pauseReason || ''} Só retome se tiver certeza (retomar_envios).`.trim());
   const ready = numeros.ready(userId);
@@ -762,7 +805,7 @@ async function startSending(userId, campaignIds = []) {
   if (!cfg.autoOn) { cfg.autoOn = true; store.saveConfig(userId, cfg); }
   const st = state(userId);
   st.warned = {};
-  for (const { slot, client } of numeros.senders(userId)) {
+  for (const { slot, client } of numeros.active(userId)) {
     await wa.ensureStarted(numeros.key(userId, slot), { force: client.state === 'error' });
     st.lastForce[slot] = Date.now();
   }
@@ -833,4 +876,6 @@ function start() {
   }, TICK_MS);
 }
 
-module.exports = { start, tick, diagnose, startSending, progress, dashboard, numberList, sendItemNow, runScheduleNow, runPostNow, skipScheduleToday, slot, windowPlan, nextOpening, gapAfterSend, isOptOut, state, dayKey };
+// Para quem manda na hora (MCP): o número certo para este destino.
+const pickSender = (userId, target) => senderFor(userId, state(userId), target);
+module.exports = { pickSender, start, tick, diagnose, startSending, progress, dashboard, numberList, sendItemNow, runScheduleNow, runPostNow, skipScheduleToday, slot, windowPlan, nextOpening, gapAfterSend, isOptOut, state, dayKey };

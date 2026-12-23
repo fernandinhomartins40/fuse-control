@@ -687,7 +687,7 @@ async function groupNames(key) {
 app.get('/api/conversas', (req, res) => {
   const uid = req.user.id;
   const att = atend.config(uid);
-  res.json({ numbers: ['1', '2', '3', 'v'].filter((s) => s === '1' || numerosMod.isOn(uid, s)).map((s) => {
+  res.json({ numbers: numerosMod.SLOTS.filter((s) => s === '1' || numerosMod.isOn(uid, s)).map((s) => {
     const c = wa.get(numerosMod.key(uid, s));
     return { slot: s, label: numerosMod.LABEL[s], state: c.state, me: c.me || null, attendance: att.on && att.slot === s };
   }) });
@@ -728,7 +728,7 @@ app.post('/api/conversas/:slot/enviar', mediaUpload.array('files', 1), wrap(asyn
 }));
 app.get('/api/conversas/arquivo/:id', (req, res) => {
   const uid = req.user.id;
-  const f = conversas.fileOf(['1', '2', '3', 'v'].map((s) => String(numerosMod.key(uid, s))), req.params.id);
+  const f = conversas.fileOf(numerosMod.SLOTS.map((s) => String(numerosMod.key(uid, s))), req.params.id);
   if (!f) return res.status(404).end();
   res.type(f.mime).sendFile(path.resolve(f.path));
 });

@@ -178,20 +178,25 @@ async function videoPronto(id, token) {
   throw new Error('o vídeo demorou demais para processar na Meta; tente de novo em alguns minutos');
 }
 
+const OBJETIVO = {
+  cadastro: { meta: 'OUTCOME_LEADS', evento: 'COMPLETE_REGISTRATION' },
+  venda: { meta: 'OUTCOME_SALES', evento: 'PURCHASE' },
+  visita: { meta: 'OUTCOME_TRAFFIC' },
+};
 const CTA = { cadastrar: 'SIGN_UP', saiba_mais: 'LEARN_MORE', comprar: 'SHOP_NOW', assinar: 'SUBSCRIBE' };
 
 /**
  * Cria campanha + conjunto + criativo + anúncio, tudo PAUSADO. Objetivo "cadastro" otimiza para CompleteRegistration;
- * "venda" para Purchase (precisa do pixel). Se uma etapa falhar, apaga a campanha criada.
+ * "venda" para Purchase (precisa do pixel); "visita" para cliques no link (ex.: convite de grupo do WhatsApp, onde o pixel não conta). Se uma etapa falhar, apaga a campanha criada.
  */
 async function criarCampanha(userId, a = {}) {
   const objetivo = a.objetivo || 'cadastro';
-  if (!['cadastro', 'venda'].includes(objetivo)) throw new Error('objetivo: cadastro ou venda');
+  if (!OBJETIVO[objetivo]) throw new Error(`objetivo: ${Object.keys(OBJETIVO).join(', ')}`);
   const orcamento = Number(a.orcamento_diario);
   if (!(orcamento >= 1)) throw new Error('orcamento_diario obrigatório (ex.: 30 = R$ 30/dia)');
   confereTeto(userId, orcamento);
   const { pixel_id } = config(userId);
-  if (!pixel_id) throw new Error('Configure o pixel primeiro (pixels_anuncio -> configurar_vendas)');
+  if (!pixel_id && OBJETIVO[objetivo].evento) throw new Error('Configure o pixel primeiro (pixels_anuncio -> configurar_vendas)');
   if (!String(a.nome || '').trim()) throw new Error('Informe o nome da campanha');
   if (!/^https:\/\//.test(String(a.link || ''))) throw new Error('link: endereço https da página de destino');
   if (!String(a.texto || '').trim()) throw new Error('Informe o texto do anúncio');
@@ -213,13 +218,13 @@ async function criarCampanha(userId, a = {}) {
   if (postIg && !instagram) throw new Error('post_instagram precisa da conta do Instagram (instagram: "@conta")');
   const nome = String(a.nome).trim().slice(0, 200);
 
-  const campanha = await g(`/${act.id}/campaigns`, { method: 'POST', token, params: { name: nome, objective: objetivo === 'venda' ? 'OUTCOME_SALES' : 'OUTCOME_LEADS', status: 'PAUSED', special_ad_categories: [], is_adset_budget_sharing_enabled: false } });
+  const campanha = await g(`/${act.id}/campaigns`, { method: 'POST', token, params: { name: nome, objective: OBJETIVO[objetivo].meta, status: 'PAUSED', special_ad_categories: [], is_adset_budget_sharing_enabled: false } });
   try {
     const conjunto = await g(`/${act.id}/adsets`, {
       method: 'POST', token, params: {
         name: nome, campaign_id: campanha.id, status: 'PAUSED', daily_budget: Math.round(orcamento * 100),
-        billing_event: 'IMPRESSIONS', optimization_goal: 'OFFSITE_CONVERSIONS', bid_strategy: 'LOWEST_COST_WITHOUT_CAP', destination_type: 'WEBSITE',
-        promoted_object: { pixel_id, custom_event_type: objetivo === 'venda' ? 'PURCHASE' : 'COMPLETE_REGISTRATION' },
+        billing_event: 'IMPRESSIONS', optimization_goal: OBJETIVO[objetivo].evento ? 'OFFSITE_CONVERSIONS' : 'LINK_CLICKS', bid_strategy: 'LOWEST_COST_WITHOUT_CAP', destination_type: 'WEBSITE',
+        ...(OBJETIVO[objetivo].evento ? { promoted_object: { pixel_id, custom_event_type: OBJETIVO[objetivo].evento } } : {}),
         targeting: { geo_locations: { cities: cidades }, age_min: Math.max(Number(a.idade_min) || 18, 18), age_max: Math.min(Number(a.idade_max) || 65, 65), targeting_automation: { advantage_audience: 0 } },
       },
     });
@@ -257,18 +262,22 @@ async function criarCampanha(userId, a = {}) {
 criarCampanha.espera = 5000;
 
 /** Ativa (ou pausa) a campanha com os conjuntos e anúncios dela. Mexe em dinheiro: só com o ok do dono. */
-async function statusCampanha(userId, { id, status = 'ACTIVE' }) {
+async function statusCampanha(userId, { id, status = 'ACTIVE', ate }) {
   if (!/^\d+$/.test(String(id || ''))) throw new Error('Informe o id da campanha');
   if (!['ACTIVE', 'PAUSED'].includes(status)) throw new Error('status: ACTIVE ou PAUSED');
+  // "AAAA-MM-DD HH:MM" de Brasília: no fim, a Meta para de gastar sozinha.
+  const fim = ate && /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(ate) ? new Date(`${ate.replace(' ', 'T')}:00-03:00`) : null;
+  if (ate && !(fim > new Date())) throw new Error('ate: data futura no formato "AAAA-MM-DD HH:MM"');
   return comToken(userId, async (token) => {
     const c = await g(`/${id}`, { token, params: { fields: 'id,name,daily_budget' } });
     const conjuntos = (await g(`/${id}/adsets`, { token, params: { fields: 'id,daily_budget', limit: 100 } })).data || [];
     if (status === 'ACTIVE') for (const s of conjuntos) if (s.daily_budget) confereTeto(userId, Number(s.daily_budget) / 100);
+    if (fim) for (const s of conjuntos) await g(`/${s.id}`, { method: 'POST', token, params: { end_time: Math.floor(fim / 1000) } });
     const anuncios = (await g(`/${id}/ads`, { token, params: { fields: 'id', limit: 200 } })).data || [];
     // Ao ativar, de baixo para cima (anúncio, conjunto, campanha); ao pausar, a campanha primeiro.
     const ordem = status === 'ACTIVE' ? [...anuncios, ...conjuntos, c] : [c, ...conjuntos, ...anuncios];
     for (const x of ordem) await g(`/${x.id}`, { method: 'POST', token, params: { status } });
-    return { ok: true, campanha: c.name, status, conjuntos: conjuntos.length, anuncios: anuncios.length };
+    return { ok: true, campanha: c.name, status, ate, conjuntos: conjuntos.length, anuncios: anuncios.length };
   });
 }
 

@@ -135,3 +135,23 @@ test('ativar respeita o teto e ativa de baixo para cima', async () => {
   trafego.configurar(uid, { teto_diario: 20 });
   await assert.rejects(trafego.statusCampanha(uid, { id: '1' }), /teto de 20/);
 });
+
+test('ativar com data de fim põe o fim nos conjuntos antes de ligar', async () => {
+  resposta = (p, method) => (method === 'POST' ? { success: true } : p.endsWith('/adsets') ? { data: [{ id: '2' }] } : p.endsWith('/ads') ? { data: [{ id: '3' }] } : { id: '1', name: 'Natal' });
+  await trafego.statusCampanha(uid, { id: '1', ate: '2099-12-26 12:00' });
+  const posts = chamadas.filter((c) => c.method === 'POST');
+  assert.deepEqual(posts.map((c) => c.p), ['/2', '/3', '/2', '/1']);
+  assert.equal(Number(posts[0].params.end_time), Date.parse('2099-12-26T15:00:00Z') / 1000);
+  chamadas = [];
+  await assert.rejects(trafego.statusCampanha(uid, { id: '1', ate: '2020-01-01 12:00' }), /data futura/);
+  assert.equal(chamadas.length, 0);
+});
+
+test('objetivo visita busca cliques no link e dispensa o pixel', async () => {
+  resposta = (p, method) => (p.endsWith('/thumbnails') ? { data: [{ uri: 'https://capa' }] } : method === 'GET' ? { status: { video_status: 'ready' } } : { id: '9' });
+  await trafego.criarCampanha(uid, { ...base, objetivo: 'visita', botao: 'saiba_mais', link: 'https://chat.whatsapp.com/x' });
+  const [campanha, conjunto] = chamadas.filter((c) => c.method === 'POST').map((c) => c.params);
+  assert.equal(campanha.objective, 'OUTCOME_TRAFFIC');
+  assert.equal(conjunto.optimization_goal, 'LINK_CLICKS');
+  assert.equal(conjunto.promoted_object, undefined);
+});

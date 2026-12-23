@@ -258,7 +258,7 @@ function update(userId, id, { texto, quando, midias, enquete, ...rest } = {}) {
   const why = net && social.check(net, (ids ? ids.split(',') : []).map((x) => media.get(userId, Number(x))), p.format, text);
   if (why) throw new Error(why);
   sql.prepare('UPDATE posts SET text = ?, send_at = ?, media_ids = ?, poll = ?, extras = ? WHERE id = ?').run(text, sendAt, ids, poll, extras, id);
-  return list(userId, { status: 'all' }).find((x) => x.id === id);
+  return get(userId, id); // a listagem tem limite e não traz os programados antigos
 }
 
 const today = (userId) => list(userId, { from: stamp(new Date()).slice(0, 10), to: stamp(new Date()).slice(0, 10) });

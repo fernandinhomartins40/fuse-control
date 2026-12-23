@@ -270,8 +270,8 @@ async function senderFor(userId, st, target) {
   for (const n of free) {
     const k = keyOf(n);
     let c = st.memberOf.get(k);
-    // Relê a cada 30 min; se o grupo não aparece, a cada 5 min (o número pode ter acabado de entrar).
-    if (!c || Date.now() - c.at > (c.ids.has(target) ? 30 : 5) * 60000) {
+    // Relê a cada 30 min, sem insistir: consulta repetida também chama a atenção do WhatsApp.
+    if (!c || Date.now() - c.at > 30 * 60000) {
       const list = await n.client.listGroups().catch(() => null);
       if (list) st.memberOf.set(k, (c = { at: Date.now(), ids: new Set(list.map((g) => g.id)) }));
     }

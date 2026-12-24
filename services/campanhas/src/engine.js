@@ -118,7 +118,7 @@ function imagePath(userId, file) {
 const states = new Map();
 function state(userId) {
   let s = states.get(userId);
-  if (!s) states.set(userId, (s = { working: false, nextAt: null, numNext: {}, fails: {}, sched: new Map(), postRetry: new Map(), memberOf: new Map(), postNext: {}, groups: null, lastForce: {}, warned: {} }));
+  if (!s) states.set(userId, (s = { working: false, nextAt: null, numNext: {}, fails: {}, sched: new Map(), postRetry: new Map(), memberOf: new Map(), postNext: {}, postSame: {}, groups: null, lastForce: {}, warned: {} }));
   return s;
 }
 // Avisa uma vez por motivo (até o motivo mudar), para o histórico não encher de repetição.
@@ -260,7 +260,7 @@ async function groupsCached(userId, st, client) {
 }
 
 // Quem envia para este destino: { slot, client } ou null. Sem número protegido, é sempre o WhatsApp 1.
-// Com proteção, um número conectado que participa do grupo, o mesmo para cada grupo; se ele cair, outro assume.
+// Com proteção, um número conectado que participa do grupo, o fixado para o grupo ou, sem fixo, um sorteado pelo id (se ele cair, outro assume).
 async function senderFor(userId, st, target) {
   const main = wa.get(userId);
   if (!numeros.isProtected(userId, main)) return { slot: '1', client: main };
@@ -277,6 +277,9 @@ async function senderFor(userId, st, target) {
     }
     if (c?.ids.has(target)) inside.push(n);
   }
+  // Grupo com número fixo espera por ele: outro assumir de repente dobraria o volume de quem ficou.
+  const fixed = numeros.fixedGroups(userId)[target];
+  if (fixed) return inside.find((n) => n.client.me === fixed) || null;
   if (!inside.length) return null;
   const sum = [...target].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 0);
   return inside[sum % inside.length];
@@ -334,7 +337,9 @@ async function runPost(userId, p, st, { manual = false } = {}) {
     st.postRetry.delete(p.id);
     st.warned.semnumero = false;
     // Ritmo de gente: o mesmo número espera um tempo sorteado antes do próximo grupo.
-    st.postNext[from.slot] = Date.now() + randInt(45, 130) * 1000;
+    // Só em grupos (modo cuidadoso): 5 a 10 min entre grupos; no mesmo grupo (questão e enquete), o intervalo curto.
+    st.postSame[from.slot] = { target, at: Date.now() + randInt(45, 130) * 1000 };
+    st.postNext[from.slot] = numeros.groupsOnly(userId) ? Date.now() + randInt(300, 600) * 1000 : st.postSame[from.slot].at;
     store.logSend(userId, { kind: 'post', contactId: contact?.id, target, status: 'sent', message: r.text });
     store.event(userId, 'ok', `${label}: enviado${manual ? ' agora (adiantado)' : ''}.`);
   } catch (err) {
@@ -572,7 +577,8 @@ async function tick(userId) {
       if (!social.isSocial(p.target)) {
         const from = await senderFor(userId, st, p.target);
         if (from?.client.state !== 'ready') { stuck ||= p; continue; }
-        if (st.postNext[from.slot] > Date.now()) continue;
+        const same = st.postSame[from.slot];
+        if ((same?.target === p.target ? same.at : st.postNext[from.slot]) > Date.now()) continue;
       }
       return await runPost(userId, p, st);
     }

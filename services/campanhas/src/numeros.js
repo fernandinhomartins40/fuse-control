@@ -17,6 +17,15 @@ const protectedPhone = (userId) => db.getSetting(userId, 'wa_protegido') || null
 // Sem saber ainda qual telefone está ali, trata como protegido.
 const isProtected = (userId, c) => { const p = protectedPhone(userId); return !!p && (!c.me || c.me === p); };
 const groupsOnly = (userId) => db.getSetting(userId, 'wa_so_grupos') === '1';
+// Número fixo de cada grupo: { id do grupo: telefone }. Guarda o telefone, não a posição.
+const fixedGroups = (userId) => JSON.parse(db.getSetting(userId, 'wa_grupo_numero') || '{}');
+function fixGroups(userId, slot, grupos) {
+  if (!grupos?.length || !grupos.every((g) => /@g\.us$/.test(g))) throw new Error('Passe os grupos pelo id ...@g.us');
+  const c = Object.hasOwn(LABEL, slot) && isOn(userId, slot) ? client(userId, slot) : null;
+  if (!c?.me) throw new Error('Escolha um WhatsApp conectado');
+  if (isProtected(userId, c)) throw new Error(`${LABEL[slot]} está protegido e não envia mensagens`);
+  db.setSetting(userId, 'wa_grupo_numero', JSON.stringify({ ...fixedGroups(userId), ...Object.fromEntries(grupos.map((g) => [g, c.me])) }));
+}
 // Última barreira, chamada pelo próprio WhatsApp antes de qualquer envio. Devolve o motivo ou null.
 function blockedReason(c, { person = false } = {}) {
   const userId = ownerOf(c.key);
@@ -65,4 +74,4 @@ async function act(userId, slot, acao) {
   throw new Error('Ação inválida');
 }
 
-module.exports = { EXTRAS, LABEL, SLOTS, key, ownerOf, isOn, checkerSends, client, active, senders, ready, isProtected, groupsOnly, blockedReason, act };
+module.exports = { EXTRAS, LABEL, SLOTS, key, ownerOf, isOn, checkerSends, client, active, senders, ready, isProtected, groupsOnly, fixedGroups, fixGroups, blockedReason, act };

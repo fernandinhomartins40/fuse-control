@@ -72,11 +72,41 @@ test('número protegido não envia: o grupo sai por outro que participa, e pesso
   // ciclo automático: o que não tem número não prende os outros da fila
   estado[v] = 'ready';
   db.raw.prepare("UPDATE posts SET send_at = strftime('%Y-%m-%d %H:%M', 'now', 'localtime') WHERE batch = 'L' AND status = 'pending'").run();
-  engine.state(user.id).postNext = {};
+  Object.assign(engine.state(user.id), { postNext: {}, postSame: {} });
   await engine.tick(user.id);
   assert.deepEqual(usados[2], [v, '1@g.us']);
   await engine.tick(user.id);
   assert.equal(usados.length, 3);
+
+  // número fixo: o grupo sai só por ele e espera se ele cair; o protegido não pode ser fixado
+  estado[`${user.id}-4`] = 'ready';
+  grupos[v] = grupos[`${user.id}-4`] = ['5@g.us', '6@g.us'];
+  const st = engine.state(user.id);
+  st.memberOf.clear();
+  await assert.rejects(mcp.callTool(user, 'gerenciar_whatsapps', { whatsapp: '1', acao: 'fixar_grupos', grupos: ['5@g.us'] }), /protegido/);
+  for (const [w, k] of [['v', v], ['4', `${user.id}-4`]]) {
+    await mcp.callTool(user, 'gerenciar_whatsapps', { whatsapp: w, acao: 'fixar_grupos', grupos: ['5@g.us', '6@g.us'] });
+    assert.equal((await engine.pickSender(user.id, '5@g.us')).client.key, k);
+  }
+  estado[`${user.id}-4`] = 'stopped';
+  assert.equal(await engine.pickSender(user.id, '5@g.us'), null);
+  estado[`${user.id}-4`] = 'ready';
+
+  // pausa: a enquete do mesmo grupo sai logo; o grupo seguinte espera de 5 a 10 minutos
+  db.setSetting(user.id, 'wa_so_grupos', '1');
+  db.raw.prepare("UPDATE posts SET status = 'canceled' WHERE status = 'pending'").run();
+  await mcp.callTool(user, 'agendar_lote', { lote: 'P', envios: ['5', '6', '5'].map((n, i) => ({ grupo: `${n}@g.us`, quando: `2099-01-0${i + 1} 08:00`, texto: 'a' })) });
+  db.raw.prepare("UPDATE posts SET send_at = strftime('%Y-%m-%d %H:%M', 'now', 'localtime') WHERE batch = 'P'").run();
+  st.postNext = {}; st.postSame = {};
+  usados.length = 0;
+  await engine.tick(user.id);
+  const falta = st.postNext['4'] - Date.now();
+  assert.ok(falta > 290000 && falta <= 600000);
+  st.postSame['4'].at = 0;
+  await engine.tick(user.id);
+  await engine.tick(user.id);
+  assert.deepEqual(usados.map((u) => u[1]), ['5@g.us', '5@g.us']);
+  db.setSetting(user.id, 'wa_so_grupos', '0');
   wa.get = antigo;
 });
 

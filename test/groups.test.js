@@ -15,9 +15,9 @@ const apps = [
   { id: 'cli', name: 'Cliente Um', repo: 'cli', tipo: 'cliente', vps: 'B', domains: ['cli.com.br'], containers: ['cli-'] },
 ];
 
-test('catálogo: 8 clientes; agência e o resto em startups; nenhum tipo a confirmar', () => {
+test('catálogo: 9 clientes; agência e o resto em startups; nenhum tipo a confirmar', () => {
   assert.deepStrictEqual(inGroup(catalog, 'clientes').map((a) => a.id).sort(),
-    ['advocaciapitanga', 'dramarcela', 'ferraco', 'fusehotel', 'm2centerauto', 'makucho', 'rebequi', 'voxcelular']);
+    ['advocaciapitanga', 'dramarcela', 'dubena', 'ferraco', 'fusehotel', 'm2centerauto', 'makucho', 'rebequi', 'voxcelular']);
   assert.strictEqual(groupOf(catalog.find((a) => a.id === 'fuseagencia')), 'startups');
   assert.ok(catalog.every((a) => ['startup', 'cliente', 'agência'].includes(a.tipo)));
 });

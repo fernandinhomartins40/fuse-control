@@ -64,6 +64,17 @@ test('conector + middleware: contrato de ponta a ponta', async (t) => {
   process.env.FUSE_KEY_FAKE = KEY;
 });
 
+test('erro com código: mostra a frase para ler, não o código', async (t) => {
+  const real = global.fetch;
+  t.after(() => { global.fetch = real; });
+  process.env.FUSE_KEY_FAKE = KEY;
+  const why = async (body) => { global.fetch = async () => new Response(JSON.stringify(body), { status: 400 }); return connector.call({ id: 'fake', connector: 'http://x' }, 'GET', '/x').catch((e) => e.message); };
+  assert.match(await why({ error: 'plan_limit', userMessage: 'Limite atingido.' }), /Limite atingido/);
+  assert.match(await why({ error: 'validation_error', message: 'Requisicao invalida', userMessage: 'CNPJ inválido.' }), /CNPJ inválido/);
+  assert.match(await why({ error: 'sem_frase' }), /sem_frase/);
+  assert.match(await why({ error: 'Nome em uso', message: 'x' }), /Nome em uso/);
+});
+
 test('middleware recusa timestamp velho e assinatura adulterada', async (t) => {
   const srv = await fakeApp();
   t.after(() => srv.close());

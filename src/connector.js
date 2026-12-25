@@ -36,7 +36,10 @@ async function call(app, method, path, body, timeout = 15_000, { raw = false, ac
   const data = await res.json().catch(() => ({}));
   // Alguns apps mandam o motivo em message/details (ex.: erro de validação do VeloMail).
   const text = (v) => (typeof v === 'string' ? v : Array.isArray(v) ? v.map(text).filter(Boolean).join('; ') : v && typeof v === 'object' ? (v.fieldErrors ? [text(v.formErrors), ...Object.entries(v.fieldErrors).map(([k, m]) => `${k}: ${text(m)}`)].filter(Boolean).join('; ') : text(v.message ?? v.mensagem ?? v.error)) : '');
-  const title = text(data.error || data.erro);
+  // Outros mandam um código em "error" (ex.: "plan_limit") e a frase para ler em message/userMessage (MercadoFlow).
+  const code = text(data.error || data.erro);
+  const phrase = /^[a-z]+(_[a-z]+)*$/.test(code) && (code === 'validation_error' ? text(data.userMessage) || text(data.message) : text(data.message) || text(data.userMessage));
+  const title = phrase || code;
   const why = text(data.details || data.error?.details) || ((!title || /^(Error|Validation Error|Bad Request|Not Found|Forbidden|Conflict|Unauthorized|Unprocessable Entity|Internal Server Error)$/.test(title)) && text(data.message || data.mensagem)) || title;
   if (!res.ok) throw fail(why || `HTTP ${res.status}`, res.status);
   return data;

@@ -5,7 +5,7 @@
   { "id": "kondify", "name": "Kondify", "repo": "Kondify", "tipo": "startup", "vps": "A", "domains": ["kondify.com.br"], "containers": ["kondify-"], "connector": "https://www.kondify.com.br/api" },
   { "id": "bipae", "name": "Bipae", "repo": "bipae", "tipo": "startup", "vps": "A", "domains": ["bipae.com.br"], "containers": ["bipae-"], "connector": "https://www.bipae.com.br/v1" },
   { "id": "rebania", "name": "Rebania", "repo": "Rebania", "tipo": "startup", "vps": "A", "domains": ["rebania.com.br"], "containers": ["rebania-"], "connector": "https://www.rebania.com.br/v1" },
-  { "id": "mercadoflow", "name": "MercadoFlow", "repo": "mercadoflow2", "tipo": "startup", "vps": "A", "domains": ["mercadoflow.com", "app.pdv2cloud.com"], "containers": ["mercadoflow-"] },
+  { "id": "mercadoflow", "name": "MercadoFlow", "repo": "mercadoflow2", "tipo": "startup", "vps": "A", "domains": ["mercadoflow.com", "app.pdv2cloud.com"], "containers": ["mercadoflow-"], "connector": "https://mercadoflow.com/api" },
   { "id": "metalgest", "name": "MetalGest", "repo": "metalgest", "tipo": "startup", "vps": "A", "domains": ["metalgest.com.br"], "containers": ["metalgest-"], "connector": "https://metalgest.com.br/api" },
   { "id": "tagflow", "name": "TagFlow", "repo": "tagflow", "tipo": "startup", "vps": "A", "domains": ["tagflow.shop"], "containers": ["tagflow-"], "connector": "https://tagflow.shop/api" },
   { "id": "palmitaldigital", "name": "Palmital Digital", "repo": "Palmitaldigital", "tipo": "startup", "vps": "A", "domains": ["palmitaldigital.com.br"], "containers": ["palmital-"], "connector": "https://www.palmitaldigital.com.br/api/v1" },

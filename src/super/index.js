@@ -95,7 +95,7 @@ module.exports = (app, ctx, list = defs()) => {
       const label = over.rotulo || a.rotulo;
       const fields = (a.campos || []).map((f) => campos.draw(f, values, data)).join('');
       const code = a.sensivel && !isConfirmed(req) ? '<label>Código do autenticador<input name="_codigo" inputmode="numeric" pattern="\\d{6}" maxlength="6" autocomplete="one-time-code" required></label>' : '';
-      const hidden = `<input type="hidden" name="_p" value="${esc(JSON.stringify(params))}"><input type="hidden" name="_volta" value="${esc(req.originalUrl)}">`;
+      const hidden = `<input type="hidden" name="_p" value="${esc(JSON.stringify(params))}"><input type="hidden" name="_volta" value="${esc(req.method === 'POST' ? req.body._volta : req.originalUrl)}">`;
       const warn = a.aviso ? `<p class="wide muted">${esc(a.aviso)}</p>` : '';
       const cls = a.perigo ? 'danger' : a.sensivel || fields ? '' : 'ghost';
       const file = (a.campos || []).some((x) => x[2] === 'arquivo') ? ' enctype="multipart/form-data"' : '';
@@ -110,6 +110,8 @@ module.exports = (app, ctx, list = defs()) => {
       return {
         ...ui, req, q: req.query, id: req.params.a, sub: req.params.b, url,
         get,
+        // Resposta que não é JSON (ex.: HTML de um modelo de e-mail), como texto.
+        bruto: async (call, params, query) => (await send(call, params, { query, raw: true })).body.toString('utf8'),
         // Parte da tela que pode falhar sem derrubar o resto.
         tentar: async (call, params, query) => { try { return await get(call, params, query); } catch (e) { if (e.status === undefined) throw e; return null; } },
         acao: actionForm(req),
@@ -148,7 +150,8 @@ module.exports = (app, ctx, list = defs()) => {
       if (!a) return res.status(404).send('Arquivo não encontrado');
       try {
         const used = new Set([...a.chamada.matchAll(/:(\w+)/g)].map((m) => m[1]));
-        const f = await send(a.chamada, req.query, { raw: true, timeout: 120_000, body: a.corpo?.(req.query), query: a.corpo ? undefined : Object.fromEntries(Object.entries(req.query).filter(([k]) => !used.has(k))) });
+        const r = await send(a.chamada, req.query, { raw: !a.ler, timeout: 120_000, body: a.corpo?.(req.query), query: a.corpo ? undefined : Object.fromEntries(Object.entries(req.query).filter(([k]) => !used.has(k))) });
+        const f = a.ler ? a.ler(r) : r; // app que manda o arquivo dentro do JSON
         audit({ action: `${def.id}.baixar.${req.params.nome}`, appId: def.id, target: Object.values(req.query).join(' ') || null });
         // Sempre como download: um arquivo do app nunca abre como página no domínio do painel.
         const name = (f.name || a.nome || 'arquivo').replace(/[^\w.\- ]/g, '_');
@@ -177,7 +180,7 @@ module.exports = (app, ctx, list = defs()) => {
         const empty = !a.campos?.length && !a.corpo;
         const r = await send(a.chamada, params, inQuery ? { query: body, timeout: a.tempo } : { body: empty && (method === 'DELETE' || a.semCorpo) ? undefined : body, timeout: a.tempo });
         audit({ action: `${def.id}.${req.params.nome}`, appId: def.id, target: Object.values(params).join(' ') || null, reason: body?.reason || body?.motivo || null });
-        const extra = a.mostrar?.(r, ui);
+        const extra = a.mostrar?.(r, ui, { corpo: body, acao: actionForm(req) });
         flash.set(def.id, { text: a.feito || 'Pronto, salvo.', extra });
         if (a.depois) { const [p, q] = [a.depois(r, params)].flat(); dest = url(p, q); }
       } catch (e) {

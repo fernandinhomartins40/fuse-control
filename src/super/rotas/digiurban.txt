@@ -1,0 +1,87 @@
+GET /platform/overview
+GET /platform/modules
+GET /platform/platform-info
+GET /platform/tenants
+POST /platform/tenants
+GET /platform/tenants/:id
+PATCH /platform/tenants/:id
+POST /platform/tenants/:id/service-catalog
+POST /platform/tenants/:id/logo
+POST /platform/tenants/:id/admins
+GET /platform/tenants/:id/users
+POST /platform/tenants/:id/users/:userId/reset-password
+PATCH /platform/tenants/:id/users/:userId
+GET /platform/tenants/:id/invoices
+POST /platform/tenants/:id/invoices
+GET /platform/invoices
+PATCH /platform/invoices/:id
+GET /platform/plans
+POST /platform/plans
+PUT /platform/plans/:id
+DELETE /platform/plans/:id
+GET /platform/leads
+PATCH /platform/leads/:id
+GET /platform/team
+POST /platform/team
+PATCH /platform/team/:id
+POST /platform/team/:id/reset-password
+GET /platform/system/metrics
+POST /platform/system/backup
+GET /platform/system/backups
+GET /platform/system/backup/:fileName
+DELETE /platform/system/backup/:fileName
+GET /platform/schema
+GET /platform/ai/providers
+PUT /platform/ai/providers/:provider
+POST /platform/ai/providers/:provider/test
+GET /platform/ai/internal-token
+POST /platform/ai/internal-token/rotate
+GET /platform/ai/models
+PUT /platform/ai/models
+GET /platform/ai/billing
+PUT /platform/ai/billing
+PUT /platform/ai/packages
+GET /platform/ai/report
+POST /platform/ai/wallets/:tenantId/grant
+POST /platform/ai/playground
+GET /platform/privacy/retention
+PUT /platform/privacy/retention
+POST /platform/privacy/retention/run
+POST /platform/privacy/retention/face/run
+GET /platform/privacy/face-settings
+PUT /platform/privacy/face-settings
+GET /platform/privacy/doc-scanner
+PUT /platform/privacy/doc-scanner
+GET /platform/mail
+PUT /platform/mail
+POST /platform/mail/webhook-secret
+POST /platform/mail/test
+GET /platform/maps
+PUT /platform/maps
+POST /platform/maps/test
+GET /platform/native-apps
+PUT /platform/native-apps
+POST /platform/native-apps/test
+GET /super-admin/system/health
+GET /super-admin/audit
+GET /super-admin/audit/stats
+POST /super-admin/audit/export
+GET /super-admin/system-logs
+GET /super-admin/system-logs/stats
+GET /super-admin/system-logs/:fileName
+GET /super-admin/system-logs/:fileName/download
+GET /email-templates
+GET /email-templates/:id
+POST /email-templates
+PUT /email-templates/:id
+DELETE /email-templates/:id
+POST /email-templates/:id/test
+POST /email-templates/:id/duplicate
+POST /platform/auth/login # sessão própria do console
+POST /platform/auth/logout # sessão própria do console
+GET /platform/auth/me # sessão própria do console
+POST /platform/me/password # senha própria de cada pessoa
+POST /platform/system/backup/:fileName/restore # desativado no app (410)
+GET /super-admin/system-logs/:fileName/stream # acompanhar ao vivo: no painel, atualizar a página
+# PENDENTE, fora das rotas: Assistência remota (ver a tela do servidor ao vivo) usa conexão direta do navegador, não o conector.
+# As demais rotas de /super-admin (municipio, settings, users, departments, stats) são do administrador de uma prefeitura, não do console.

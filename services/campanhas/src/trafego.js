@@ -46,21 +46,22 @@ function config(userId) {
   return sql.prepare('SELECT pixel_id, teto_diario FROM vendas_config WHERE user_id = ?').get(userId) || { pixel_id: null, teto_diario: 50 };
 }
 const normOrigem = (o) => String(o || '').trim().toLowerCase().slice(0, 60);
-/** O pixel do produto (origem); sem um próprio, o pixel geral. */
+/** O pixel do produto (origem); sem um próprio, o geral. Produto marcado como "nenhum" (guardado vazio) nunca usa o geral. */
 function pixelDe(userId, origem) {
   const proprio = sql.prepare('SELECT pixel_id FROM vendas_pixels WHERE user_id = ? AND origem = ?').get(userId, normOrigem(origem));
-  return proprio?.pixel_id || config(userId).pixel_id;
+  return proprio ? proprio.pixel_id || null : config(userId).pixel_id;
 }
 /** Produto pelo site do link: https://www.apostilacerta.com/x -> "apostilacerta". */
 const origemDoLink = (link) => { try { return new URL(link).hostname.toLowerCase().replace(/^www\./, '').split('.')[0]; } catch { return ''; } };
 function configurar(userId, { pixel_id, teto_diario, origem } = {}) {
   const c = config(userId);
-  if (pixel_id !== undefined && pixel_id !== null && !/^\d+$/.test(String(pixel_id))) throw new Error('pixel_id: só números (veja pixels_anuncio)');
+  const nenhum = !!normOrigem(origem) && pixel_id === 'nenhum';
+  if (!nenhum && pixel_id !== undefined && pixel_id !== null && !/^\d+$/.test(String(pixel_id))) throw new Error('pixel_id: só números (veja pixels_anuncio)');
   // Com origem, o pixel vale só para aquele produto; o geral não muda.
   if (normOrigem(origem)) {
     if (pixel_id === undefined) throw new Error('Informe o pixel_id do produto');
     if (teto_diario !== undefined) throw new Error('O teto diário é geral: mude sem informar a origem');
-    if (pixel_id) sql.prepare('INSERT INTO vendas_pixels (user_id, origem, pixel_id) VALUES (?, ?, ?) ON CONFLICT(user_id, origem) DO UPDATE SET pixel_id = excluded.pixel_id').run(userId, normOrigem(origem), String(pixel_id));
+    if (pixel_id) sql.prepare('INSERT INTO vendas_pixels (user_id, origem, pixel_id) VALUES (?, ?, ?) ON CONFLICT(user_id, origem) DO UPDATE SET pixel_id = excluded.pixel_id').run(userId, normOrigem(origem), nenhum ? '' : String(pixel_id));
     else sql.prepare('DELETE FROM vendas_pixels WHERE user_id = ? AND origem = ?').run(userId, normOrigem(origem));
     return { origem: normOrigem(origem), pixel_id: pixelDe(userId, origem) };
   }

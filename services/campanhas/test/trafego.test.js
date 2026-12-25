@@ -81,6 +81,13 @@ test('cada produto usa o seu pixel, nos eventos e nas campanhas', async () => {
   };
   assert.equal(await pixelDaCampanha('https://apostilacerta.com/cadastro'), '888');
   assert.equal(await pixelDaCampanha('https://www.fuseaprova.com.br/'), '777');
+  // Produto à espera do pixel: guarda o evento e nunca usa o pixel da outra marca.
+  assert.deepEqual(trafego.configurar(uid, { origem: 'apostilacerta', pixel_id: 'nenhum' }), { origem: 'apostilacerta', pixel_id: null });
+  chamadas = [];
+  assert.match((await trafego.registrarEvento(uid, { evento: 'cadastro', event_id: 'a2', origem: 'apostilacerta' })).meta, /sem pixel/);
+  await assert.rejects(pixelDaCampanha('https://apostilacerta.com/'), /Configure o pixel/);
+  assert.equal(chamadas.length, 0);
+  assert.throws(() => trafego.configurar(uid, { pixel_id: 'nenhum' }), /só números/);
   assert.throws(() => trafego.configurar(uid, { origem: 'apostilacerta' }), /pixel_id/);
   assert.throws(() => trafego.configurar(uid, { origem: 'apostilacerta', pixel_id: '888', teto_diario: 90 }), /teto/);
 });

@@ -35,6 +35,7 @@ beforeEach(() => {
   resposta = () => ({ id: String(500 + chamadas.length) });
   db.raw.prepare('DELETE FROM vendas_eventos').run();
   db.raw.prepare('DELETE FROM vendas_config').run();
+  db.raw.prepare('DELETE FROM vendas_pixels').run();
 });
 
 test('evento sem pixel fica guardado e não vai à Meta', async () => {
@@ -63,6 +64,25 @@ test('compra vai à Meta com dados criptografados, uma vez só, e herda a campan
   assert.equal(res.receita, 197);
   assert.equal(res.por_campanha[0].campanha, '500');
   assert.equal(res.por_campanha[0].custo_por_compra, 40);
+});
+
+test('cada produto usa o seu pixel, nos eventos e nas campanhas', async () => {
+  trafego.configurar(uid, { pixel_id: '777' });
+  assert.deepEqual(trafego.configurar(uid, { origem: 'apostilacerta', pixel_id: '888' }), { origem: 'apostilacerta', pixel_id: '888' });
+  assert.equal(trafego.config(uid).pixel_id, '777');
+  await trafego.registrarEvento(uid, { evento: 'cadastro', event_id: 'a1', origem: 'apostilacerta', cliente_id: 'u9' });
+  assert.equal(chamadas.at(-1).p, '/888/events');
+  await trafego.registrarEvento(uid, { evento: 'cadastro', event_id: 'f1', origem: 'fuseaprova', cliente_id: 'u9' });
+  assert.equal(chamadas.at(-1).p, '/777/events');
+  const pixelDaCampanha = async (link) => {
+    chamadas = [];
+    await trafego.criarCampanha(uid, { ...base, link, midia: null, post_instagram: '18000111' });
+    return JSON.parse(chamadas.find((c) => c.p === '/act_9/adsets').params.promoted_object).pixel_id;
+  };
+  assert.equal(await pixelDaCampanha('https://apostilacerta.com/cadastro'), '888');
+  assert.equal(await pixelDaCampanha('https://www.fuseaprova.com.br/'), '777');
+  assert.throws(() => trafego.configurar(uid, { origem: 'apostilacerta' }), /pixel_id/);
+  assert.throws(() => trafego.configurar(uid, { origem: 'apostilacerta', pixel_id: '888', teto_diario: 90 }), /teto/);
 });
 
 test('evento inválido é recusado', async () => {

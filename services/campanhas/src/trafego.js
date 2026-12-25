@@ -12,6 +12,13 @@ sql.exec(`
     pixel_id    TEXT,
     teto_diario REAL NOT NULL DEFAULT 50
   );
+  -- Produto com pixel próprio (duas marcas nunca dividem o mesmo): os outros usam o pixel de vendas_config.
+  CREATE TABLE IF NOT EXISTS vendas_pixels (
+    user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    origem   TEXT NOT NULL,
+    pixel_id TEXT NOT NULL,
+    PRIMARY KEY (user_id, origem)
+  );
   CREATE TABLE IF NOT EXISTS vendas_eventos (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -38,9 +45,25 @@ const g = (path, { params = {}, ...o } = {}) =>
 function config(userId) {
   return sql.prepare('SELECT pixel_id, teto_diario FROM vendas_config WHERE user_id = ?').get(userId) || { pixel_id: null, teto_diario: 50 };
 }
-function configurar(userId, { pixel_id, teto_diario } = {}) {
+const normOrigem = (o) => String(o || '').trim().toLowerCase().slice(0, 60);
+/** O pixel do produto (origem); sem um próprio, o pixel geral. */
+function pixelDe(userId, origem) {
+  const proprio = sql.prepare('SELECT pixel_id FROM vendas_pixels WHERE user_id = ? AND origem = ?').get(userId, normOrigem(origem));
+  return proprio?.pixel_id || config(userId).pixel_id;
+}
+/** Produto pelo site do link: https://www.apostilacerta.com/x -> "apostilacerta". */
+const origemDoLink = (link) => { try { return new URL(link).hostname.toLowerCase().replace(/^www\./, '').split('.')[0]; } catch { return ''; } };
+function configurar(userId, { pixel_id, teto_diario, origem } = {}) {
   const c = config(userId);
   if (pixel_id !== undefined && pixel_id !== null && !/^\d+$/.test(String(pixel_id))) throw new Error('pixel_id: só números (veja pixels_anuncio)');
+  // Com origem, o pixel vale só para aquele produto; o geral não muda.
+  if (normOrigem(origem)) {
+    if (pixel_id === undefined) throw new Error('Informe o pixel_id do produto');
+    if (teto_diario !== undefined) throw new Error('O teto diário é geral: mude sem informar a origem');
+    if (pixel_id) sql.prepare('INSERT INTO vendas_pixels (user_id, origem, pixel_id) VALUES (?, ?, ?) ON CONFLICT(user_id, origem) DO UPDATE SET pixel_id = excluded.pixel_id').run(userId, normOrigem(origem), String(pixel_id));
+    else sql.prepare('DELETE FROM vendas_pixels WHERE user_id = ? AND origem = ?').run(userId, normOrigem(origem));
+    return { origem: normOrigem(origem), pixel_id: pixelDe(userId, origem) };
+  }
   const teto = teto_diario === undefined ? c.teto_diario : Number(teto_diario);
   if (!(teto >= 1)) throw new Error('teto_diario inválido');
   const pixel = pixel_id === undefined ? c.pixel_id : pixel_id ? String(pixel_id) : null;
@@ -57,7 +80,8 @@ async function pixels(userId, { conta_anuncio } = {}) {
   const act = await insights.findAdAccount(userId, conta_anuncio);
   const r = await g(`/${act.id}/adspixels`, { token: act.token, params: { fields: 'id,name,last_fired_time,creation_time,is_unavailable', limit: 50 } });
   const em_uso = config(userId).pixel_id;
-  return (r.data || []).map((p) => ({ id: p.id, nome: p.name, ultimo_evento: p.last_fired_time || null, criado: p.creation_time, em_uso: p.id === em_uso }));
+  const produtos = sql.prepare('SELECT origem, pixel_id FROM vendas_pixels WHERE user_id = ?').all(userId);
+  return (r.data || []).map((p) => ({ id: p.id, nome: p.name, ultimo_evento: p.last_fired_time || null, criado: p.creation_time, em_uso: p.id === em_uso, produtos: produtos.filter((x) => x.pixel_id === p.id).map((x) => x.origem) }));
 }
 async function criarPixel(userId, { conta_anuncio, nome }) {
   const act = await insights.findAdAccount(userId, conta_anuncio);
@@ -106,7 +130,7 @@ async function registrarEvento(userId, e = {}) {
     .run(userId, origem, evento, eventId, cliente, valor, valor == null ? null : String(e.moeda || 'BRL'), campanha);
   if (!ins.changes) return { ok: true, repetido: true };
 
-  const { pixel_id } = config(userId);
+  const pixel_id = pixelDe(userId, origem);
   if (!pixel_id) {
     sql.prepare('UPDATE vendas_eventos SET meta_erro = ? WHERE id = ?').run('sem pixel configurado', ins.lastInsertRowid);
     return { ok: true, meta: 'sem pixel configurado (configurar_vendas)' };
@@ -157,7 +181,7 @@ async function resumo(userId, { dias = 30, origem, conta_anuncio } = {}) {
     const m = gastos[c.campanha];
     return { ...c, nome: m?.nome, gasto: m?.gasto, custo_por_cadastro: m && c.cadastros ? Math.round((m.gasto / c.cadastros) * 100) / 100 : undefined, custo_por_compra: m && c.compras ? Math.round((m.gasto / c.compras) * 100) / 100 : undefined };
   });
-  return { dias: n, ...tot, pixel: config(userId).pixel_id, ultimo_erro_meta: ultimoErro || undefined, por_campanha: campanhas, por_dia: porDia };
+  return { dias: n, ...tot, pixel: pixelDe(userId, origem), ultimo_erro_meta: ultimoErro || undefined, por_campanha: campanhas, por_dia: porDia };
 }
 
 /* ---------- Campanhas ---------- */
@@ -195,7 +219,7 @@ async function criarCampanha(userId, a = {}) {
   const orcamento = Number(a.orcamento_diario);
   if (!(orcamento >= 1)) throw new Error('orcamento_diario obrigatório (ex.: 30 = R$ 30/dia)');
   confereTeto(userId, orcamento);
-  const { pixel_id } = config(userId);
+  const pixel_id = pixelDe(userId, a.origem || origemDoLink(a.link));
   if (!pixel_id && OBJETIVO[objetivo].evento) throw new Error('Configure o pixel primeiro (pixels_anuncio -> configurar_vendas)');
   if (!String(a.nome || '').trim()) throw new Error('Informe o nome da campanha');
   if (!/^https:\/\//.test(String(a.link || ''))) throw new Error('link: endereço https da página de destino');
@@ -251,7 +275,7 @@ async function criarCampanha(userId, a = {}) {
     return {
       situacao: 'PAUSADA: nada foi gasto. Mostre o resumo ao dono e só ative (ativar_campanha_anuncio) depois do ok dele.',
       campanha_id: campanha.id, conjunto_id: conjunto.id, anuncio_id: anuncio.id,
-      objetivo, orcamento_diario: orcamento, cidades: a.cidades, pagina: pagina.name, instagram: instagram ? '@' + instagram.username : null, link: a.link,
+      objetivo, pixel_id: OBJETIVO[objetivo].evento ? pixel_id : undefined, orcamento_diario: orcamento, cidades: a.cidades, pagina: pagina.name, instagram: instagram ? '@' + instagram.username : null, link: a.link,
       gerenciador: `https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=${act.id.replace('act_', '')}&selected_campaign_ids=${campanha.id}`,
     };
   } catch (err) {
@@ -281,4 +305,4 @@ async function statusCampanha(userId, { id, status = 'ACTIVE', ate }) {
   });
 }
 
-module.exports = { config, configurar, confereTeto, pixels, criarPixel, registrarEvento, resumo, buscarCidade, criarCampanha, statusCampanha, normFone };
+module.exports = { config, configurar, pixelDe, confereTeto, pixels, criarPixel, registrarEvento, resumo, buscarCidade, criarCampanha, statusCampanha, normFone };

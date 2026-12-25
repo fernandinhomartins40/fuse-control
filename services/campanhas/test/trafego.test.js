@@ -85,6 +85,26 @@ test('cada produto usa o seu pixel, nos eventos e nas campanhas', async () => {
   assert.throws(() => trafego.configurar(uid, { origem: 'apostilacerta', pixel_id: '888', teto_diario: 90 }), /teto/);
 });
 
+test('segundo pixel nasce no portfólio e é compartilhado com a conta; repetir não duplica', async () => {
+  let existentes = [];
+  resposta = (p, method) => {
+    if (p === '/act_9/adspixels') return new Error('(#6200) A pixel already exists for this account');
+    if (p === '/act_9') return { business: { id: '70' } };
+    if (p === '/me') return { id: '80' };
+    if (p === '/70/adspixels') return method === 'POST' ? { id: '888' } : { data: existentes };
+    return { success: true };
+  };
+  assert.deepEqual(await trafego.criarPixel(uid, { nome: 'Apostila' }), { id: '888', nome: 'Apostila' });
+  assert.deepEqual(chamadas.find((c) => c.p === '/888/shared_accounts').params, { account_id: '9', business: '70' });
+  assert.equal(chamadas.find((c) => c.p === '/888/assigned_users').params.user, '80');
+  existentes = [{ id: '888', name: 'Apostila' }];
+  chamadas = [];
+  assert.equal((await trafego.criarPixel(uid, { nome: 'Apostila' })).id, '888');
+  assert.ok(!chamadas.some((c) => c.p === '/70/adspixels' && c.method === 'POST'));
+  resposta = () => new Error('(#200) sem permissão');
+  await assert.rejects(trafego.criarPixel(uid, { nome: 'X' }), /#200/);
+});
+
 test('evento inválido é recusado', async () => {
   await assert.rejects(trafego.registrarEvento(uid, { evento: 'visita', event_id: 'x' }), /cadastro ou compra/);
   await assert.rejects(trafego.registrarEvento(uid, { evento: 'compra', event_id: 'x' }), /valor/);

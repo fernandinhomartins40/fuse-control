@@ -86,8 +86,34 @@ async function pixels(userId, { conta_anuncio } = {}) {
 async function criarPixel(userId, { conta_anuncio, nome }) {
   const act = await insights.findAdAccount(userId, conta_anuncio);
   if (!String(nome || '').trim()) throw new Error('Informe o nome do pixel');
-  const r = await g(`/${act.id}/adspixels`, { method: 'POST', token: act.token, params: { name: String(nome).trim().slice(0, 100) } });
-  return { id: r.id, nome };
+  const name = String(nome).trim().slice(0, 100);
+  try {
+    const r = await g(`/${act.id}/adspixels`, { method: 'POST', token: act.token, params: { name } });
+    return { id: r.id, nome: name };
+  } catch (err) {
+    if (!/#6200\b/.test(err.message)) throw err;
+  }
+  return pixelNoNegocio(act, name);
+}
+
+/**
+ * A conta de anúncio só cria um pixel (erro 6200). Os outros nascem no portfólio dono da conta e são compartilhados com ela.
+ * Pode repetir: o pixel de mesmo nome é reaproveitado, então uma falha no meio não deixa duplicado.
+ */
+async function pixelNoNegocio(act, name) {
+  const { token } = act;
+  const negocio = (await g(`/${act.id}`, { token, params: { fields: 'business' } })).business?.id;
+  if (!negocio) throw new Error('a conta de anúncio não está num portfólio da Meta: não dá para criar outro pixel');
+  const lista = await g(`/${negocio}/adspixels`, { token, params: { fields: 'id,name', limit: 100 } });
+  const id = (lista.data || []).find((p) => p.name === name)?.id
+    || (await g(`/${negocio}/adspixels`, { method: 'POST', token, params: { name } })).id;
+  const etapa = async (oQue, fn) => { try { await fn(); } catch (err) { throw new Error(`o pixel ${id} existe no portfólio, mas não deu para ${oQue}: ${err.message}`); } };
+  await etapa('dar acesso ao usuário do painel', async () => {
+    const eu = await g('/me', { token, params: { fields: 'id' } });
+    await g(`/${id}/assigned_users`, { method: 'POST', token, params: { user: eu.id, business: negocio, tasks: ['ADVERTISE', 'ANALYZE', 'EDIT'] } });
+  });
+  await etapa('compartilhar com a conta de anúncio', () => g(`/${id}/shared_accounts`, { method: 'POST', token, params: { account_id: act.id.replace('act_', ''), business: negocio } }));
+  return { id, nome: name };
 }
 
 /* ---------- Eventos de venda ---------- */

@@ -8,7 +8,8 @@ const keyOf = (app) => process.env[keyEnv(app)] || '';
 const sign = (key, ts, method, pathWithQuery, rawBody) =>
   crypto.createHmac('sha256', key).update(`${ts}\n${method}\n${pathWithQuery}\n${rawBody}`).digest('hex');
 
-async function call(app, method, path, body, timeout = 15_000) {
+// raw: devolve o arquivo como veio (CSV, PDF...); actor: quem está agindo no painel, para a auditoria do app.
+async function call(app, method, path, body, timeout = 15_000, { raw = false, actor = '' } = {}) {
   const key = keyOf(app);
   const fail = (msg, status) => Object.assign(new Error(msg), { status, appId: app.id });
   if (!app.connector || !key) throw fail('app sem conector configurado', 0);
@@ -23,6 +24,7 @@ async function call(app, method, path, body, timeout = 15_000) {
         'X-Fuse-Timestamp': ts,
         'X-Fuse-Signature': sign(key, ts, method, pathWithQuery, rawBody),
         ...(rawBody ? { 'Content-Type': 'application/json' } : {}),
+        ...(actor ? { 'X-Fuse-Actor': actor } : {}),
       },
       body: rawBody || undefined,
       signal: AbortSignal.timeout(timeout),
@@ -30,9 +32,12 @@ async function call(app, method, path, body, timeout = 15_000) {
   } catch (e) {
     throw fail(`sem resposta (${e.cause?.code || e.name})`, 0);
   }
+  if (raw && res.ok) return { type: res.headers.get('content-type') || 'application/octet-stream', name: /filename\*?=(?:UTF-8'')?"?([^";]+)/i.exec(res.headers.get('content-disposition') || '')?.[1] || '', body: Buffer.from(await res.arrayBuffer()) };
   const data = await res.json().catch(() => ({}));
   // Alguns apps mandam o motivo em message/details (ex.: erro de validação do VeloMail).
-  const why = data.details?.map?.((d) => d.message).join('; ') || (/^(Error|Validation Error)$/.test(data.error) && data.message) || data.error;
+  const text = (v) => (typeof v === 'string' ? v : Array.isArray(v) ? v.map(text).filter(Boolean).join('; ') : v && typeof v === 'object' ? (v.fieldErrors ? [text(v.formErrors), ...Object.entries(v.fieldErrors).map(([k, m]) => `${k}: ${text(m)}`)].filter(Boolean).join('; ') : text(v.message ?? v.mensagem ?? v.error)) : '');
+  const title = text(data.error || data.erro);
+  const why = text(data.details || data.error?.details) || ((!title || /^(Error|Validation Error|Bad Request|Not Found|Forbidden|Conflict|Unauthorized|Unprocessable Entity|Internal Server Error)$/.test(title)) && text(data.message || data.mensagem)) || title;
   if (!res.ok) throw fail(why || `HTTP ${res.status}`, res.status);
   return data;
 }

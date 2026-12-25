@@ -1,0 +1,14 @@
+GET /admin/stats
+GET /admin/restaurants
+POST /admin/restaurants
+PATCH /admin/restaurants/:id
+POST /admin/test-email
+GET /admin/tag-batches
+POST /admin/tag-batches
+GET /admin/tag-batches/:batch/csv
+GET /admin/billing
+GET /admin/billing/:id
+PUT /admin/billing/:id/customer
+POST /admin/billing/:id/subscription
+PATCH /admin/billing/:id/subscription
+DELETE /admin/billing/:id/subscription

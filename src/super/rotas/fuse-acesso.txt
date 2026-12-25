@@ -1,0 +1,9 @@
+POST /admin/entrar # login do próprio Fuse Acesso
+POST /admin/sair # idem
+GET /amigos
+POST /amigos
+GET /amigos/:id
+POST /amigos/:id/senha
+POST /amigos/:id/app
+POST /amigos/:id/aparelho
+POST /amigos/:id/excluir

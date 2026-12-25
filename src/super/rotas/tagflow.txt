@@ -1,0 +1,14 @@
+GET /superadmin/companies
+POST /superadmin/companies
+PUT /superadmin/companies/:id
+DELETE /superadmin/companies/:id
+POST /superadmin/companies/:id/checkout
+GET /superadmin/users
+POST /superadmin/users
+PUT /superadmin/users/:id
+POST /superadmin/users/:id/reset-password
+DELETE /superadmin/users/:id
+GET /superadmin/plans
+POST /superadmin/plans
+PUT /superadmin/plans/:id
+DELETE /superadmin/plans/:id

@@ -168,7 +168,15 @@ function loadState() {
 // Contexto compartilhado com as áreas do painel (src/routes/*.js). Cada área registra suas rotas com
 // require('./routes/<area>')(app, ctx), sempre protegidas por ctx.requireLogin.
 const groups = require('./groups');
-const ctx = { db, apps, auth, monitor, views, requireLogin, loggedIn, form, loadState, owner: OWNER, audit: require('./audit')(db) };
+// Confere o código do autenticador nas ações sensíveis (mesmo limite de tentativas do login).
+const confirmCode = (req, code) => {
+  if (tooMany(req.ip)) throw new Error('Muitas tentativas. Espere 15 minutos.');
+  const ok = auth.verifyTotp(admin().totp_secret, String(code || '').trim());
+  if (ok) failures.delete(req.ip); else fail(req.ip);
+  return ok;
+};
+const sessionId = (req) => auth.sha256(parseCookies(req).fc_session || '');
+const ctx = { confirmCode, sessionId, db, apps, auth, monitor, views, requireLogin, loggedIn, form, loadState, owner: OWNER, audit: require('./audit')(db) };
 // ÁREAS (uma linha por área):
 require('./routes/conector')(app, ctx);
 require('./routes/financeiro')(app, ctx);
@@ -177,6 +185,7 @@ require('./routes/dominios')(app, ctx);
 require('./routes/chaves')(app, ctx);
 require('./routes/fusai')(app, ctx);
 require('./routes/velomail')(app, ctx);
+require('./super')(app, ctx);
 require('./routes/remoto')(app, ctx);
 require('./routes/campanhas')(app, ctx);
 require('./routes/assistente')(app, ctx);

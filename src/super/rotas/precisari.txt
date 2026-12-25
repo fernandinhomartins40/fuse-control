@@ -1,0 +1,18 @@
+GET /admin/events
+POST /admin/events
+PATCH /admin/events/:id
+DELETE /admin/events/:id
+GET /admin/holidays
+POST /admin/holidays
+PATCH /admin/holidays/:id
+DELETE /admin/holidays/:id
+GET /admin/school-vacations
+POST /admin/school-vacations
+PATCH /admin/school-vacations/:id
+DELETE /admin/school-vacations/:id
+POST /admin/seed
+GET /admin/health
+GET /admin/mfa # segundo fator da conta do Precisari: o painel tem o dele
+POST /admin/mfa/setup # idem
+POST /admin/mfa/enable # idem
+POST /admin/mfa/verify # idem

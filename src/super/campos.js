@@ -19,6 +19,8 @@ const TYPES = {
   // Dia do formulário vira o fim daquele dia em Brasília.
   fimdodia: { attrs: 'type="date"', show: (v) => isoLocal(v).slice(0, 10), parse: (s) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw new Error('data inválida'); return new Date(`${s}T23:59:59-03:00`).toISOString(); } },
   hora: { attrs: 'type="datetime-local"', show: (v) => isoLocal(v).slice(0, 16), parse: (s) => { const d = new Date(`${s}:00-03:00`); if (Number.isNaN(d.getTime())) throw new Error('data inválida'); return d.toISOString(); } },
+  // Só o horário (19:00), sem data. O tipo hora é data e hora.
+  relogio: { attrs: 'type="time"', parse: (s) => { if (!/^\d{2}:\d{2}$/.test(s)) throw new Error('horário inválido'); return s; } },
   lista: { wide: true, show: (v) => (Array.isArray(v) ? v.join('\n') : v), parse: (s) => s.split(/\n|,|;/).map((x) => x.trim()).filter(Boolean) },
   linhas: { wide: true, show: (v) => (Array.isArray(v) ? v.join('\n') : v), parse: (s) => s.split('\n').map((x) => x.trim()).filter(Boolean) },
   json: { wide: true, show: (v) => (typeof v === 'string' ? v : JSON.stringify(v, null, 2)), parse: (s) => { try { return JSON.parse(s); } catch { throw new Error('o texto não está no formato certo (JSON)'); } } },

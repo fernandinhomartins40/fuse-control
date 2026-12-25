@@ -39,9 +39,10 @@ for (const def of mount.defs()) {
 
 const DEMO = {
   id: 'demo', raiz: '/internal',
-  paginas: [{ id: '', nome: 'Lojas', async ver(c) { const l = await c.get('GET /lojas', {}, { q: c.q.q }); return [c.table(l, [['Nome', 'nome']]), c.acao('editar', { id: 'a/b' }, l[0]), c.acao('excluir', { id: '1' })]; } }],
+  paginas: [{ id: '', nome: 'Lojas', async ver(c) { const l = await c.get('GET /lojas', {}, { q: c.q.q }); return [c.table(l, [['Nome', 'nome']]), c.acao('editar', { id: 'a/b' }, l[0]), c.acao('excluir', { id: '1' }), c.acao('logo', { id: '1' })]; } }],
   acoes: {
     editar: { chamada: 'PATCH /lojas/:id', rotulo: 'Editar', campos: [['nome', 'Nome', 'texto', { req: true }], ['preco', 'Preço', 'centavos'], ['dono.email', 'E-mail', 'email', { nulo: true }], ['ativa', 'Ativa', 'sim']] },
+    logo: { chamada: 'POST /lojas/:id/logo', rotulo: 'Trocar logo', campos: [['logo', 'Imagem', 'arquivo', { req: true, aceita: 'image/png' }]] },
     excluir: { chamada: 'DELETE /lojas/:id', rotulo: 'Excluir', sensivel: true, perigo: true },
   },
   arquivos: { csv: { chamada: 'GET /lojas/:id/csv' } },
@@ -69,7 +70,7 @@ async function setup(t, reply = () => ({})) {
   const server = app.listen(0);
   t.after(() => { server.close(); global.fetch = real; delete process.env.FUSE_KEY_DEMO; });
   const base = `http://127.0.0.1:${server.address().port}`;
-  return { calls, audits, send: (p, f) => real(base + p, { method: 'POST', body: new URLSearchParams(f), redirect: 'manual' }), page: (p) => real(base + p, { redirect: 'manual' }) };
+  return { calls, audits, send: (p, f) => real(base + p, { method: 'POST', body: new URLSearchParams(f), redirect: 'manual' }), page: (p, o) => real(base + p, { redirect: 'manual', ...o }) };
 }
 const LOJAS = { body: [{ nome: '<b>Ana</b>', preco: 1990, dono: { email: 'a@x.com' }, ativa: true }] };
 
@@ -88,6 +89,16 @@ test('ação: monta o corpo no tipo certo, registra e volta só para dentro do a
   assert.strictEqual(r.headers.get('location'), '/startups/demo');
   assert.deepStrictEqual(calls[0], { method: 'PATCH', path: '/lojas/a%2Fb', body: { nome: 'Bia', preco: 123450, dono: { email: null }, ativa: false }, actor: 'painel' });
   assert.strictEqual(audits[0].action, 'demo.editar');
+});
+
+test('arquivo: o formulário aceita imagem e ela segue no corpo como texto', async (t) => {
+  const { page, calls } = await setup(t, () => LOJAS);
+  const h = await (await page('/startups/demo')).text();
+  assert.match(h, /enctype="multipart\/form-data" action="\/startups\/demo\/acao\/logo"/);
+  const f = new FormData();
+  f.set('_p', '{"id":"1"}'); f.set('logo', new Blob([Buffer.from('oi')], { type: 'image/png' }), 'l.png');
+  await page('/startups/demo/acao/logo', { method: 'POST', body: f });
+  assert.deepStrictEqual([calls.at(-1).path, calls.at(-1).body], ['/lojas/1/logo', { logo: 'data:image/png;base64,b2k=' }]);
 });
 
 test('ação sensível: sem o código certo nada acontece; depois vale por um tempo', async (t) => {

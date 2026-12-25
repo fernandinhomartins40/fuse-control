@@ -1,0 +1,41 @@
+POST /admin/auth/login # login próprio do Bipaê: o painel já tem login
+POST /admin/auth/refresh # idem
+POST /admin/auth/logout # idem
+GET /admin/auth/me # idem
+POST /admin/auth/totp/setup # segundo fator da conta do Bipaê: o painel tem o dele
+POST /admin/auth/totp/enable # idem
+GET /admin/dashboard
+GET /admin/tenants
+POST /admin/tenants
+GET /admin/tenants/:id
+POST /admin/tenants/:id/plan
+POST /admin/tenants/:id/suspend
+POST /admin/tenants/:id/reactivate
+POST /admin/tenants/:id/cancel
+POST /admin/tenants/:id/limits
+POST /admin/tenants/:id/notes
+POST /admin/tenants/:id/impersonate
+POST /admin/tenants/:id/users/:userId/revoke-sessions
+GET /admin/billing
+GET /admin/tenants/:id/billing
+POST /admin/tenants/:id/billing/pause
+POST /admin/tenants/:id/billing/resume
+POST /admin/tenants/:id/billing/invoices/:invoiceId/waive
+GET /admin/users
+POST /admin/users/:userId/revoke-sessions
+POST /admin/users/:userId/reset-totp
+GET /admin/plans
+POST /admin/plans
+PUT /admin/plans/:id
+GET /admin/announcements
+POST /admin/announcements
+PUT /admin/announcements/:id
+POST /admin/announcements/:id/end
+GET /admin/admins
+POST /admin/admins
+PATCH /admin/admins/:userId
+POST /admin/admins/:userId/reset-totp
+GET /admin/audit
+GET /admin/audit/verify
+GET /admin/system
+GET /admin/fiscal-coverage

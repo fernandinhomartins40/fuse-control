@@ -11,6 +11,23 @@ const campos = require('./campos');
 const { esc, icon, safe, html } = ui;
 const CODE_MS = 10 * 60_000; // depois de confirmar o código, as próximas ações sensíveis passam sem pedir de novo
 
+const express = require('express');
+const urlencoded = express.urlencoded({ extended: false, limit: '2mb', parameterLimit: 5000 });
+const multipart = express.raw({ type: 'multipart/form-data', limit: '6mb' });
+// Lê o formulário da ação. Com arquivo, cada um vira data URL e segue assinado dentro do JSON.
+const readForm = (req, res, next) => (req.is('multipart/form-data') ? multipart(req, res, async (err) => {
+  if (err) return next(err);
+  try {
+    const body = Object.create(null);
+    for (const [k, v] of await new Response(req.body, { headers: { 'content-type': req.get('content-type') } }).formData()) {
+      const x = typeof v === 'string' ? v : v.size ? `data:${v.type};base64,${Buffer.from(await v.arrayBuffer()).toString('base64')}` : '';
+      body[k] = k in body ? [body[k], x].flat() : x;
+    }
+    req.body = body;
+    next();
+  } catch { res.status(400).send('Formulário inválido. Abra a página de novo.'); }
+}) : urlencoded(req, res, next));
+
 const DIR = path.join(__dirname, 'apps');
 const defs = () => fs.readdirSync(DIR).filter((f) => f.endsWith('.js')).map((f) => require(path.join(DIR, f)));
 
@@ -26,8 +43,7 @@ function resolve(call, params = {}, query) {
 }
 
 module.exports = (app, ctx, list = defs()) => {
-  const { apps, views, requireLogin, form, audit } = ctx;
-  const bigForm = require('express').urlencoded({ extended: false, limit: '2mb', parameterLimit: 5000 });
+  const { apps, views, requireLogin, audit } = ctx;
   const entries = list.map((def) => ({ def, item: apps.find((a) => a.id === def.id) })).filter((e) => e.item);
   const linked = (item) => connector.appsWithConnector([item]).length > 0;
   const confirmed = new Map(); // sessão -> até quando não pede o código
@@ -82,7 +98,8 @@ module.exports = (app, ctx, list = defs()) => {
       const hidden = `<input type="hidden" name="_p" value="${esc(JSON.stringify(params))}"><input type="hidden" name="_volta" value="${esc(req.originalUrl)}">`;
       const warn = a.aviso ? `<p class="wide muted">${esc(a.aviso)}</p>` : '';
       const cls = a.perigo ? 'danger' : a.sensivel || fields ? '' : 'ghost';
-      const f = (inner) => `<form class="fields" method="post" action="${base}/acao/${esc(name)}">${hidden}${inner}</form>`;
+      const file = (a.campos || []).some((x) => x[2] === 'arquivo') ? ' enctype="multipart/form-data"' : '';
+      const f = (inner) => `<form class="fields" method="post"${file} action="${base}/acao/${esc(name)}">${hidden}${inner}</form>`;
       if (!fields && !code && !warn && !a.perigo) return html(f(`<button class="${cls} small">${esc(label)}</button>`));
       const inner = f(`${warn}${fields}${code}<button class="${cls}">${esc(a.botao || (fields ? 'Salvar' : `Confirmar: ${label.toLowerCase()}`))}</button>`);
       return html(over.aberto || a.aberto ? `<div class="card">${over.semTitulo ? '' : `<h3>${esc(label)}</h3>`}${inner}</div>` : `<details class="fold act"><summary>${esc(label)}</summary><div>${inner}</div></details>`);
@@ -131,7 +148,7 @@ module.exports = (app, ctx, list = defs()) => {
       if (!a) return res.status(404).send('Arquivo não encontrado');
       try {
         const used = new Set([...a.chamada.matchAll(/:(\w+)/g)].map((m) => m[1]));
-        const f = await send(a.chamada, req.query, { raw: true, timeout: 120_000, query: Object.fromEntries(Object.entries(req.query).filter(([k]) => !used.has(k))) });
+        const f = await send(a.chamada, req.query, { raw: true, timeout: 120_000, body: a.corpo?.(req.query), query: a.corpo ? undefined : Object.fromEntries(Object.entries(req.query).filter(([k]) => !used.has(k))) });
         audit({ action: `${def.id}.baixar.${req.params.nome}`, appId: def.id, target: Object.values(req.query).join(' ') || null });
         // Sempre como download: um arquivo do app nunca abre como página no domínio do painel.
         const name = (f.name || a.nome || 'arquivo').replace(/[^\w.\- ]/g, '_');
@@ -139,7 +156,7 @@ module.exports = (app, ctx, list = defs()) => {
       } catch (e) { flash.set(def.id, { bad: true, text: e.message }); res.redirect(303, base); }
     });
 
-    app.post(`${base}/acao/:nome`, requireLogin, bigForm, async (req, res) => {
+    app.post(`${base}/acao/:nome`, requireLogin, readForm, async (req, res) => {
       const a = Object.hasOwn(def.acoes, req.params.nome) ? def.acoes[req.params.nome] : null;
       if (!a) return res.status(404).send('Ação não encontrada');
       const back = String(req.body._volta || '');

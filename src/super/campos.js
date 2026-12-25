@@ -1,5 +1,6 @@
 // Campos dos formulários: a mesma descrição desenha o campo e lê o que foi enviado, já no tipo que o app espera.
 // Formato: [chave, rótulo, tipo, opções]. A chave com ponto (owner.name) vira objeto dentro do corpo.
+// O tipo arquivo vai para o app como texto (data:image/png;base64,...).
 // Vazio não é enviado; com { nulo: true } vai null (serve para limpar) e com { vazio: true } vai "".
 const { esc, pick } = require('./ui');
 
@@ -33,6 +34,7 @@ function draw([key, label, type = 'texto', o = {}], values = {}, data = {}) {
   const hint = o.dica ? `<small class="muted">${esc(o.dica)}</small>` : '';
   if (type === 'oculto') return `<input type="hidden" ${name} value="${esc(value ?? '')}">`;
   if (type === 'sim') return `<label class="check"><input type="checkbox" ${name} value="1"${value ? ' checked' : ''}> ${esc(label)}</label>${hint}`;
+  if (type === 'arquivo') return `<label>${esc(label)}<input type="file" ${name} accept="${esc(o.aceita || '')}"${req}>${hint}</label>`;
   if (type === 'escolha') {
     const opts = optionsOf(o, data);
     if (value !== undefined && value !== null && value !== '' && !opts.some(([v]) => String(v) === String(value))) opts.unshift([value, String(value)]);

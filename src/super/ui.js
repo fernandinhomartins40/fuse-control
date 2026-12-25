@@ -31,6 +31,8 @@ const join = (...v) => html(v.filter(Boolean).map(safe).join(' '));
 const text = (v, cls = 'muted') => html(`<p class="${cls}">${safe(v)}</p>`);
 const notice = (v, tone = '') => html(`<p class="notice ${tone}">${safe(v)}</p>`);
 const pre = (v) => html(`<pre class="json">${esc(typeof v === 'string' ? v : JSON.stringify(v, null, 2))}</pre>`);
+// HTML vindo do app (modelo de e-mail): quadro isolado, sem script nem acesso ao painel.
+const previa = (v) => html(`<iframe class="previa" sandbox="" title="Prévia" srcdoc="${esc(v ?? '')}"></iframe>`);
 const ext = (href, l) => (/^https?:\/\//.test(href || '') ? html(`<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${safe(l)}</a>`) : '—');
 
 const section = (title, ...body) => html(`<section><div class="sec-head"><h2>${safe(title)}</h2></div>${body.map(safe).join('')}</section>`);
@@ -67,4 +69,4 @@ function auto(v, depth = 0) {
   return html(`${flat.length ? kv(flat.map(([k, x]) => [human(k), auto(x, depth + 1)])) : ''}${deep.map(([k, x]) => `<details class="fold"${depth === 0 ? ' open' : ''}><summary>${esc(human(k))}</summary><div>${safe(auto(x, depth + 1))}</div></details>`).join('')}`);
 }
 
-module.exports = { Html, html, safe, esc, icon, plural, num, money, reais, day, when, pct, bytes, yes, pick, pill, status, label, muted, bold, lines, join, text, notice, pre, ext, section, card, fold, row, stats, kv, table, auto, human };
+module.exports = { Html, html, safe, esc, icon, plural, num, money, reais, day, when, pct, bytes, yes, pick, pill, status, label, muted, bold, lines, join, text, notice, pre, previa, ext, section, card, fold, row, stats, kv, table, auto, human };

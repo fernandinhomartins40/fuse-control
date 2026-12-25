@@ -55,10 +55,10 @@ test('valor digitado em reais', () => {
   assert.strictEqual(parseCents('-5'), null);
 });
 
-test('semente da esteira: 31 em produção, 24 em desenvolvimento, 16 ideias, sem repetidos', () => {
+test('semente da esteira: 33 em produção, 24 em desenvolvimento, 16 ideias, sem repetidos', () => {
   const rows = seedRows(catalog);
   const by = (e) => rows.filter((r) => r.etapa === e).length;
-  assert.strictEqual(by('produção'), 31);
+  assert.strictEqual(by('produção'), 33);
   assert.strictEqual(by('desenvolvimento'), DEV.length);
   assert.strictEqual(DEV.length, 24);
   assert.strictEqual(by('ideia'), EMPTY.length);

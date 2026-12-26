@@ -11,7 +11,7 @@ const ROTA = /'((?:GET|POST|PUT|PATCH|DELETE) \/[^']*)'/g;
 const norm = (r) => r.replace(/:\w+/g, ':x').replace(/\/$/, '');
 const dir = path.join(__dirname, '../src/super');
 
-for (const def of mount.defs()) {
+for (const def of mount.defs().filter((d) => !d.padrao)) {
   // Paridade: toda rota do super-admin do app aparece no painel, ou diz por que não ("# motivo" depois da rota).
   test(`${def.id}: todas as funções do super-admin estão no painel`, () => {
     const lista = fs.readFileSync(path.join(dir, `rotas/${def.id}.txt`), 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
@@ -48,7 +48,7 @@ const DEMO = {
   arquivos: { csv: { chamada: 'GET /lojas/:id/csv' } },
 };
 
-async function setup(t, reply = () => ({})) {
+async function setup(t, reply = () => ({}), def = DEMO) {
   process.env.FUSE_KEY_DEMO = 'k'.repeat(40);
   const real = global.fetch;
   const calls = [];
@@ -66,11 +66,35 @@ async function setup(t, reply = () => ({})) {
     apps: [{ id: 'demo', name: 'Demo', tipo: 'startup', connector: 'https://demo.test' }], views, requireLogin: (q, s, n) => n(), form: express.urlencoded({ extended: false }),
     audit: (a) => audits.push(a), sessionId: () => 's', confirmCode: (req, code) => code === '123456', db: { prepare: () => ({ all: () => [] }) },
   };
-  mount(app, ctx, [DEMO]);
+  mount(app, ctx, [def]);
   const server = app.listen(0);
   t.after(() => { server.close(); global.fetch = real; delete process.env.FUSE_KEY_DEMO; });
   const base = `http://127.0.0.1:${server.address().port}`;
   return { calls, audits, send: (p, f) => real(base + p, { method: 'POST', body: new URLSearchParams(f), redirect: 'manual' }), page: (p, o) => real(base + p, { redirect: 'manual', ...o }) };
+}
+
+// Startups sem super-admin próprio: todas as telas abrem com o que o contrato v1 devolve.
+const CONTA = { id: 'u1', name: '<i>Ana</i>', email: 'a@x.com', phone: null, plan: 'premium', status: 'pending', created_at: '2026-12-01T10:00:00Z' };
+const V1 = {
+  '/health': { ok: true, version: 'abc', checks: { db: 'ok' } }, '/metrics/summary': { signups: 1, active_daily: 2, active_monthly: 3, paying: 4, revenue_cents: 1990 },
+  '/users': { total: 1, page: 1, users: [CONTA] }, '/users/pending': { users: [CONTA] }, '/users/u1': { user: CONTA, extra: { team: 2 } },
+  '/billing/subscriptions': { subscriptions: [{ user_id: 'u1', plan: 'premium', status: 'active', amount_cents: 990, interval: 'month', current_period_end: null }] },
+};
+for (const def of mount.defs().filter((d) => d.padrao)) {
+  test(`${def.id}: área padrão abre todas as telas e age com motivo`, async (t) => {
+    const { page, send, calls } = await setup(t, (c) => ({ body: V1[c.path.replace('/fuse-admin/v1', '').split('?')[0]] || {} }), { ...def, id: 'demo' });
+    for (const p of def.paginas) {
+      const r = await page(`/startups/demo${p.id && `/${p.id}`}${p.oculta ? '/u1' : ''}`), h = await r.text();
+      assert.strictEqual(r.status, 200, p.id); assert.doesNotMatch(h, /undefined|\[object|<i>Ana/);
+    }
+    for (const nome of Object.keys(def.acoes)) {
+      calls.length = 0;
+      await send(`/startups/demo/acao/${nome}`, { _p: '{"id":"u1"}', _codigo: '123456', plan: 'premium' });
+      assert.strictEqual(calls.length, 0, 'sem motivo não chama o app');
+      await send(`/startups/demo/acao/${nome}`, { _p: '{"id":"u1"}', _codigo: '123456', plan: 'premium', reason: 'teste' });
+      assert.deepStrictEqual(calls[0], { method: 'POST', path: '/fuse-admin/v1/users/u1/actions', body: { ...(nome === 'set_plan' ? { plan: 'premium' } : {}), reason: 'teste', action: nome, actor: 'painel' }, actor: 'painel' });
+    }
+  });
 }
 const LOJAS = { body: [{ nome: '<b>Ana</b>', preco: 1990, dono: { email: 'a@x.com' }, ativa: true }] };
 

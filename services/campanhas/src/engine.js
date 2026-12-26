@@ -8,7 +8,7 @@ const db = require('./db');
 const store = require('./store');
 const wa = require('./whatsapp');
 const numeros = require('./numeros');
-const { renderText } = require('./template');
+const { renderText, missingVar } = require('./template');
 const posts = require('./posts');
 const media = require('./media');
 const social = require('./social');
@@ -493,9 +493,17 @@ async function sendItem(userId, item, cfg, st, { manual = false, numero = null }
   const client = numero?.client || wa.get(userId);
   const slotId = numero?.slot || '1';
   const key = numero?.key || null;
+  const vars = item.vars ? JSON.parse(item.vars) : null;
+  const falta = missingVar(renderText(item.text, item.name, new Date(), vars));
+  if (falta) {
+    store.markItemFailed(userId, item, `Falta o valor de {${falta}} para esta pessoa`, { numero: key });
+    if (manual) throw new Error(`Falta o valor de {${falta}} para esta pessoa`);
+    return 'no_whatsapp'; // não é problema do número: segue para a próxima pessoa
+  }
   try {
     const r = await client.sendMessage({
       phone: item.phone,
+      vars,
       template: item.text,
       listName: item.name,
       imagePath: imagePath(userId, item.image),

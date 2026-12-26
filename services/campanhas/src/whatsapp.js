@@ -389,7 +389,7 @@ class WhatsAppClient {
   // poll: enquete { name, options, selectable, correct } (ver poll.js), enviada depois das mídias.
   // extras: opções nativas (ver nativo.js): menções, fixar, voz, figurinha, visualização única, prévia de link,
   //   localização, contato e evento. Devolve { text, ids: [{ kind, id }], poll: { id, secret, creator } }.
-  async sendMessage({ phone, chatId, template, listName, imagePath, imageFirst = false, files = [], poll = null, extras = null }) {
+  async sendMessage({ phone, chatId, template, listName, vars = null, imagePath, imageFirst = false, files = [], poll = null, extras = null }) {
     if (this.state !== 'ready') throw precheckError('WhatsApp não está conectado');
     guard(this, { person: !/@(g\.us|newsletter)$/.test(String(chatId || '')) });
     if (this.busy) throw precheckError('Já existe um envio em andamento, aguarde');
@@ -410,7 +410,7 @@ class WhatsAppClient {
         to = r.phone || phone; // já com o número corrigido pelo WhatsApp (ex.: 9º dígito)
       }
       const isGroup = String(to).endsWith('@g.us');
-      const text = renderText(template, listName);
+      const text = renderText(template, listName, new Date(), vars);
       // Menções: todos do grupo (avisa até quem silenciou) e/ou telefones escolhidos.
       let mentions = (x.mentions || []).map((p) => `${p}@s.whatsapp.net`);
       if (x.mentionAll && isGroup) {

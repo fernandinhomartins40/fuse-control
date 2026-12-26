@@ -95,6 +95,12 @@ addColumn('schedule_items', 'poll', 'TEXT'); // enquete do conteúdo (JSON, ver 
 // Opções nativas do WhatsApp (JSON, ver nativo.js): menções, fixar, voz, figurinha, localização, contato, evento...
 addColumn('schedule_items', 'extras', 'TEXT');
 addColumn('campaigns', 'extras', 'TEXT');
+// Sequência: convite e lembretes com dia marcado por pessoa.
+addColumn('campaigns', 'follow_id', 'INTEGER'); // lembrete da campanha X: só para quem a recebeu, sem o descanso entre campanhas
+addColumn('campaigns', 'stop_origin', 'TEXT'); // para de escrever a quem comprar deste produto (central de vendas)
+addColumn('campaigns', 'send_until', 'TEXT'); // hora limite do dia, "17:00"
+addColumn('campaign_items', 'send_on', 'TEXT'); // AAAA-MM-DD: só sai neste dia
+addColumn('campaign_items', 'vars', 'TEXT'); // variáveis da pessoa no texto (JSON)
 
 // ---- Ajustes do envio automático ----
 const DEFAULTS = {
@@ -305,6 +311,35 @@ const campaignStats = `
 const listCampaigns = (userId) => q(`${campaignStats} WHERE c.user_id = ? ORDER BY c.status = 'done', c.id DESC`).all(userId);
 const getCampaign = (userId, id) => q(`${campaignStats} WHERE c.user_id = ? AND c.id = ?`).get(userId, id);
 
+// Item (i) da campanha (k) que pode sair hoje: dia e hora marcados e, no lembrete, quem recebeu a mensagem anterior e não respondeu.
+const DUE = `(i.send_on IS NULL OR i.send_on = date('now', 'localtime'))
+  AND (k.send_until IS NULL OR strftime('%H:%M', 'now', 'localtime') < k.send_until)
+  AND (k.follow_id IS NULL OR (
+    EXISTS (SELECT 1 FROM campaign_items p WHERE p.campaign_id = k.follow_id AND p.contact_id = i.contact_id AND p.status = 'sent'
+      AND NOT EXISTS (SELECT 1 FROM contacts r WHERE r.id = p.contact_id AND r.replied_at >= p.sent_at))
+    AND NOT EXISTS (SELECT 1 FROM send_log l WHERE l.contact_id = i.contact_id AND l.kind = 'campaign' AND l.status = 'sent' AND date(l.created_at) = date('now', 'localtime'))))`;
+
+// Liga a campanha a uma sequência. undefined deixa como está; null tira.
+function setSequence(userId, id, { followId, stopOrigin, sendUntil }) {
+  if (!getCampaign(userId, id)) throw new Error('Campanha não encontrada');
+  if (followId && (Number(followId) === Number(id) || !getCampaign(userId, followId))) throw new Error('lembrete_de: campanha não encontrada');
+  if (sendUntil && !/^([01]\d|2[0-3]):[0-5]\d$/.test(sendUntil)) throw new Error('enviar_ate no formato HH:MM');
+  if (followId !== undefined) q('UPDATE campaigns SET follow_id = ? WHERE id = ?').run(followId || null, id);
+  if (stopOrigin !== undefined) q('UPDATE campaigns SET stop_origin = ? WHERE id = ?').run(stopOrigin || null, id);
+  if (sendUntil !== undefined) q('UPDATE campaigns SET send_until = ? WHERE id = ?').run(sendUntil || null, id);
+}
+// Dia marcado e variáveis de uma pessoa que ainda está na fila.
+const setItem = (campaignId, contactId, { sendOn = null, vars = null }) =>
+  q("UPDATE campaign_items SET send_on = ?, vars = ? WHERE campaign_id = ? AND contact_id = ? AND status = 'pending'").run(sendOn, vars ? JSON.stringify(vars) : null, campaignId, contactId).changes;
+// Comprou: sai da fila das campanhas daquele produto.
+function stopForBuyer(userId, origin, phone) {
+  const ids = phoneVariants(phone).flatMap((p) => q('SELECT id FROM contacts WHERE user_id = ? AND phone = ?').all(userId, p).map((c) => c.id));
+  let n = 0;
+  for (const id of ids) n += q(`UPDATE campaign_items SET status = 'failed', error = 'Já comprou' WHERE status = 'pending' AND contact_id = ?
+    AND campaign_id IN (SELECT id FROM campaigns WHERE user_id = ? AND stop_origin = ?)`).run(id, userId, origin).changes;
+  return n;
+}
+
 function createCampaign(userId, { name, text = '', image = null, imageFirst = false, status = 'paused', mediaIds = '', extras = null }) {
   const r = q('INSERT INTO campaigns (user_id, name, text, image, image_first, status, media_ids, extras) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .run(userId, String(name || 'Nova campanha').trim().slice(0, 80) || 'Nova campanha', String(text || '').slice(0, 4000), image, imageFirst ? 1 : 0, status, cleanMediaIds(userId, mediaIds), extras);
@@ -403,7 +438,8 @@ function candidates(userId, cooldownDays, limit = 25, campaignId = null) {
     WHERE k.user_id = ? AND k.status = 'active' AND i.status = 'pending' AND (? IS NULL OR k.id = ?)
       AND (i.retry_at IS NULL OR i.retry_at <= ?)
       AND c.opted_out = 0 AND c.no_whatsapp = 0
-      AND (c.last_sent_at IS NULL OR c.last_sent_at <= datetime('now', 'localtime', ?))
+      AND ${DUE}
+      AND (k.follow_id IS NOT NULL OR c.last_sent_at IS NULL OR c.last_sent_at <= datetime('now', 'localtime', ?))
     ORDER BY c.warm DESC, c.replied_at IS NULL, k.id, i.id LIMIT ?`)
     .all(userId, campaignId, campaignId, Date.now(), `-${Number(cooldownDays) || 0} days`, limit).map((r) => getItem(userId, r.id));
 }
@@ -431,7 +467,7 @@ function queueStats(userId, cooldownDays) {
     WHERE k.user_id = ? GROUP BY k.id`).all(userId);
   const cut = `-${Number(cooldownDays) || 0} days`;
   const r = q(`SELECT
-      SUM(CASE WHEN (i.retry_at IS NULL OR i.retry_at <= @now) AND (c.last_sent_at IS NULL OR c.last_sent_at <= datetime('now', 'localtime', @cut)) THEN 1 ELSE 0 END) AS prontos,
+      SUM(CASE WHEN (i.retry_at IS NULL OR i.retry_at <= @now) AND ${DUE} AND (k.follow_id IS NOT NULL OR c.last_sent_at IS NULL OR c.last_sent_at <= datetime('now', 'localtime', @cut)) THEN 1 ELSE 0 END) AS prontos,
       SUM(CASE WHEN c.last_sent_at > datetime('now', 'localtime', @cut) THEN 1 ELSE 0 END) AS descanso,
       SUM(CASE WHEN i.retry_at > @now THEN 1 ELSE 0 END) AS reenvio,
       datetime(MIN(CASE WHEN c.last_sent_at > datetime('now', 'localtime', @cut) THEN c.last_sent_at END), @fim) AS livreEm
@@ -443,6 +479,13 @@ function queueStats(userId, cooldownDays) {
 
 // Pendentes que não podem sair (pediu para sair / sem WhatsApp) saem da fila com o motivo.
 function closeBlockedItems(userId) {
+  // Dia marcado que passou (ou lembrete de quem já respondeu): não sai atrasado, com o prazo errado.
+  q(`UPDATE campaign_items SET status = 'failed', error = 'Passou do dia marcado' WHERE status = 'pending' AND send_on < date('now', 'localtime')
+     AND campaign_id IN (SELECT id FROM campaigns WHERE user_id = ?)`).run(userId);
+  q(`UPDATE campaign_items SET status = 'failed', error = 'Já respondeu: sem lembrete' WHERE status = 'pending' AND EXISTS (
+       SELECT 1 FROM campaigns k JOIN campaign_items p ON p.campaign_id = k.follow_id
+       JOIN contacts r ON r.id = p.contact_id
+       WHERE k.id = campaign_items.campaign_id AND k.user_id = ? AND p.contact_id = campaign_items.contact_id AND p.status = 'sent' AND r.replied_at >= p.sent_at)`).run(userId);
   q(`UPDATE campaign_items SET status = 'failed', error = CASE WHEN (SELECT opted_out FROM contacts WHERE id = contact_id) = 1 THEN 'Pediu para sair da lista' ELSE 'Número sem WhatsApp' END
      WHERE status = 'pending' AND campaign_id IN (SELECT id FROM campaigns WHERE user_id = ?)
        AND contact_id IN (SELECT id FROM contacts WHERE user_id = ? AND (opted_out = 1 OR no_whatsapp = 1))`).run(userId, userId);
@@ -632,6 +675,7 @@ module.exports = {
   DEFAULTS, getConfig, sanitizeConfig, saveConfig,
   event, events,
   parseTags, listContacts, filterContacts, renameTag, allTags, updateContactTags, updateContact, deleteContacts, contactByPhone, phoneVariants,
+  DUE, setSequence, setItem, stopForBuyer,
   listCampaigns, getCampaign, createCampaign, updateCampaign, deleteCampaign, listItems, addToCampaign, contactIdsByTags,
   resetItems, removeItems, getItem, candidates, closeBlockedItems, finishCampaigns, markItemSent, markItemFailed, markNoWhatsapp,
   markChecked, uncheckedContacts, contactsByIds,

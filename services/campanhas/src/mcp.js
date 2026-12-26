@@ -38,6 +38,7 @@ const arte = require('./arte');
 const fs = require('fs');
 const path = require('path');
 const { parseList } = require('./phone');
+const { VAR_NAME } = require('./template');
 const { FORMAT_GUIDE } = require('./guide');
 
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -223,9 +224,9 @@ const TOOLS = [
   // campanhas
   { name: 'listar_campanhas', description: 'Campanhas com contagens (na fila, enviados, falhas, respostas).', inputSchema: obj({}) },
   { name: 'ver_campanha', description: 'Detalhes de uma campanha, mídias e os primeiros da fila.', inputSchema: obj({ id: int() }, ['id']) },
-  { name: 'criar_campanha', description: 'Cria campanha (texto com {periodo}/{nome}, mídias) e já define o público. Fica pausada, a não ser que ativar=true.', inputSchema: obj({ nome: str(), texto: str(), midias: MIDIAS, midia_primeiro: bool(), etiquetas: arr(str(), 'Contatos com qualquer destas etiquetas entram'), todos_contatos: bool(), telefones: str('Um por linha, com ou sem nome; também entram nos contatos'), ativar: bool(), voz: OPCOES.voz, figurinha: OPCOES.figurinha, visualizacao_unica: OPCOES.visualizacao_unica, previa_link: OPCOES.previa_link, localizacao: OPCOES.localizacao, contato: OPCOES.contato }, ['nome']) },
-  { name: 'editar_campanha', description: 'Altera nome, texto, mídias (lista completa), a ordem ou as opções do WhatsApp (voz, figurinha, visualização única, prévia de link, localização, contato; null tira) de uma campanha.', inputSchema: obj({ id: int(), nome: str(), texto: str(), midias: MIDIAS, midia_primeiro: bool(), voz: NULLABLE.voz, figurinha: NULLABLE.figurinha, visualizacao_unica: NULLABLE.visualizacao_unica, previa_link: NULLABLE.previa_link, localizacao: NULLABLE.localizacao, contato: NULLABLE.contato }, ['id']) },
-  { name: 'publico_campanha', description: 'Coloca mais gente na campanha (por etiquetas, todos, telefones ou filtro, ex.: quem respondeu a campanha 2). reenviar=true volta para a fila quem já recebeu esta campanha.', inputSchema: obj({ id: int(), etiquetas: arr(str()), todos_contatos: bool(), telefones: str(), filtro: FILTRO_CONTATOS, reenviar: bool() }, ['id']) },
+  { name: 'criar_campanha', description: 'Cria campanha (texto com {periodo}/{nome}, mídias) e já define o público. Fica pausada, a não ser que ativar=true.', inputSchema: obj({ nome: str(), texto: str(), midias: MIDIAS, midia_primeiro: bool(), etiquetas: arr(str(), 'Contatos com qualquer destas etiquetas entram'), todos_contatos: bool(), telefones: str('Um por linha, com ou sem nome; também entram nos contatos'), ativar: bool(), voz: OPCOES.voz, figurinha: OPCOES.figurinha, visualizacao_unica: OPCOES.visualizacao_unica, previa_link: OPCOES.previa_link, localizacao: OPCOES.localizacao, contato: OPCOES.contato, lembrete_de: { type: ['integer', 'null'], description: 'Id da campanha anterior: esta vira lembrete dela, só para quem a recebeu e não respondeu, sem esperar os 7 dias' }, parar_ao_comprar: { type: ['string', 'null'], description: 'Produto da central de vendas (ex.: fuseaprova): quem comprar sai da fila' }, enviar_ate: { type: ['string', 'null'], description: 'Hora limite do dia, HH:MM' }, pessoas: arr(obj({ telefone: str(), nome: str(), enviar_em: str('AAAA-MM-DD: só sai neste dia'), variaveis: { type: 'object', additionalProperties: { type: 'string' }, description: 'Valores do texto, ex.: { "link": "https://..." } para {link}' } }, ['telefone']), 'Uma a uma, com dia marcado e variáveis próprias') }, ['nome']) },
+  { name: 'editar_campanha', description: 'Altera nome, texto, mídias (lista completa), a ordem ou as opções do WhatsApp (voz, figurinha, visualização única, prévia de link, localização, contato; null tira) de uma campanha.', inputSchema: obj({ id: int(), nome: str(), texto: str(), midias: MIDIAS, midia_primeiro: bool(), voz: NULLABLE.voz, figurinha: NULLABLE.figurinha, visualizacao_unica: NULLABLE.visualizacao_unica, previa_link: NULLABLE.previa_link, localizacao: NULLABLE.localizacao, contato: NULLABLE.contato, lembrete_de: { type: ['integer', 'null'], description: 'Id da campanha anterior: esta vira lembrete dela, só para quem a recebeu e não respondeu, sem esperar os 7 dias' }, parar_ao_comprar: { type: ['string', 'null'], description: 'Produto da central de vendas (ex.: fuseaprova): quem comprar sai da fila' }, enviar_ate: { type: ['string', 'null'], description: 'Hora limite do dia, HH:MM' } }, ['id']) },
+  { name: 'publico_campanha', description: 'Coloca mais gente na campanha (por etiquetas, todos, telefones ou filtro, ex.: quem respondeu a campanha 2). reenviar=true volta para a fila quem já recebeu esta campanha.', inputSchema: obj({ id: int(), etiquetas: arr(str()), todos_contatos: bool(), telefones: str(), filtro: FILTRO_CONTATOS, reenviar: bool(), pessoas: arr(obj({ telefone: str(), nome: str(), enviar_em: str('AAAA-MM-DD: só sai neste dia'), variaveis: { type: 'object', additionalProperties: { type: 'string' }, description: 'Valores do texto, ex.: { "link": "https://..." } para {link}' } }, ['telefone']), 'Uma a uma, com dia marcado e variáveis próprias') }, ['id']) },
   { name: 'status_campanha', description: 'Ativa (entra no envio automático) ou pausa uma campanha.', inputSchema: obj({ id: int(), status: { type: 'string', enum: ['active', 'paused'] } }, ['id', 'status']) },
   { name: 'apagar_campanha', description: 'Apaga uma campanha (os contatos continuam).', inputSchema: obj({ id: int() }, ['id']) },
   // contatos
@@ -337,9 +338,20 @@ function contactIdsFrom(userId, { telefones, ids }) {
   }
   return [...new Set(out)];
 }
-function audience(userId, campaignId, { etiquetas, todos_contatos: all, telefones, reenviar, filtro }) {
+const sequence = (a) => ({ followId: a.lembrete_de, stopOrigin: a.parar_ao_comprar, sendUntil: a.enviar_ate });
+function audience(userId, campaignId, { etiquetas, todos_contatos: all, telefones, reenviar, filtro, pessoas }) {
   let ids = [];
   let invalid = [];
+  const marcados = [];
+  for (const p of pessoas || []) {
+    if (p.enviar_em && !/^\d{4}-\d{2}-\d{2}$/.test(p.enviar_em)) throw new Error(`enviar_em inválido: ${p.enviar_em}`);
+    for (const k of Object.keys(p.variaveis || {})) if (!VAR_NAME.test(k)) throw new Error(`Variável inválida: ${k}`);
+    const parsed = parseList(String(p.telefone));
+    if (!parsed.valid.length) { invalid.push(p.telefone); continue; }
+    if (!store.contactByPhone(userId, parsed.valid[0].phone)) db.addContacts(userId, [{ ...parsed.valid[0], name: p.nome || null }]);
+    const id = store.contactByPhone(userId, parsed.valid[0].phone)?.id;
+    if (id) { ids.push(id); marcados.push([id, p]); }
+  }
   if (telefones) {
     const parsed = parseList(telefones);
     invalid = parsed.invalid;
@@ -350,11 +362,14 @@ function audience(userId, campaignId, { etiquetas, todos_contatos: all, telefone
   if (filtro) ids.push(...store.filterContacts(userId, filtro).map((c) => c.id));
   ids = [...new Set(ids)];
   if (!ids.length) return { added: 0, requeued: 0, skipped: 0, invalid };
-  return { ...store.addToCampaign(userId, campaignId, ids, { requeue: !!reenviar }), invalid };
+  const r = store.addToCampaign(userId, campaignId, ids, { requeue: !!reenviar });
+  for (const [id, p] of marcados) store.setItem(campaignId, id, { sendOn: p.enviar_em, vars: p.variaveis });
+  return { ...r, invalid };
 }
 const campaignView = (userId, c) => c && ({
   id: c.id, nome: c.name, status: c.status, texto: c.text, midia_primeiro: !!c.image_first,
   midias: String(c.media_ids || '').split(',').filter(Boolean).map((id) => media.get(userId, Number(id))?.name).filter(Boolean),
+  lembrete_de: c.follow_id || undefined, parar_ao_comprar: c.stop_origin || undefined, enviar_ate: c.send_until || undefined,
   imagem_antiga: c.image || undefined, opcoes: nativo.view(c.extras), total: c.total, na_fila: c.pending, enviados: c.sent, falhas: c.failed, respostas: c.replied,
 });
 const scheduleView = (userId, s) => ({
@@ -901,6 +916,7 @@ async function callTool(user, name, a = {}) {
     }
     case 'criar_campanha': {
       const c = store.createCampaign(uid, { name: a.nome, text: a.texto || '', imageFirst: !!a.midia_primeiro, mediaIds: await mediaIds(uid, a.midias), extras: nativo.toJson(nativo.parseExtras(posts.pickExtras(a), { group: false })) });
+      store.setSequence(uid, c.id, sequence(a));
       const pub = audience(uid, c.id, a);
       if (a.ativar) {
         if (!store.getCampaign(uid, c.id).pending) throw new Error('Campanha criada, mas sem ninguém na fila: não ativei');
@@ -918,6 +934,7 @@ async function callTool(user, name, a = {}) {
         for (const k of Object.keys(merged)) if (merged[k] === null) delete merged[k];
         fields.extras = nativo.toJson(nativo.parseExtras(merged, { group: false }));
       }
+      store.setSequence(uid, Number(a.id), sequence(a));
       return campaignView(uid, store.updateCampaign(uid, Number(a.id), fields));
     }
     case 'publico_campanha': return audience(uid, Number(a.id), a);
@@ -938,7 +955,7 @@ async function callTool(user, name, a = {}) {
         .map((c) => ({ id: c.id, nome: c.name, telefone: c.phone, etiquetas: c.tags, saiu: !!c.opted_out, sem_whatsapp: !!c.no_whatsapp, respondeu_em: c.replied_at, ultimo_envio: c.last_sent_at, entrou_em: c.created_at })) };
     }
     case 'fila_campanha': return store.listItems(uid, Number(a.id), a.status).slice(0, Math.min(Number(a.limite) || 200, 2000))
-      .map((i) => ({ item_id: i.id, contato_id: i.contact_id, nome: i.name, telefone: i.phone, status: i.status, erro: i.error || undefined, enviado_em: i.sent_at || undefined, respondeu_em: i.replied_at || undefined }));
+      .map((i) => ({ item_id: i.id, contato_id: i.contact_id, nome: i.name, telefone: i.phone, status: i.status, enviar_em: i.send_on || undefined, variaveis: i.vars ? JSON.parse(i.vars) : undefined, erro: i.error || undefined, enviado_em: i.sent_at || undefined, respondeu_em: i.replied_at || undefined }));
     case 'remover_da_campanha': {
       const cids = new Set(a.filtro ? store.filterContacts(uid, a.filtro).map((c) => c.id) : contactIdsFrom(uid, a));
       const items = store.listItems(uid, Number(a.id)).filter((i) => cids.has(i.contact_id)).map((i) => i.id);

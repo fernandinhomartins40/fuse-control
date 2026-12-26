@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const db = require('./db');
 const social = require('./social');
+const store = require('./store');
 const insights = require('./insights');
 
 const sql = db.raw;
@@ -142,6 +143,9 @@ async function comToken(userId, fn) {
  */
 async function registrarEvento(userId, e = {}) {
   const evento = String(e.evento || '');
+  // Comprou (ou pagou por fora: "parar", que não conta como venda): sai das campanhas do WhatsApp daquele produto.
+  if (['compra', 'parar'].includes(evento) && e.telefone) store.stopForBuyer(userId, String(e.origem || 'site').trim(), normFone(e.telefone));
+  if (evento === 'parar') return { ok: true };
   if (!EVENTO[evento]) throw new Error('evento: cadastro ou compra');
   const eventId = String(e.event_id || '').trim().slice(0, 120);
   if (!eventId) throw new Error('event_id obrigatório (o mesmo id não conta duas vezes)');

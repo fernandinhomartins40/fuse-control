@@ -130,7 +130,7 @@ function campaignOrder(userId, cfg, today = dayKey(new Date())) {
   const list = db.raw.prepare(`SELECT k.id, k.name, k.weight, k.max_per_day,
       (SELECT COUNT(*) FROM send_log l WHERE l.campaign_id = k.id AND l.kind = 'campaign' AND l.status = 'sent' AND date(l.created_at) = ?) AS hoje
     FROM campaigns k WHERE k.user_id = ? AND k.status = 'active'
-      AND EXISTS (SELECT 1 FROM campaign_items i WHERE i.campaign_id = k.id AND i.status = 'pending')`).all(today, userId);
+      AND EXISTS (SELECT 1 FROM campaign_items i WHERE i.campaign_id = k.id AND i.status = 'pending' AND ${store.DUE})`).all(today, userId);
   const open = list.filter((k) => !k.max_per_day || k.hoje < k.max_per_day);
   return cfg.distribution === 'em_ordem' ? open.sort((a, b) => a.id - b.id)
     : open.sort((a, b) => a.hoje / (a.weight || 1) - b.hoje / (b.weight || 1) || a.id - b.id);

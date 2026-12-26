@@ -1,0 +1,43 @@
+DELETE /models/:id # na seção FusAI, em /fusai
+DELETE /packages/:id # na seção FusAI, em /fusai
+DELETE /providers/:id
+GET /audit
+GET /dashboard # na seção FusAI, em /fusai
+GET /fx
+GET /models # na seção FusAI, em /fusai
+GET /models/:id # na seção FusAI, em /fusai
+GET /organizations # na seção FusAI, em /fusai
+GET /organizations/:id # na seção FusAI, em /fusai
+GET /organizations/:id/api-keys # na seção FusAI, em /fusai
+GET /organizations/:id/ledger # na seção FusAI, em /fusai
+GET /overview
+GET /packages # na seção FusAI, em /fusai
+GET /payments # na seção FusAI, em /fusai
+GET /privacy/retention
+GET /providers
+GET /providers/:id # na seção FusAI, em /fusai
+GET /providers/credits
+GET /providers/health
+GET /readiness
+GET /settings # na seção FusAI, em /fusai
+GET /system
+GET /usage # na seção FusAI, em /fusai
+GET /users
+GET /webhook-events
+PATCH /models/:id # na seção FusAI, em /fusai
+PATCH /organizations/:id # na seção FusAI, em /fusai
+PATCH /packages/:id # na seção FusAI, em /fusai
+PATCH /providers/:id
+POST /api-keys/:id/revoke # na seção FusAI, em /fusai
+POST /models # na seção FusAI, em /fusai
+POST /organizations/:id/wallet/adjust # na seção FusAI, em /fusai
+POST /packages # na seção FusAI, em /fusai
+POST /payments/:id/refund # na seção FusAI, em /fusai
+POST /providers # na seção FusAI, em /fusai
+POST /providers/:id/test # na seção FusAI, em /fusai
+POST /users/:id/ban
+POST /users/:id/revoke-sessions
+POST /users/:id/unban
+POST /webhook-events/:id/reprocess
+PUT /privacy/retention
+PUT /settings # na seção FusAI, em /fusai

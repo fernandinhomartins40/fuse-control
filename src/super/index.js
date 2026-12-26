@@ -81,7 +81,7 @@ module.exports = (app, ctx, list = defs()) => {
       const msg = flash.get(def.id);
       flash.delete(def.id);
       const note = msg ? `<p class="notice ${msg.bad ? 'critical' : 'ok'}" role="${msg.bad ? 'alert' : 'status'}">${esc(msg.text)}</p>${msg.extra ? safe(msg.extra) : ''}` : '';
-      const link = back ? `<a class="back" href="${esc(back[0])}">${icon('arrow-left')}${esc(back[1])}</a>` : `<a class="back" href="/startups">${icon('arrow-left')}Todas as startups</a>`;
+      const link = back ? `<a class="back" href="${esc(back[0])}">${icon('arrow-left')}${esc(back[1])}</a>` : `<a class="back" href="${def.volta?.[0] || '/startups'}">${icon('arrow-left')}${esc(def.volta?.[1] || 'Todas as startups')}</a>`;
       const active = url(page.menu ?? page.id);
       res.send(views.page(`${title}, ${item.name}, Fuse Control`, `${views.header('/startups', 'startups', { label: item.name, pages, active })}<main>${link}
 <div class="head"><div class="id">${views.appLogo(item, icons())}<div><h1>${esc(title)}</h1><p>${esc(item.name)}${sub ? ` · ${esc(sub)}` : ''}</p></div></div></div>${note}${body}</main>`));

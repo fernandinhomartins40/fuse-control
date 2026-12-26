@@ -1,4 +1,5 @@
 // Área das startups que não têm super-admin próprio (ou só o básico): usa as rotas comuns do Fuse Admin v1.
+// `mais` acrescenta o que só aquele app tem: { acoes, lista(c), conta(c, u, extra) }.
 // `tem` é a lista de features do app; `acoes`, as ações de conta que ele aceita; `planos`, o que set_plan aceita.
 const CONTA = { active: ['Ativa', 'ok'], pending: ['Aguardando', 'warning'], blocked: ['Bloqueada', 'critical'] };
 const ASSINATURA = { active: ['Em dia', 'ok'], past_due: ['Atrasada', 'critical'], canceled: 'Cancelada', trialing: ['Em teste', 'info'] };
@@ -13,7 +14,7 @@ const ACOES = {
   reset_access: agir('reset_access', { rotulo: 'Mandar redefinição de senha', aviso: 'O app envia o e-mail para a pessoa.', feito: 'E-mail enviado.' }),
 };
 
-module.exports = ({ id, tem, acoes = [], planos = {}, extras = {}, nota = '' }) => {
+module.exports = ({ id, tem, acoes = [], planos = {}, extras = {}, nota = '', mais = {} }) => {
   const usa = (f) => tem.includes(f);
   const troca = acoes.includes('set_plan');
   const botoes = (c, u) => [
@@ -46,6 +47,7 @@ module.exports = ({ id, tem, acoes = [], planos = {}, extras = {}, nota = '' }) 
           const r = await c.get('GET /users', {}, { q: c.q.q, status: c.q.status, page: c.q.page, per_page: 50 });
           return [
             c.filtros([['q', 'Nome ou e-mail'], ['status', 'Situação', 'escolha', { opcoes: CONTA, nenhum: 'Todas' }]]),
+            mais.lista ? c.row(...mais.lista(c)) : '',
             c.table(r.users, [['Conta', (u) => c.lines(c.link(u.name || 'Sem nome', `conta/${u.id}`), c.muted(u.email))], ['Telefone', 'phone'], ['Plano', 'plan', plano], ['Situação', 'status', c.status(CONTA)], ['Cadastro', 'created_at', c.day]], { empty: 'Ninguém com este filtro.' }),
             c.paginas(r.page, Math.ceil(r.total / 50), r.total),
           ];
@@ -56,7 +58,7 @@ module.exports = ({ id, tem, acoes = [], planos = {}, extras = {}, nota = '' }) 
         async ver(c) {
           const { user: u, extra } = await c.get('GET /users/:id', { id: c.id });
           c.titulo(u.name || 'Sem nome', u.email, [c.url('contas'), 'Contas']);
-          return [c.kv([['Situação', c.status(CONTA)(u.status)], ['Plano', plano(u.plan)], ['Telefone', u.phone], ['Cadastro', c.when(u.created_at)], ...Object.entries(extra || {}).map(([k, v]) => [extras[k] || c.human(k), c.auto(v)])]), c.row(...botoes(c, u))];
+          return [c.kv([['Situação', c.status(CONTA)(u.status)], ['Plano', plano(u.plan)], ['Telefone', u.phone], ['Cadastro', c.when(u.created_at)], ...Object.entries(extra || {}).map(([k, v]) => [extras[k] || c.human(k), c.auto(v)])]), c.row(...botoes(c, u), ...(mais.conta ? mais.conta(c, u, extra || {}) : []))];
         },
       },
       usa('pending') && {
@@ -74,6 +76,7 @@ module.exports = ({ id, tem, acoes = [], planos = {}, extras = {}, nota = '' }) 
         },
       },
     ].filter(Boolean),
-    acoes: Object.fromEntries(acoes.map((a) => [a, a === 'set_plan' ? agir('set_plan', { rotulo: 'Trocar plano', campos: [['plan', 'Plano', 'escolha', { opcoes: planos, req: true }], MOTIVO], sensivel: true }) : ACOES[a]])),
+    comuns: acoes,
+    acoes: { ...mais.acoes, ...Object.fromEntries(acoes.map((a) => [a, a === 'set_plan' ? agir('set_plan', { rotulo: 'Trocar plano', campos: [['plan', 'Plano', 'escolha', { opcoes: planos, req: true }], MOTIVO], sensivel: true }) : ACOES[a]])) },
   };
 };

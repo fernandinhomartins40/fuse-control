@@ -87,7 +87,7 @@ for (const def of mount.defs().filter((d) => d.padrao)) {
       const r = await page(`/startups/demo${p.id && `/${p.id}`}${p.oculta ? '/u1' : ''}`), h = await r.text();
       assert.strictEqual(r.status, 200, p.id); assert.doesNotMatch(h, /undefined|\[object|<i>Ana/);
     }
-    for (const nome of Object.keys(def.acoes)) {
+    for (const nome of def.comuns) {
       calls.length = 0;
       await send(`/startups/demo/acao/${nome}`, { _p: '{"id":"u1"}', _codigo: '123456', plan: 'premium' });
       assert.strictEqual(calls.length, 0, 'sem motivo não chama o app');
@@ -96,6 +96,24 @@ for (const def of mount.defs().filter((d) => d.padrao)) {
     }
   });
 }
+
+test('metalgest: criar, editar, trocar senha e excluir ficam na área padrão', async (t) => {
+  const def = mount.defs().find((d) => d.id === 'metalgest');
+  const { page, send, calls } = await setup(t, (c) => (c.method === 'GET' ? { body: V1[c.path.replace('/fuse-admin/v1', '').split('?')[0]] || {} } : { body: { id: 'u2' } }), { ...def, id: 'demo' });
+  assert.match(await (await page('/startups/demo/contas')).text(), /acao\/criar/);
+  const h = await (await page('/startups/demo/conta/u1')).text();
+  for (const a of ['editar', 'trocarSenha', 'excluir']) assert.ok(h.includes(`acao/${a}`), a);
+  calls.length = 0;
+  await send('/startups/demo/acao/excluir', { _p: '{"id":"u1"}', _codigo: '000000' });
+  assert.strictEqual(calls.length, 0, 'excluir exige o código');
+  const r = await send('/startups/demo/acao/criar', { _p: '{}', _codigo: '123456', name: 'Beto', email: 'b@x.com', password: 'senha-inicial', role: 'USER' });
+  assert.match(r.headers.get('location'), /conta\/u2/);
+  await send('/startups/demo/acao/excluir', { _p: '{"id":"u1"}', _codigo: '123456' });
+  assert.deepStrictEqual(calls.map((c) => [c.method, c.path, c.body]), [
+    ['POST', '/users', { name: 'Beto', email: 'b@x.com', password: 'senha-inicial', role: 'USER' }],
+    ['DELETE', '/users/u1', undefined],
+  ]);
+});
 const LOJAS = { body: [{ nome: '<b>Ana</b>', preco: 1990, dono: { email: 'a@x.com' }, ativa: true }] };
 
 test('tela: escapa o que vem do app e preenche o formulário', async (t) => {

@@ -21,7 +21,7 @@
   { "id": "rapidinho", "name": "Rapidinho Entrega", "repo": "rapidinho-entrega", "tipo": "startup", "vps": "B", "domains": ["rapidinhoentrega.com.br"], "containers": ["rapidinho-"], "connector": "https://painel.rapidinhoentrega.com.br/api" },
   { "id": "rebequi", "name": "Rebequi", "repo": "rebequi", "tipo": "cliente", "vps": "B", "domains": ["rebequi.com.br"], "containers": ["rebequi-"] },
   { "id": "simvio", "name": "Simvio", "repo": "simvio", "tipo": "startup", "vps": "B", "domains": ["simvio.com.br"], "containers": ["simvio-"], "connector": "https://simvio.com.br/api" },
-  { "id": "vigiaescolar", "name": "Vigia Escolar", "repo": "vigiaescolar", "tipo": "startup", "vps": "B", "domains": ["vigiaescolar.com.br"], "containers": ["vigiaescolar-"] },
+  { "id": "vigiaescolar", "name": "Vigia Escolar", "repo": "vigiaescolar", "tipo": "startup", "vps": "B", "domains": ["vigiaescolar.com.br"], "containers": ["vigiaescolar-"], "connector": "https://vigiaescolar.com.br/api" },
   { "id": "aprenderia", "name": "Aprender IA", "repo": "aprender-ia", "tipo": "startup", "vps": "B", "domains": ["aprenderia.site"], "containers": ["aprenderia-"], "connector": "https://aprenderia.site/api" },
   { "id": "velomail", "name": "VeloMail", "repo": "velomail", "tipo": "startup", "vps": "B", "domains": ["velomail.com.br"], "containers": ["ultrazend-"], "connector": "https://www.velomail.com.br/api" },
   { "id": "zapfuse", "name": "Zap Fuse", "repo": "fuse-control", "tipo": "startup", "vps": "B", "domains": [], "containers": ["fuse-control-campanhas"] },

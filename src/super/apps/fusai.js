@@ -91,6 +91,6 @@ module.exports = {
     editarProvedor: { chamada: 'PATCH /providers/:id', rotulo: 'Editar', campos: [['name', 'Nome', 'texto', { req: true }], ['baseUrl', 'Endereço', 'url', { req: true }], ['priority', 'Ordem', 'int', { req: true, dica: 'O menor número é usado primeiro.' }], ['segundos', 'Espera máxima, em segundos', 'int', { req: true }]], corpo: ({ segundos, ...b }) => ({ ...b, timeoutMs: segundos * 1000 }), sensivel: true },
     excluirProvedor: { chamada: 'DELETE /providers/:id', rotulo: 'Excluir', perigo: true, sensivel: true },
     reprocessar: { chamada: 'POST /webhook-events/:id/reprocess', rotulo: 'Processar de novo', semCorpo: true, aviso: 'Um pagamento já creditado não é creditado outra vez.', perigo: true, feito: 'Voltou para a fila.' },
-    mudarGuarda: { chamada: 'PUT /privacy/retention', rotulo: 'Mudar prazo', campos: [['days', 'Dias', 'int', { req: true, dica: 'Zero guarda para sempre.' }]], aviso: 'Diminuir o prazo apaga registros antigos para sempre.', perigo: true, sensivel: true },
+    mudarGuarda: { chamada: 'PUT /privacy/retention', rotulo: 'Mudar prazo', campos: [['days', 'Dias', 'int', { req: true, dica: 'No mínimo 180. Zero guarda para sempre.' }]], aviso: 'Diminuir o prazo apaga registros antigos para sempre.', perigo: true, sensivel: true },
   },
 };

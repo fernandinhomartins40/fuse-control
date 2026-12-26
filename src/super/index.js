@@ -93,7 +93,8 @@ module.exports = (app, ctx, list = defs()) => {
       const a = def.acoes[name];
       if (!a) throw new Error(`ação desconhecida: ${name}`);
       const label = over.rotulo || a.rotulo;
-      const fields = (a.campos || []).map((f) => campos.draw(f, values, data)).join('');
+      // `so`: a tela mostra só parte dos campos da ação.
+      const fields = (a.campos || []).filter((f) => !over.so || over.so.includes(f[0])).map((f) => campos.draw(f, values, data)).join('');
       const code = a.sensivel && !isConfirmed(req) ? '<label>Código do autenticador<input name="_codigo" inputmode="numeric" pattern="\\d{6}" maxlength="6" autocomplete="one-time-code" required></label>' : '';
       const hidden = `<input type="hidden" name="_p" value="${esc(JSON.stringify(params))}"><input type="hidden" name="_volta" value="${esc(req.method === 'POST' ? req.body._volta : req.originalUrl)}">`;
       const warn = a.aviso ? `<p class="wide muted">${esc(a.aviso)}</p>` : '';

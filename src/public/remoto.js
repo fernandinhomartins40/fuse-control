@@ -206,7 +206,7 @@
   $('rm-full-btn').addEventListener('click', () => {
     const on = document.body.classList.toggle('rm-full');
     // Onde o navegador deixa (Android, computador), usa a tela cheia de verdade; no iPhone, a página ocupa tudo.
-    if (on) stage.requestFullscreen?.().catch(() => {});
+    if (on) $('rm-wrap').requestFullscreen?.().catch(() => {});
     else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     zoom.s = 1; follow();
   });

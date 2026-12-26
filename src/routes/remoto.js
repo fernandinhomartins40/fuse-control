@@ -4,7 +4,7 @@
 const crypto = require('crypto');
 const express = require('express');
 
-const state = { accounts: { atual: null, contas: [], perfis: [], login: null }, frame: null, ver: 0, w: 0, h: 0, at: 0, agentAt: 0, events: [], viewerAt: 0, frameWaiters: new Set(), eventWaiter: null, audited: 0 };
+const state = { accounts: { atual: null, contas: [], perfis: [], login: null }, frame: null, ver: 0, w: 0, h: 0, at: 0, agentAt: 0, events: [], viewerAt: 0, frameWaiters: new Set(), eventWaiter: null, audited: 0, vscode: new Map() };
 const KEYS = new Set(['enter', 'esc', 'tab', 'backspace', 'delete', 'up', 'down', 'left', 'right', 'home', 'end', 'page_up', 'page_down', 'space', 'win', 'f5']);
 const COMBOS = new Set(['ctrl+c', 'ctrl+v', 'ctrl+a', 'ctrl+z', 'ctrl+s', 'ctrl+l', 'ctrl+t', 'ctrl+w', 'ctrl+enter', 'alt+tab', 'alt+f4', 'win+d', 'ctrl+shift+p', 'ctrl+`']);
 
@@ -31,6 +31,27 @@ function cleanEvent(e) {
     case 'conta_login': return state.accounts.perfis.some((p) => p.perfil === e.perfil) ? { t: 'conta_login', perfil: e.perfil } : null;
     default: return null;
   }
+}
+
+// ---- VS Code (plugin em desktop/vscode): cada janela aberta manda suas abas e botões ----
+const texto = (v, max) => String(v ?? '').slice(0, max);
+const indice = (v) => { const n = Number(v); return Number.isInteger(n) && n >= 0 && n < 500 ? n : null; };
+function cleanJanela(b) {
+  if (!/^[0-9a-f-]{36}$/.test(b?.id || '')) return null;
+  const abas = (Array.isArray(b.abas) ? b.abas : []).slice(0, 80).map((a) => ({ g: indice(a?.g), i: indice(a?.i), nome: texto(a?.nome, 200), ativa: a?.ativa === true, visivel: a?.visivel === true, alterada: a?.alterada === true })).filter((a) => a.g !== null && a.i !== null);
+  const botoes = (Array.isArray(b.botoes) ? b.botoes : []).slice(0, 80).filter((x) => /^[\w:.-]{1,120}$/.test(x?.k || '')).map((x) => ({ k: x.k, nome: texto(x.nome, 60), grupo: x.grupo === 'acao' ? 'acao' : 'plugin' }));
+  return { id: b.id, nome: texto(b.nome, 120), foco: b.foco === true, abas, botoes };
+}
+// Só vale o que a própria janela informou ter.
+function cleanAcao(j, b) {
+  if (b?.acao === 'janela') return { acao: 'janela' };
+  if (b?.acao === 'botao') return j.botoes.some((x) => x.k === b.k) ? { acao: 'botao', k: b.k } : null;
+  if (b?.acao === 'aba' || b?.acao === 'fechar') return j.abas.some((a) => a.g === b.g && a.i === b.i && a.nome === b.nome) ? { acao: b.acao, g: b.g, i: b.i, nome: b.nome } : null;
+  return null;
+}
+function janelas() {
+  for (const [id, j] of state.vscode) if (Date.now() - j.at > 45000) state.vscode.delete(id); // fechou
+  return [...state.vscode.values()];
 }
 
 module.exports = (app, ctx) => {
@@ -79,13 +100,55 @@ module.exports = (app, ctx) => {
     req.on('close', () => { clearTimeout(timer); if (state.eventWaiter === reply) state.eventWaiter = null; });
   });
 
+  app.post('/api/remoto/vscode', express.json({ limit: '64kb' }), (req, res) => {
+    if (!agentOk(req)) return res.status(401).json({ error: 'chave inválida' });
+    const j = cleanJanela(req.body);
+    if (!j) return res.status(400).json({ error: 'janela inválida' });
+    const antes = state.vscode.get(j.id);
+    if (!antes && janelas().length >= 30) return res.status(429).json({ error: 'janelas demais' });
+    if (j.foco) for (const o of state.vscode.values()) o.foco = false;
+    state.vscode.set(j.id, Object.assign(antes || { fila: [], espera: null }, j, { at: Date.now() })); // o mesmo objeto: há um pedido esperando nele
+    res.json({ ok: true });
+  });
+  app.get('/api/remoto/vscode/comandos', (req, res) => {
+    if (!agentOk(req)) return res.status(401).json({ error: 'chave inválida' });
+    const j = state.vscode.get(String(req.query.id));
+    if (!j) return res.json({ conhecida: false }); // o painel reiniciou: a janela se apresenta de novo
+    j.at = Date.now();
+    let timer;
+    const reply = () => { clearTimeout(timer); j.espera = null; j.at = Date.now(); res.json({ acoes: j.fila.splice(0) }); };
+    if (j.fila.length) return reply();
+    j.espera?.();
+    timer = setTimeout(reply, 20000);
+    j.espera = reply;
+    res.on('close', () => { clearTimeout(timer); if (j.espera === reply) j.espera = null; });
+  });
+
   // ---- Dono, no painel ----
+  app.get('/remoto/vscode', requireLogin, (req, res) => res.json({ janelas: janelas().map(({ id, nome, foco, abas, botoes }) => ({ id, nome, foco, abas, botoes })) }));
+  app.post('/remoto/vscode', requireLogin, express.json({ limit: '4kb' }), (req, res) => {
+    const j = janelas().find((x) => x.id === req.body?.id);
+    if (!j) return res.status(404).json({ error: 'Esta janela do VS Code fechou.' });
+    const a = cleanAcao(j, req.body);
+    if (!a) return res.status(400).json({ error: 'A lista mudou. Tente de novo.' });
+    j.fila.push(a);
+    if (j.fila.length > 50) j.fila.shift();
+    j.espera?.();
+    res.json({ ok: true });
+  });
   app.get('/remoto', requireLogin, (req, res) => {
     if (Date.now() - state.audited > 30 * 60000) { audit({ action: 'remoto.abrir' }); state.audited = Date.now(); }
     res.send(views.page('Computador, Fuse Control', `${views.header('/remoto')}<main class="remote-main">
 <div class="rm-top">
   <div><h1>Computador</h1><p><span id="rm-status" class="rm-dot">Conectando</span></p></div>
   <button id="rm-full-top" class="btn" type="button">${icon('maximize')}Tela cheia</button>
+</div>
+<div id="rm-wrap" class="rm-wrap">
+<div id="rm-vsc" class="rm-vsc" hidden>
+  <div class="rv-top"><label class="vh" for="rv-win">Janela do VS Code</label><select id="rv-win"></select>
+    <button type="button" data-rv="plugin" aria-expanded="false">Plugins</button><button type="button" data-rv="acao" aria-expanded="false">Ações</button></div>
+  <div id="rv-tabs" class="rv-tabs" role="group" aria-label="Abas do VS Code"></div>
+  <div id="rv-panel" class="rv-panel" hidden></div>
 </div>
 <div id="rm-stage" class="rm-stage">
   <div id="rm-view" class="rm-view"><img id="rm-screen" alt="Tela do computador" draggable="false"><span id="rm-cursor" class="rm-cursor" aria-hidden="true"></span></div>
@@ -100,14 +163,16 @@ ${[['ctrl+c', 'Copiar'], ['ctrl+v', 'Colar'], ['ctrl+a', 'Tudo'], ['ctrl+z', 'De
     <button type="button" data-right>Botão direito</button><button type="button" data-zoom-reset>Zoom normal</button></div>
   <textarea id="rm-kbd" class="rm-kbd" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Teclado do computador"></textarea>
 </div>
+</div>
 <details class="rm-help"><summary>Como usar</summary><ul>
+  <li><b>VS Code</b>: escolha a janela, toque na aba para abrir e no × para fechar. <b>Plugins</b> troca entre Claude, Codex, arquivos e terminal; <b>Ações</b> abre conversa nova, aumenta a letra e deixa só a aba na tela.</li>
   <li><b>Modo toque</b> (padrão): toque onde quer clicar; segure um pouco = botão direito; arraste = selecionar ou mover.</li>
   <li><b>Modo mouse</b> (como o RustDesk): arraste um dedo para mover a seta e toque para clicar nela; dois toques e segure = arrastar.</li>
   <li><b>Dois dedos</b>: toque = botão direito, arraste = rolar, pinça = zoom.</li>
   <li>${icon('keyboard')} abre o teclado do celular; ${icon('ellipsis')} tem os atalhos (copiar, colar, Esc...).</li>
 </ul></details>
 <section id="rm-accounts" class="card rm-acc" hidden></section>
-</main>`, { scripts: ['/static/remoto.js'] }));
+</main>`, { scripts: ['/static/remoto.js', '/static/remoto-vscode.js'] }));
   });
   // Tela mais nova que a versão informada (espera até 8 s por uma nova).
   app.get('/remoto/tela', requireLogin, (req, res) => {

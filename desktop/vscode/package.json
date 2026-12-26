@@ -1,0 +1,12 @@
+{
+  "name": "fuse-remoto",
+  "displayName": "Fuse Remoto",
+  "description": "Mostra as janelas, abas e plugins do VS Code no painel Fuse Control (tela Computador) e troca entre eles pelo celular.",
+  "version": "1.0.0",
+  "publisher": "fuse",
+  "engines": { "vscode": "^1.90.0" },
+  "extensionKind": ["ui"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./extension.js",
+  "capabilities": { "untrustedWorkspaces": { "supported": true }, "virtualWorkspaces": true }
+}

@@ -32,6 +32,14 @@ $contas = Join-Path $home_ 'contas'
 New-Item -ItemType Directory -Force $contas | Out-Null
 icacls $contas /inheritance:r /grant:r "$($env:USERNAME):(OI)(CI)F" | Out-Null
 
+# Plugin do VS Code: abas e plugins em botões no celular
+$code = (Get-Command code.cmd -ErrorAction SilentlyContinue).Source
+if ($code) {
+  $vsix = Join-Path $home_ 'fuse-remoto.vsix'
+  & $pyexe (Join-Path $PSScriptRoot 'vscode\empacotar.py') $vsix
+  & $code --install-extension $vsix --force
+}
+
 # 3. Começa com o Windows e volta sozinho se cair
 $action = New-ScheduledTaskAction -Execute $py -Argument ('"' + (Join-Path $home_ 'fuse-remoto.py') + '"')
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME

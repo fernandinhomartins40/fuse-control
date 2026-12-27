@@ -1,11 +1,9 @@
 // VS Code no celular: a tela /vscode conversa com o programa do PC (desktop/pc) por aqui.
 // O PC liga para fora com a chave REMOTE_TOKEN, busca pedidos e devolve respostas. Nada das conversas é guardado no painel.
-// Dá poder total sobre o computador: além do login, cada aparelho precisa do código do autenticador uma vez a cada 30 dias.
+// Quem entra é o dono logado no painel (senha + autenticador), como na tela Computador.
 const crypto = require('crypto');
 const express = require('express');
 
-const DIAS = 30;
-const COOKIE = 'fc_pc';
 // Método -> prazo em ms. Só estes chegam ao PC.
 const METODOS = { projetos: 30e3, pastas: 20e3, criarPasta: 20e3, repos: 60e3, clonar: 20e3, abrirVscode: 20e3, arquivos: 20e3, lerArquivo: 30e3, salvarArquivo: 20e3, buscar: 40e3, gitEstado: 40e3, gitDiff: 40e3, gitCommit: 60e3, gitEnviar: 40e3, gitReceber: 20e3, terminal: 20e3, lerTarefa: 40e3, tarefas: 20e3, pararTarefa: 20e3, conversas: 60e3, conversa: 60e3, enviar: 60e3, responder: 20e3, parar: 40e3, pararTudo: 20e3 };
 const REGISTRAR = new Set(['criarPasta', 'clonar', 'abrirVscode', 'salvarArquivo', 'gitCommit', 'gitEnviar', 'gitReceber', 'terminal', 'enviar', 'parar', 'pararTudo']);
@@ -30,9 +28,8 @@ function pedir(metodo, args) {
 }
 
 module.exports = (app, ctx) => {
-  const { views, requireLogin, audit, db, auth, form, confirmCode } = ctx;
-  const { icon, esc } = views;
-  db.exec('CREATE TABLE IF NOT EXISTS pc_aparelhos (token_hash TEXT PRIMARY KEY, nome TEXT NOT NULL, criado INTEGER NOT NULL, expira INTEGER NOT NULL)');
+  const { views, requireLogin, audit, db } = ctx;
+  const { icon } = views;
 
   // ---- Programa do PC ----
   const agente = (req, res, next) => (agentOk(req) ? next() : res.status(401).json({ error: 'chave inválida' }));
@@ -54,44 +51,21 @@ module.exports = (app, ctx) => {
   });
 
   // ---- Dono, no celular ----
-  const token = (req) => (String(req.headers.cookie || '').match(/(?:^|;\s*)fc_pc=([\w-]{43})(?:;|$)/) || [])[1];
-  const liberado = (req) => { const t = token(req); return Boolean(t && db.prepare('SELECT 1 FROM pc_aparelhos WHERE token_hash = ? AND expira > ?').get(auth.sha256(t), Date.now())); };
   const pagina = (corpo, scripts = []) => views.page('VS Code, Fuse Control', `<link rel="stylesheet" href="${views.asset('vscode.css')}">${corpo}`, { app: false, scripts });
 
-  function entrar(res, erro = '', status = 200) {
-    res.status(status).send(pagina(`<main class="vs-entrar"><img src="/static/emblema.webp" alt="" width="52" height="64"><h1>VS Code no celular</h1>
-<p>Esta tela controla seu computador inteiro. Confirme com o autenticador para liberar este aparelho por ${DIAS} dias.</p>
-${erro ? `<p class="vs-erro" role="alert">${esc(erro)}</p>` : ''}
-<form method="post" action="/vscode/liberar"><label for="codigo">Código do autenticador</label><input id="codigo" name="codigo" inputmode="numeric" autocomplete="one-time-code" pattern="\\d{6}" maxlength="6" required autofocus><button>Liberar este aparelho</button></form>
-<a href="/">Voltar ao painel</a></main>`));
-  }
   const ICONES = ['arrow-left', 'arrow-up', 'chevron-right', 'plus', 'search', 'folder', 'file', 'folder-git-2', 'terminal', 'messages', 'git-branch', 'square', 'x', 'image', 'monitor', 'external-link', 'users', 'ellipsis', 'rocket', 'circle-check', 'triangle-alert', 'log-out', 'pencil', 'copy'];
 
   app.get('/vscode', requireLogin, (req, res) => {
-    if (!liberado(req)) return entrar(res);
     res.send(pagina(`<div id="vs" class="vs"><p class="vs-vazio">Abrindo…</p></div><div hidden>${ICONES.map((n) => `<i data-i="${n}">${icon(n)}</i>`).join('')}</div>`, ['/static/vscode.js']));
   });
-  app.post('/vscode/liberar', requireLogin, form, (req, res) => {
-    let ok = false;
-    try { ok = confirmCode(req, req.body.codigo); } catch (e) { return entrar(res, e.message, 429); }
-    if (!ok) return entrar(res, 'Código do autenticador não confere. Tente o próximo código.', 400);
-    const t = crypto.randomBytes(32).toString('base64url');
-    const nome = String(req.get('user-agent') || '').match(/iPhone|iPad|Android|Windows|Macintosh|Linux/)?.[0] || 'Aparelho';
-    db.prepare('DELETE FROM pc_aparelhos WHERE expira < ?').run(Date.now());
-    db.prepare('INSERT INTO pc_aparelhos (token_hash, nome, criado, expira) VALUES (?, ?, ?, ?)').run(auth.sha256(t), nome, Date.now(), Date.now() + DIAS * 86_400_000);
-    res.cookie(COOKIE, t, { httpOnly: true, secure: req.secure, sameSite: 'lax', maxAge: DIAS * 86_400_000, path: '/vscode' });
-    audit({ action: 'vscode.liberar', target: nome });
-    res.redirect(303, '/vscode');
-  });
-  const aparelho = (req, res, next) => (liberado(req) ? next() : res.status(403).json({ sair: true }));
-  // Desliga na hora: esquece todos os aparelhos e para o que foi começado por aqui.
-  app.post('/vscode/desligar', requireLogin, express.json({ limit: '1kb' }), aparelho, async (req, res) => {
-    db.prepare('DELETE FROM pc_aparelhos').run();
+  // Desliga na hora: sai do painel em todos os aparelhos e para o que foi começado por aqui.
+  app.post('/vscode/desligar', requireLogin, express.json({ limit: '1kb' }), async (req, res) => {
+    db.prepare('DELETE FROM sessions').run();
     audit({ action: 'vscode.desligar' });
     const r = online() ? await pedir('pararTudo', {}) : { ok: false };
     res.json({ ok: true, parou: r.ok });
   });
-  app.post('/vscode/api', requireLogin, aparelho, express.json({ limit: '20mb' }), async (req, res) => {
+  app.post('/vscode/api', requireLogin, express.json({ limit: '20mb' }), async (req, res) => {
     const { metodo, args } = req.body || {};
     if (typeof metodo !== 'string' || !Object.hasOwn(METODOS, metodo)) return res.status(400).json({ ok: false, erro: 'Pedido desconhecido.' });
     if (!online()) return res.json({ ok: false, desligado: true, erro: 'O computador está desligado ou sem internet.' });

@@ -70,7 +70,4 @@ body{background:var(--night);color:var(--night-text);overscroll-behavior:none}
 .vs-img{max-width:100%;border-radius:12px;background:#fff}
 .vs h2{font-size:15px;color:var(--fraco);font-weight:600;margin-top:20px}
 .vs-pedido h2{margin-top:0}
-.vs-entrar{min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;max-width:400px;margin:0 auto;padding:24px;text-align:center}
-.vs-entrar p{color:var(--night-muted);margin:0}.vs-entrar form{width:100%;display:grid;gap:10px;text-align:left}.vs-entrar input{width:100%;font-size:24px;letter-spacing:.3em;text-align:center;min-height:56px;border-radius:14px;border:1px solid var(--night-line);background:var(--night-2);color:#fff}
-.vs-entrar button{min-height:52px;border-radius:14px;border:0;background:var(--grad);color:#fff;font:600 16px Figtree,system-ui,sans-serif}.vs-entrar .vs-erro{color:#ff8fa6}.vs-entrar a{color:var(--night-muted)}
 @media (prefers-reduced-motion:reduce){.vs-ponto.trabalhando{animation:none}}

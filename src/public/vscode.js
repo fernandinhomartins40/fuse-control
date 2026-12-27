@@ -27,7 +27,7 @@
   async function post(url, corpo) {
     let r;
     try { r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) }); } catch { throw new Error('Sem internet neste aparelho.'); }
-    if (r.redirected || r.status === 403) { location.reload(); return new Promise(() => {}); } // login ou liberação venceu
+    if (r.redirected) { location.reload(); return new Promise(() => {}); } // o login venceu
     if (r.status === 413) throw new Error('Ficou grande demais para enviar. Tire uma foto.');
     if (!(r.headers.get('content-type') || '').includes('json')) throw new Error('O painel não respondeu direito. Tente de novo.');
     return r.json();
@@ -447,7 +447,7 @@
     const corpo = rola();
     tela({ titulo: 'Mais opções', corpo, volta: () => ir('') });
     const link = (href, icone, t, s) => h('a', { class: 'vs-item', href, style: 'display:flex;align-items:center;gap:12px;padding:10px 14px;min-height:62px;text-decoration:none' }, ic(icone), h('span', {}, h('b', {}, t), h('small', {}, s)));
-    const des = btn('Desligar o acesso agora', () => { if (confirm('Desligar o acesso de todos os aparelhos?\n\nO que foi começado pelo celular para. O VS Code do computador continua normal. Para voltar, use o código do autenticador.')) fazer(des, async () => { await post('/vscode/desligar', {}); location.href = '/'; }); }, { icone: 'log-out', cls: 'perigo' });
+    const des = btn('Desligar o acesso agora', () => { if (confirm('Sair do painel em todos os aparelhos, inclusive neste?\n\nO que foi começado pelo celular para. O VS Code do computador continua normal.\n\nPara entrar de novo você vai precisar da senha e do código do autenticador. Não faça isso se estiver sem ele.')) fazer(des, async () => { await post('/vscode/desligar', {}); location.href = '/'; }); }, { icone: 'log-out', cls: 'perigo' });
     corpo.append(h('div', { class: 'vs-lista' }, link('/remoto', 'monitor', 'Ver a tela do computador', 'O monitor de sempre'), link('/', 'arrow-left', 'Voltar ao painel', 'Fuse Control')), des);
   }
 

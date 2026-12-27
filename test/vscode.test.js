@@ -3,39 +3,32 @@ const assert = require('node:assert');
 const express = require('express');
 const Database = require('better-sqlite3');
 const views = require('../src/views');
-const auth = require('../src/auth');
 
-test('VS Code no celular: só aparelho liberado manda, só método da lista chega ao PC, e desligar corta na hora', async (t) => {
+test('VS Code no celular: só o dono logado manda, só método da lista chega ao PC, e desligar corta na hora', async (t) => {
   process.env.REMOTE_TOKEN = 'r'.repeat(48);
   const app = express();
   let logado = true;
   const registros = [];
+  const db = new Database(':memory:');
+  db.exec("CREATE TABLE sessions (token_hash TEXT, expires_at INTEGER); INSERT INTO sessions VALUES ('a', 1)");
   const rota = require('../src/routes/vscode');
-  rota(app, { views, auth, db: new Database(':memory:'), form: express.urlencoded({ extended: false }), confirmCode: (q, c) => c === '123456', requireLogin: (q, s, n) => (logado ? n() : s.redirect('/login')), audit: (a) => registros.push(a) });
+  rota(app, { views, db, requireLogin: (q, s, n) => (logado ? n() : s.redirect('/login')), audit: (a) => registros.push(a) });
   const server = app.listen(0);
   t.after(() => { server.close(); server.closeAllConnections(); delete process.env.REMOTE_TOKEN; });
   const base = `http://127.0.0.1:${server.address().port}`;
   const chave = { Authorization: `Bearer ${'r'.repeat(48)}` };
   const json = (url, corpo, h = {}) => fetch(base + url, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/json', ...h }, body: JSON.stringify(corpo) });
-  const liberar = (codigo) => fetch(`${base}/vscode/liberar`, { method: 'POST', redirect: 'manual', body: new URLSearchParams({ codigo }) });
 
   assert.strictEqual((await fetch(`${base}/api/pc/pedidos`)).status, 401);
   assert.strictEqual((await json('/api/pc/resposta', { id: 'x', ok: true })).status, 401);
-  assert.match(await (await fetch(`${base}/vscode`)).text(), /Liberar este aparelho/);
-  assert.strictEqual((await json('/vscode/api', { metodo: 'projetos' })).status, 403, 'login sem liberar o aparelho não basta');
-  const errado = await liberar('000000');
-  assert.strictEqual(errado.status, 400); assert.strictEqual(errado.headers.get('set-cookie'), null);
-  const cookie = (await liberar('123456')).headers.get('set-cookie');
-  assert.match(cookie, /HttpOnly/);
-  const eu = { Cookie: cookie.split(';')[0] };
-  assert.match(await (await fetch(`${base}/vscode`, { headers: eu })).text(), /vscode\.js/);
-  assert.strictEqual((await json('/vscode/api', { metodo: 'projetos' }, eu).then((r) => r.json())).desligado, true);
-  for (const metodo of ['formatar', 'constructor', '__proto__', null]) assert.strictEqual((await json('/vscode/api', { metodo }, eu)).status, 400);
+  assert.match(await (await fetch(`${base}/vscode`)).text(), /vscode\.js/);
+  assert.strictEqual((await json('/vscode/api', { metodo: 'projetos' }).then((r) => r.json())).desligado, true);
+  for (const metodo of ['formatar', 'constructor', '__proto__', null]) assert.strictEqual((await json('/vscode/api', { metodo })).status, 400);
 
   const buscar = () => fetch(`${base}/api/pc/pedidos`, { headers: chave }).then((r) => r.json());
   let espera = buscar();
   await new Promise((r) => setTimeout(r, 50));
-  const pedido = json('/vscode/api', { metodo: 'terminal', args: { projeto: 'C:\\x', comando: 'segredo' } }, eu).then((r) => r.json());
+  const pedido = json('/vscode/api', { metodo: 'terminal', args: { projeto: 'C:\\x', comando: 'segredo' } }).then((r) => r.json());
   const [p] = (await espera).pedidos;
   assert.deepStrictEqual([p.metodo, p.args.comando], ['terminal', 'segredo']);
   await json('/api/pc/resposta', { id: p.id, ok: true, dados: { tarefa: 'a' } }, chave);
@@ -45,14 +38,15 @@ test('VS Code no celular: só aparelho liberado manda, só método da lista cheg
 
   espera = buscar();
   await new Promise((r) => setTimeout(r, 50));
-  const desligar = json('/vscode/desligar', {}, eu).then((r) => r.json());
+  const desligar = json('/vscode/desligar', {}).then((r) => r.json());
   const [parar] = (await espera).pedidos;
   assert.strictEqual(parar.metodo, 'pararTudo');
   await json('/api/pc/resposta', { id: parar.id, ok: true, dados: {} }, chave);
   assert.deepStrictEqual(await desligar, { ok: true, parou: true });
-  assert.strictEqual((await json('/vscode/api', { metodo: 'projetos' }, eu)).status, 403);
+  assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM sessions').get().n, 0, 'sai do painel em todos os aparelhos');
   logado = false;
-  assert.strictEqual((await fetch(`${base}/vscode`, { redirect: 'manual', headers: eu })).status, 302);
+  assert.strictEqual((await fetch(`${base}/vscode`, { redirect: 'manual' })).status, 302);
+  assert.strictEqual((await json('/vscode/api', { metodo: 'projetos' })).status, 302, 'sem login nada chega ao PC');
 });
 
 test('a lista de métodos do painel é a mesma do programa do PC, e ele não sai da pasta do projeto', async () => {

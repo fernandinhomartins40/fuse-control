@@ -52,4 +52,7 @@ powercfg /change hibernate-timeout-ac 0
 
 Stop-ScheduledTask -TaskName 'Fuse Remoto' -ErrorAction SilentlyContinue
 Start-ScheduledTask -TaskName 'Fuse Remoto'
+
+# 5. Tela "VS Code" do painel
+& (Join-Path $PSScriptRoot 'pc\instalar.ps1')
 Write-Host 'Pronto! Abra https://painel.fuseagencia.com.br/remoto no celular.' -ForegroundColor Green

@@ -80,7 +80,7 @@ module.exports = (app, ctx) => {
     if (req.originalUrl === PREFIX || req.originalUrl.startsWith(`${PREFIX}?`)) {
       if (Date.now() - state.audited > 30 * 60_000) { audit({ action: 'projetos.abrir' }); state.audited = Date.now(); }
       // Plano B: a tela do computador, para quando o codefuse não responde.
-      const planoB = '<p class="pj-b"><a href="/remoto">Computador (plano B)</a></p>';
+      const planoB = '<p class="pj-b"><a href="/vscode">VS Code</a> · <a href="/remoto">Computador (plano B)</a></p>';
       const body = online()
         ? `<iframe class="pj-frame" src="${PREFIX}/" title="Projetos do Fuseco"></iframe>${planoB}`
         : `<h1>Projetos</h1><div class="notice"><b>Computador desligado.</b> ${lastSeen()}</div><p class="muted">Ligue o computador e abra o Fuseco. Esta tela confere de novo a cada 30 s.</p>${planoB}`;

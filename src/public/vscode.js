@@ -1,0 +1,462 @@
+// VS Code no celular: projetos, conversas do Claude e do Codex, arquivos, Git e terminal do computador.
+(() => {
+  const raiz = document.getElementById('vs');
+  if (!raiz) return;
+
+  // ---- Base ----
+  const h = (tag, props = {}, ...filhos) => {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v == null || v === false) continue;
+      if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+      else if (k === 'class') e.className = v;
+      else if (k in e && k !== 'list' && typeof v !== 'string') e[k] = v;
+      else e.setAttribute(k, v === true ? '' : v);
+    }
+    e.append(...filhos.flat(9).filter((f) => f != null && f !== false && f !== ''));
+    return e;
+  };
+  const ic = (n) => document.querySelector(`[data-i="${n}"] svg`).cloneNode(true);
+  const btn = (rotulo, onclick, { icone, cls = '', ...p } = {}) => h('button', { type: 'button', class: `vs-btn ${cls}`, onclick, ...p }, icone && ic(icone), rotulo);
+  const icBtn = (nome, rotulo, onclick, cls = '') => h('button', { type: 'button', class: `vs-ic ${cls}`, 'aria-label': rotulo, title: rotulo, onclick }, ic(nome));
+  const ha = (ms) => { const s = (Date.now() - ms) / 1000; return s < 60 ? 'agora' : s < 3600 ? `há ${Math.round(s / 60)} min` : s < 86400 ? `há ${Math.round(s / 3600)} h` : s < 86400 * 30 ? `há ${Math.round(s / 86400)} d` : new Date(ms).toLocaleDateString('pt-BR'); };
+  const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+  const guardar = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch { /* modo privado */ } };
+  const pegar = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
+
+  async function post(url, corpo) {
+    let r;
+    try { r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) }); } catch { throw new Error('Sem internet neste aparelho.'); }
+    if (r.redirected || r.status === 403) { location.reload(); return new Promise(() => {}); } // login ou liberação venceu
+    if (r.status === 413) throw new Error('Ficou grande demais para enviar. Tire uma foto.');
+    if (!(r.headers.get('content-type') || '').includes('json')) throw new Error('O painel não respondeu direito. Tente de novo.');
+    return r.json();
+  }
+  async function api(metodo, args = {}) {
+    const r = await post('/vscode/api', { metodo, args });
+    if (!r.ok) throw Object.assign(new Error(r.erro || 'Não deu certo.'), { desligado: r.desligado });
+    return r.dados;
+  }
+
+  const ir = (tela, q = {}) => { location.hash = `#/${tela}?${new URLSearchParams(q)}`; };
+  const nomeDe = (p) => String(p).split(/[\\/]/).filter(Boolean).pop() || p;
+  let vez = 0; // cada troca de tela invalida o que a anterior ainda esperava
+  let voltarPara = null;
+  const voltar = () => { if (voltarPara) voltarPara(); else ir(''); };
+
+  function tela({ titulo, sub, acoes = [], corpo, pe, volta }) {
+    voltarPara = volta || null;
+    raiz.replaceChildren(
+      h('header', { class: 'vs-topo' }, volta ? icBtn('arrow-left', 'Voltar', voltar) : h('a', { class: 'vs-ic', href: '/', 'aria-label': 'Voltar ao painel', style: 'display:grid;place-items:center;width:46px;height:46px' }, h('img', { src: '/static/emblema.webp', alt: '', width: '24', height: '30' })), h('div', {}, h('h1', {}, titulo), sub && h('small', {}, sub)), acoes),
+      corpo, ...(pe ? [pe] : []));
+  }
+  const rola = (...f) => h('main', { class: 'vs-rola' }, ...f);
+  const carregando = (t = 'Carregando…') => h('p', { class: 'vs-vazio', role: 'status' }, t);
+  const aviso = (t, erro = true) => h('p', { class: `vs-aviso${erro ? ' erro' : ''}`, role: 'alert' }, t);
+  // Preenche `onde` com o resultado; se falhar, mostra o motivo e um botão de tentar de novo.
+  async function carregar(onde, fn) {
+    const eu = vez;
+    onde.replaceChildren(carregando());
+    try { const f = await fn(); if (eu === vez) onde.replaceChildren(...[f].flat(9).filter(Boolean)); } catch (e) { if (eu === vez) onde.replaceChildren(aviso(e.message), btn('Tentar de novo', () => carregar(onde, fn))); }
+  }
+  async function fazer(botao, fn) {
+    botao.disabled = true;
+    try { return await fn(); } catch (e) { alert(e.message); } finally { botao.disabled = false; }
+  }
+
+  // ---- Texto do Claude (markdown) sem nunca usar HTML vindo de fora ----
+  function linhaMd(t) {
+    const out = [];
+    const re = /`([^`]+)`|\*\*([^*]+(?:\*(?!\*)[^*]*)*)\*\*|\[([^\]]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>()]+)/g;
+    let i = 0, m;
+    while ((m = re.exec(t))) {
+      out.push(t.slice(i, m.index)); i = re.lastIndex;
+      if (m[1]) out.push(h('code', {}, m[1]));
+      else if (m[2]) out.push(h('b', {}, linhaMd(m[2])));
+      else { const url = m[4] || m[5]; out.push(/^https?:\/\//.test(url) ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, m[3] || url) : h('b', {}, m[3])); }
+    }
+    out.push(t.slice(i));
+    return out;
+  }
+  function md(texto) {
+    const out = [], ls = texto.split('\n');
+    const cel = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+    for (let i = 0; i < ls.length; i++) {
+      const l = ls[i];
+      if (!l.trim()) continue;
+      if (/^\s*```/.test(l)) { const c = []; while (++i < ls.length && !/^\s*```/.test(ls[i])) c.push(ls[i]); out.push(h('pre', {}, h('code', {}, c.join('\n')))); continue; }
+      const t = l.match(/^#{1,6}\s+(.*)/);
+      if (t) { out.push(h('h3', {}, linhaMd(t[1]))); continue; }
+      if (/^\s*([-*_])\1{2,}\s*$/.test(l)) continue;
+      if (l.includes('|') && /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(ls[i + 1] || '')) {
+        const linhas = []; const cab = cel(l); i++;
+        while (ls[i + 1]?.includes('|')) linhas.push(cel(ls[++i]));
+        out.push(h('div', { class: 'vs-tab' }, h('table', {}, h('tr', {}, cab.map((c) => h('th', {}, linhaMd(c)))), linhas.map((r) => h('tr', {}, r.map((c) => h('td', {}, linhaMd(c)))))))); continue;
+      }
+      const li = /^\s*(?:([-*+])|(\d+)[.)])\s+(.*)/;
+      if (li.test(l)) {
+        const num = l.match(li)[2], itens = [];
+        for (; i < ls.length; i++) { const m = ls[i].match(li); if (m) itens.push(m[3]); else if (ls[i].trim() && /^\s{2,}/.test(ls[i]) && itens.length) itens[itens.length - 1] += ` ${ls[i].trim()}`; else break; }
+        i--;
+        out.push(h(num ? 'ol' : 'ul', num ? { start: num } : {}, itens.map((x) => h('li', {}, linhaMd(x))))); continue;
+      }
+      const p = [l.replace(/^>\s?/, '')];
+      while (ls[i + 1]?.trim() && !/^\s*(```|#{1,6}\s|[-*+]\s|\d+[.)]\s)/.test(ls[i + 1]) && !ls[i + 1].includes('|')) p.push(ls[++i].replace(/^>\s?/, ''));
+      out.push(h('p', {}, p.flatMap((x, k) => (k ? [h('br'), ...linhaMd(x)] : linhaMd(x)))));
+    }
+    return out;
+  }
+
+  // ---- Projetos ----
+  const SIT = { trabalhando: ['trabalhando', 'trabalhando'], esperando: ['esperando', 'precisa de você'], trabalhando_pc: ['trabalhando', 'trabalhando no computador'], esperando_pc: ['esperando', 'esperando você no computador'], no_pc: ['aberta', 'aberta no VS Code'], parada: ['aberta', 'aberta aqui'], fechada: ['', ''] };
+  function telaProjetos() {
+    const onde = h('div', { class: 'vs-cont' });
+    let todos = [];
+    const lista = h('div', { class: 'vs-lista' });
+    const pintar = () => {
+      const q = busca.value.trim().toLowerCase();
+      const v = todos.filter((p) => p.nome.toLowerCase().includes(q));
+      lista.replaceChildren(...(v.length ? v.map((p) => h('button', { type: 'button', class: 'vs-item', onclick: () => ir('p', { d: p.caminho }) },
+        h('i', { class: `vs-ponto ${p.esperando ? 'esperando' : p.trabalhando ? 'trabalhando' : p.abertas ? 'aberta' : ''}` }),
+        h('span', {}, h('b', {}, p.nome), h('small', {}, [p.esperando ? 'precisa de você' : p.trabalhando ? `${p.trabalhando} trabalhando agora` : p.abertas ? 'aberto no computador' : ha(p.em), p.ramo].filter(Boolean).join(' · '))), ic('chevron-right'))) : [h('p', { class: 'vs-vazio' }, 'Nenhum projeto com esse nome.')]));
+    };
+    const busca = h('input', { class: 'vs-campo', type: 'search', placeholder: 'Procurar projeto', 'aria-label': 'Procurar projeto', oninput: pintar });
+    tela({ titulo: 'VS Code', sub: 'Seus projetos no computador', acoes: [icBtn('users', 'Contas do Claude', () => ir('contas')), icBtn('ellipsis', 'Mais opções', () => ir('mais'))], corpo: rola(btn('Novo projeto', () => ir('novo'), { icone: 'plus', cls: 'forte' }), busca, onde) });
+    carregar(onde, async () => { todos = (await api('projetos')).projetos; pintar(); return lista; });
+  }
+
+  const abaPe = (d, atual) => h('nav', { class: 'vs-abas', 'aria-label': 'Partes do projeto' }, [['', 'messages', 'Conversas'], ['arquivos', 'folder', 'Arquivos'], ['mudancas', 'git-branch', 'Mudanças'], ['terminal', 'terminal', 'Terminal']].map(([a, i, n]) => h('button', { type: 'button', 'aria-current': a === atual ? 'page' : null, onclick: () => location.replace(`#/p?${new URLSearchParams({ d, a })}`) }, ic(i), n)));
+  function telaProjeto(q) {
+    const d = q.get('d'), a = q.get('a') || '';
+    const corpo = rola();
+    const noPc = icBtn('monitor', 'Abrir no VS Code do computador', () => fazer(noPc, async () => { await api('abrirVscode', { caminho: d }); alert('Abri este projeto no VS Code do computador.'); }));
+    tela({ titulo: nomeDe(d), sub: d, acoes: [noPc], corpo, pe: abaPe(d, a), volta: () => ir('') });
+    ({ '': conversas, arquivos, mudancas, terminal }[a] || conversas)(corpo, d, q);
+  }
+
+  function conversas(corpo, d) {
+    const onde = h('div');
+    const nova = (ia) => ir('c', { ia, p: d });
+    corpo.append(h('div', { class: 'vs-dupla' }, btn('Claude', () => nova('claude'), { icone: 'plus', cls: 'forte', 'aria-label': 'Nova conversa com o Claude' }), btn('Codex', () => nova('codex'), { icone: 'plus', 'aria-label': 'Nova conversa com o Codex' })), onde);
+    const pintar = (conversas, resto) => [resto, conversas.length ? h('div', { class: 'vs-lista' }, conversas.map((c) => h('button', { type: 'button', class: 'vs-item', onclick: () => ir('c', { ia: c.ia, id: c.id, p: d }) },
+        h('i', { class: `vs-ponto ${SIT[c.situacao]?.[0] || ''}` }), h('span', {}, h('b', {}, c.titulo), h('small', {}, [c.ia === 'claude' ? 'Claude' : 'Codex', SIT[c.situacao]?.[1], ha(c.em)].filter(Boolean).join(' · '))), ic('chevron-right')))) : !resto && h('p', { class: 'vs-vazio' }, 'Nenhuma conversa neste projeto ainda. Comece uma acima.')];
+    const eu = vez;
+    carregar(onde, async () => {
+      const doClaude = await api('conversas', { projeto: d, ia: 'claude' });
+      api('conversas', { projeto: d, ia: 'codex' }).then((x) => [[...doClaude, ...x].sort((a, b) => b.em - a.em), ''], (e) => [doClaude, aviso(`Codex: ${e.message}`)])
+        .then(([l, resto]) => { if (eu === vez) onde.replaceChildren(...pintar(l, resto).filter(Boolean)); });
+      return pintar(doClaude, h('p', { class: 'vs-nota', style: 'margin-bottom:10px' }, 'Procurando as conversas do Codex…'));
+    });
+  }
+
+  // ---- Conversa ----
+  const MODOS = [['auto', 'Automático'], ['acceptEdits', 'Edita sozinho'], ['default', 'Pergunta antes'], ['plan', 'Só planeja']];
+  const MODELOS = [['', 'Modelo padrão'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']];
+  async function reduzir(arquivo) {
+    const url = URL.createObjectURL(arquivo);
+    try {
+      const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('Não consegui abrir esta foto.')); i.src = url; });
+      const k = Math.min(1, 1568 / Math.max(img.width, img.height));
+      const c = h('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+      const dados = c.toDataURL('image/jpeg', 0.85);
+      return { tipo: 'image/jpeg', dados: dados.slice(dados.indexOf(',') + 1), url: dados };
+    } finally { URL.revokeObjectURL(url); }
+  }
+  function telaConversa(q) {
+    const eu = vez, ia = q.get('ia') === 'codex' ? 'codex' : 'claude', d = q.get('p');
+    let id = q.get('id'), versao = null, limite = 60, situacao = 'fechada', fotos = [], indo = null, mexeuModo = false;
+    const rascunho = `vs-rascunho:${id || d + ia}`;
+    const nomeIa = ia === 'claude' ? 'Claude' : 'Codex';
+    const msgs = h('div', { class: 'vs-msgs' }), topo = h('div'), fim = h('div', { class: 'vs-msgs' });
+    const corpo = rola(topo, msgs, fim);
+    const nos = new Map(); // só troca na tela a mensagem que mudou
+    const noFim = () => corpo.scrollHeight - corpo.scrollTop - corpo.clientHeight < 140;
+    const descer = () => { corpo.scrollTop = corpo.scrollHeight; };
+
+    const acao = (a) => h('details', { class: 'vs-acoes' }, h('summary', {}, ic('chevron-right'), h('span', { class: a.erro ? 'ruim' : '' }, `${a.nome}${a.texto ? `: ${a.texto}` : ''}`), !a.pronta && ['trabalhando', 'trabalhando_pc'].includes(situacao) && h('i', { class: 'vs-ponto trabalhando' })), a.detalhe && h('pre', { class: 'vs-pre' }, a.detalhe), a.saida && h('pre', { class: 'vs-pre' }, a.saida));
+    function bloco(m) {
+      if (m.grupo) { const u = m.grupo.at(-1); return m.grupo.length === 1 ? acao(u) : h('details', { class: 'vs-acoes' }, h('summary', {}, ic('chevron-right'), h('span', {}, `${m.grupo.length} ações · ${u.nome}${u.texto ? `: ${u.texto}` : ''}`), !u.pronta && ['trabalhando', 'trabalhando_pc'].includes(situacao) && h('i', { class: 'vs-ponto trabalhando' })), m.grupo.map(acao)); }
+      if (m.de === 'voce') return h('div', { class: 'vs-voce' }, m.texto, m.imagens ? h('small', {}, m.imagens === 1 ? '1 imagem' : `${m.imagens} imagens`) : '');
+      if (m.de === 'aviso') return h('p', { class: 'vs-nota' }, m.texto);
+      return h('div', { class: 'vs-ia' }, md(m.texto));
+    }
+    function pintar(r) {
+      const colado = !versao || noFim();
+      const itens = [];
+      for (const m of r.mensagens) { const u = itens.at(-1); if (m.de === 'acao') { if (u?.grupo) u.grupo.push(m); else itens.push({ id: `g${m.id}`, grupo: [m] }); } else itens.push(m); }
+      const usados = new Set();
+      itens.forEach((m, i) => {
+        const marca = JSON.stringify(m) + (m.grupo ? situacao : '');
+        let n = nos.get(m.id);
+        if (n?.marca !== marca) { const no = bloco(m); if (n?.no.open) no.open = true; n?.no.remove(); n = { no, marca }; nos.set(m.id, n); }
+        usados.add(m.id);
+        if (msgs.children[i] !== n.no) msgs.insertBefore(n.no, msgs.children[i] || null);
+      });
+      for (const [k, n] of nos) if (!usados.has(k)) { n.no.remove(); nos.delete(k); }
+      if (indo && r.mensagens.some((m) => m.de === 'voce' && m.em >= indo.em - 120000 && m.texto.trim() === indo.texto.trim())) indo = null;
+      if (versao === null || r.temMais !== undefined) topo.replaceChildren(...(r.temMais ? [btn('Ver mensagens anteriores', () => { limite += 150; versao = null; ajustar = corpo.scrollHeight; girar(); })] : []));
+      pintarFim(r);
+      raiz.querySelector('.vs-topo h1').textContent = r.titulo;
+      raiz.querySelector('.vs-topo small').textContent = [nomeIa, SIT[r.situacao]?.[1]].filter(Boolean).join(' · ');
+      if (r.modo && !mexeuModo) modo.value = r.modo;
+      if (ajustar) { corpo.scrollTop = corpo.scrollHeight - ajustar; ajustar = 0; } else if (colado) descer();
+    }
+    let ajustar = 0, marcaPedidos = '';
+    const parcial = h('div', { class: 'vs-ia' }), avisos = h('div'), pedidos = h('div', { class: 'vs-msgs' }), pensando = h('p', { class: 'vs-nota', role: 'status' });
+    const enviada = h('div', { class: 'vs-voce indo' });
+    fim.append(enviada, parcial, pensando, avisos, pedidos);
+    function pintarFim(r) {
+      enviada.hidden = !indo; if (indo) enviada.textContent = indo.texto || 'Imagem';
+      parcial.hidden = !r.parcial; if (r.parcial) parcial.replaceChildren(...md(r.parcial));
+      const trab = ['trabalhando', 'trabalhando_pc'].includes(situacao);
+      pensando.hidden = !trab || Boolean(r.parcial); pensando.textContent = `${nomeIa} está trabalhando…`;
+      avisos.replaceChildren(...(r.erro ? [aviso(r.erro)] : []), ...(situacao === 'esperando_pc' ? [aviso('Esta conversa espera uma resposta sua no VS Code do computador. Responda por lá, ou pelo remoto do Claude.', false)] : []));
+      avisos.hidden = !avisos.children.length;
+      const mp = JSON.stringify(r.pedidos);
+      if (mp !== marcaPedidos) { marcaPedidos = mp; pedidos.replaceChildren(...r.pedidos.map(pedido)); }
+      pedidos.hidden = !r.pedidos.length;
+      para.hidden = situacao !== 'trabalhando' && situacao !== 'esperando';
+    }
+    function pedido(p) {
+      const cx = h('section', { class: 'vs-pedido' });
+      const responder = async (x) => { cx.querySelectorAll('button').forEach((b) => { b.disabled = true; }); try { await api('responder', { ia, id, pedido: p.id, ...x }); cx.remove(); } catch (e) { alert(e.message); cx.querySelectorAll('button').forEach((b) => { b.disabled = false; }); } };
+      if (p.perguntas) {
+        const esc = p.perguntas.map(() => new Set()), outros = [];
+        cx.append(h('h2', {}, `${nomeIa} perguntou`), ...p.perguntas.map((g, i) => {
+          const ops = (g.options || []).map((o) => h('button', { type: 'button', class: 'vs-op', 'aria-pressed': 'false', onclick(e) { if (!g.multiSelect) { esc[i].clear(); ops.forEach((b) => b.setAttribute('aria-pressed', 'false')); } const on = !esc[i].has(o.label); on ? esc[i].add(o.label) : esc[i].delete(o.label); e.currentTarget.setAttribute('aria-pressed', String(on)); } }, o.label, o.description && h('small', {}, o.description)));
+          outros[i] = h('input', { class: 'vs-campo', placeholder: 'Ou escreva sua resposta', 'aria-label': 'Outra resposta', style: 'margin-top:8px' });
+          return h('div', {}, h('b', {}, g.question), ops, outros[i]);
+        }), h('div', { class: 'vs-dupla' }, btn('Não responder', () => responder({ permitir: false, motivo: 'O dono preferiu não responder.' })), btn('Responder', () => {
+          const respostas = {};
+          for (const [i, g] of p.perguntas.entries()) { const r = outros[i].value.trim() || [...esc[i]].join(', '); if (!r) return alert('Falta responder uma das perguntas.'); respostas[g.question] = r; }
+          responder({ permitir: true, respostas });
+        }, { cls: 'forte' })));
+        return cx;
+      }
+      cx.append(h('h2', {}, p.plano ? 'O plano ficou pronto' : `Pode fazer? ${p.nome}`), p.texto && !p.plano ? h('p', {}, p.texto) : '', p.plano ? h('div', { class: 'vs-ia' }, md(p.detalhe)) : p.detalhe && h('pre', { class: 'vs-pre' }, p.detalhe),
+        h('div', { class: 'vs-dupla' }, btn('Não', () => responder({ permitir: false })), btn(p.plano ? 'Pode fazer' : 'Permitir', () => responder({ permitir: true }), { cls: 'forte' })), p.sempre && !p.plano && btn('Permitir e não perguntar mais nesta conversa', () => responder({ permitir: true, sempre: true })));
+      return cx;
+    }
+
+    // Um pedido por vez ao computador; ele segura a resposta até ter novidade.
+    let girando = 0;
+    async function girar() {
+      const g = ++girando;
+      let falhas = 0;
+      while (eu === vez && g === girando && id) {
+        if (document.hidden) { await dormir(700); continue; }
+        try {
+          const r = await api('conversa', { ia, id, versao, limite });
+          if (eu !== vez || g !== girando) return;
+          if (falhas) { falhas = 0; avisos.replaceChildren(); }
+          if (!r.igual) { situacao = r.situacao; pintar(r); versao = r.versao; }
+          await dormir(150);
+        } catch (e) {
+          if (eu !== vez || g !== girando) return;
+          if (++falhas > 1 || !versao) { avisos.hidden = false; avisos.replaceChildren(aviso(e.message)); if (!versao) msgs.querySelector('.vs-vazio')?.remove(); versao = null; }
+          await dormir(Math.min(15000, 1500 * falhas));
+        }
+      }
+    }
+
+    const campo = h('textarea', { rows: '1', placeholder: `Escreva para o ${nomeIa}`, 'aria-label': 'Mensagem', oninput() { crescer(); guardar(rascunho, campo.value); } });
+    const crescer = () => { campo.style.height = 'auto'; campo.style.height = `${campo.scrollHeight + 2}px`; };
+    const modo = h('select', { 'aria-label': 'Quanta liberdade', onchange() { mexeuModo = true; guardar('vs-modo', modo.value); } }, MODOS.map(([v, n]) => h('option', { value: v }, n)));
+    modo.value = pegar('vs-modo') || 'auto'; if (!modo.value) modo.value = 'auto';
+    const modelo = ia === 'claude' && h('select', { 'aria-label': 'Modelo', onchange: () => guardar('vs-modelo', modelo.value) }, MODELOS.map(([v, n]) => h('option', { value: v }, n)));
+    if (modelo) { modelo.value = pegar('vs-modelo'); if (modelo.selectedIndex < 0) modelo.value = ''; }
+    const cxFotos = h('div', { class: 'vs-fotos' });
+    const pintarFotos = () => cxFotos.replaceChildren(...fotos.map((f, i) => h('button', { type: 'button', 'aria-label': 'Tirar esta foto', onclick: () => { fotos.splice(i, 1); pintarFotos(); } }, h('img', { src: f.url, alt: '' }), ic('x'))));
+    const arquivo = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, async onchange() { try { for (const f of [...arquivo.files].slice(0, 6 - fotos.length)) fotos.push(await reduzir(f)); } catch (e) { alert(e.message); } arquivo.value = ''; pintarFotos(); } });
+    const para = icBtn('square', 'Parar', () => fazer(para, () => api('parar', { ia, id })), 'vs-para vs-manda');
+    para.hidden = true;
+    const manda = icBtn('arrow-up', 'Enviar', () => fazer(manda, () => enviar()), 'vs-manda');
+    async function enviar(extra = {}) {
+      const texto = campo.value, imagens = fotos.map(({ tipo, dados }) => ({ tipo, dados }));
+      if (!texto.trim() && !imagens.length) return campo.focus();
+      const r = await api('enviar', { ia, id: id || undefined, projeto: d, texto, imagens, modo: modo.value, modelo: modelo ? modelo.value : '', ...extra });
+      if (r.precisa === 'copia') { if (confirm('Esta conversa está trabalhando agora no VS Code do computador.\n\nQuer continuar numa cópia dela? A original segue sem mudança.')) await enviar({ copia: true }); return; }
+      if (r.precisa === 'assumir') { if (confirm('Esta conversa também está aberta no VS Code do computador.\n\nPode continuar por aqui. Quando voltar ao computador, feche a aba dela e abra de novo pelo histórico antes de escrever, para o VS Code ver o que foi feito pelo celular.')) await enviar({ assumir: true }); return; }
+      campo.value = ''; crescer(); guardar(rascunho, ''); fotos = []; pintarFotos();
+      indo = { texto, em: Date.now() };
+      if (r.id !== id) { history.replaceState(null, '', `#/c?${new URLSearchParams({ ia, id: r.id, p: d })}`); if (id) { nos.clear(); msgs.replaceChildren(); } id = r.id; versao = null; msgs.querySelector('.vs-vazio')?.remove(); girar(); }
+      situacao = 'trabalhando'; pintarFim({ pedidos: [], parcial: '', erro: '' }); marcaPedidos = '';
+      descer();
+    }
+    const pe = h('div', { class: 'vs-escreve' }, cxFotos, campo, h('div', {}, icBtn('image', 'Mandar foto', () => arquivo.click()), modo, modelo, h('span', { class: 'espaco' }), para, manda), arquivo);
+    tela({ titulo: id ? 'Conversa' : `Nova conversa`, sub: nomeIa, corpo, pe, volta: () => ir('p', { d }) });
+    campo.value = pegar(rascunho); crescer();
+    pintarFim({ pedidos: [], parcial: '', erro: '' });
+    if (id) { msgs.append(carregando()); const v = msgs.firstChild; girar(); const t = setInterval(() => { if (versao || eu !== vez) { v.remove(); clearInterval(t); } }, 100); } else msgs.append(h('p', { class: 'vs-vazio' }, `O ${nomeIa} vai trabalhar na pasta ${nomeDe(d)} do seu computador.`));
+  }
+
+  // ---- Arquivos ----
+  function arquivos(corpo, d, q) {
+    const rel = q.get('rel') || '', onde = h('div'), achados = h('div');
+    const abrir = (r, pasta) => (pasta ? ir('p', { d, a: 'arquivos', rel: r }) : ir('arquivo', { d, rel: r }));
+    const item = (icone, nome, sub, fn) => h('button', { type: 'button', class: 'vs-item', onclick: fn }, ic(icone), h('span', {}, h('b', {}, nome), sub && h('small', {}, sub)));
+    const campo = h('input', { class: 'vs-campo', type: 'search', enterkeyhint: 'search', placeholder: 'Procurar no projeto', 'aria-label': 'Procurar no projeto' });
+    const f = h('form', { onsubmit(e) { e.preventDefault(); campo.blur(); onde.hidden = true; carregar(achados, async () => {
+      const r = await api('buscar', { projeto: d, texto: campo.value });
+      return [btn('Limpar busca', () => { achados.replaceChildren(); campo.value = ''; onde.hidden = false; }), r.nomes.length + r.linhas.length ? '' : h('p', { class: 'vs-vazio' }, 'Não achei nada.'), r.nomes.length && h('h2', {}, 'Arquivos'), r.nomes.length && h('div', { class: 'vs-lista' }, r.nomes.map((n) => item('file', nomeDe(n), n, () => abrir(n)))), r.linhas.length && h('h2', {}, 'Dentro dos arquivos'), r.linhas.length && h('div', { class: 'vs-lista' }, r.linhas.map((l) => item('search', l.texto, `${l.rel}, linha ${l.linha}`, () => abrir(l.rel))))];
+    }); } }, campo);
+    corpo.append(f, achados, onde);
+    carregar(onde, async () => {
+      const l = await api('arquivos', { projeto: d, rel });
+      const acima = rel.split('/').slice(0, -1).join('/');
+      return [rel && h('p', { class: 'vs-trilha', style: 'margin-bottom:10px' }, rel), h('div', { class: 'vs-lista' }, rel && item('arrow-left', 'Pasta de cima', '', () => abrir(acima, true)), l.map((x) => item(x.pasta ? 'folder' : 'file', x.nome, '', () => abrir(rel ? `${rel}/${x.nome}` : x.nome, x.pasta))))];
+    });
+  }
+  function telaArquivo(q) {
+    const d = q.get('d'), rel = q.get('rel'), corpo = rola();
+    let mudou = false;
+    const volta = () => { if (!mudou || confirm('Sair sem salvar o que você mudou?')) { mudou = false; history.length > 1 ? history.back() : ir('p', { d, a: 'arquivos' }); } };
+    const noPc = icBtn('monitor', 'Abrir no VS Code do computador', () => fazer(noPc, async () => { await api('abrirVscode', { caminho: d, arquivo: rel }); alert('Abri este arquivo no VS Code do computador.'); }));
+    tela({ titulo: nomeDe(rel), sub: rel, acoes: [noPc], corpo, volta });
+    carregar(corpo, async () => {
+      const r = await api('lerArquivo', { projeto: d, rel });
+      if (r.imagem) return h('img', { class: 'vs-img', src: r.imagem, alt: nomeDe(rel) });
+      if (r.binario) return h('p', { class: 'vs-vazio' }, 'Este arquivo não é de texto. Abra no computador.');
+      const ed = h('textarea', { class: 'vs-editor', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-label': `Conteúdo de ${nomeDe(rel)}`, oninput() { mudou = true; salvar.disabled = false; } });
+      ed.value = r.texto;
+      let marca = r.marca;
+      const salvar = btn('Salvar no computador', () => fazer(salvar, async () => { marca = (await api('salvarArquivo', { projeto: d, rel, texto: ed.value, marca })).marca; mudou = false; }).then(() => { salvar.disabled = !mudou; }), { cls: 'forte', disabled: true });
+      return [ed, salvar];
+    });
+  }
+
+  // ---- Mudanças (Git) ----
+  const TIPO = { M: 'mudou', A: 'novo', '??': 'novo', D: 'apagado', R: 'mudou de nome', UU: 'conflito', AM: 'novo', MM: 'mudou' };
+  function mudancas(corpo, d) {
+    const onde = h('div', { class: 'vs-cont' });
+    corpo.append(onde);
+    const recarregar = () => carregar(onde, async () => {
+      const g = await api('gitEstado', { projeto: d });
+      const msg = h('input', { class: 'vs-campo', placeholder: 'O que mudou?', 'aria-label': 'O que mudou' });
+      const salvar = btn('Salvar no Git', () => fazer(salvar, async () => { if (!msg.value.trim()) throw new Error('Escreva em poucas palavras o que mudou.'); if (!confirm(`Salvar ${g.total === 1 ? '1 arquivo' : `${g.total} arquivos`} no Git? Ainda não vai para o GitHub.`)) return; await api('gitCommit', { projeto: d, mensagem: msg.value }); recarregar(); }), { cls: 'forte' });
+      const tar = (metodo, pergunta) => async (e) => { const b = e.currentTarget; if (pergunta && !confirm(pergunta)) return; await fazer(b, async () => { const r = await api(metodo, { projeto: d }); ir('t', { d, id: r.tarefa, a: 'mudancas' }); }); };
+      const sinc = h('div', { class: 'vs-dupla', style: 'margin-top:12px' }, btn(g.atras ? `Receber (${g.atras})` : 'Receber', tar('gitReceber')), btn(g.frente ? `Enviar (${g.frente})` : 'Enviar', tar('gitEnviar', `Enviar "${g.ramo}" ao GitHub?\n\nEm projetos com publicação automática, isso pode colocar a mudança no ar.`)));
+      return [h('p', { class: 'vs-trilha' }, `Ramo ${g.ramo}`), sinc,
+        g.total ? [h('h2', {}, g.total === 1 ? '1 arquivo mudou' : `${g.total} arquivos mudaram`), h('div', { class: 'vs-lista', style: 'margin:8px 0 12px' }, g.arquivos.map((x) => h('button', { type: 'button', class: 'vs-item', onclick: () => ir('diff', { d, rel: x.rel }) }, h('span', {}, h('b', {}, nomeDe(x.rel)), h('small', {}, `${TIPO[x.tipo] || x.tipo} · ${x.rel}`)), ic('chevron-right')))), msg, h('div', { style: 'height:10px' }), salvar] : h('p', { class: 'vs-vazio' }, 'Nada mudou desde o último salvamento.'),
+        g.log.length && h('h2', {}, 'Últimos salvamentos'), g.log.length && h('div', { class: 'vs-lista', style: 'margin-top:8px' }, g.log.map((l) => h('div', { class: 'vs-item' }, h('span', {}, h('b', {}, l.texto), h('small', {}, `${l.id} · ${ha(l.em)}`)))))];
+    });
+    recarregar();
+  }
+  function telaDiff(q) {
+    const d = q.get('d'), rel = q.get('rel'), corpo = rola();
+    tela({ titulo: nomeDe(rel), sub: rel, acoes: [icBtn('pencil', 'Abrir o arquivo', () => ir('arquivo', { d, rel }))], corpo, volta: () => ir('p', { d, a: 'mudancas' }) });
+    carregar(corpo, async () => { const { diff } = await api('gitDiff', { projeto: d, rel }); return h('pre', { class: 'vs-pre', style: 'max-height:none' }, h('code', { class: 'vs-diff' }, diff.split('\n').filter((l) => !/^(diff --git|index |--- |\+\+\+ )/.test(l)).map((l) => h('span', { class: l[0] === '+' ? 'mais' : l[0] === '-' ? 'menos' : l[0] === '@' ? 'onde' : '' }, l)))); });
+  }
+
+  // ---- Terminal e comandos demorados ----
+  function terminal(corpo, d) {
+    const onde = h('div'), chave = `vs-cmd:${d}`;
+    const campo = h('textarea', { class: 'vs-campo', rows: '2', autocapitalize: 'off', autocorrect: 'off', autocomplete: 'off', spellcheck: 'false', placeholder: 'npm test', 'aria-label': 'Comando' });
+    campo.value = pegar(chave);
+    const roda = btn('Rodar', () => fazer(roda, async () => { guardar(chave, campo.value); const r = await api('terminal', { projeto: d, comando: campo.value }); ir('t', { d, id: r.tarefa, a: 'terminal' }); }), { icone: 'terminal', cls: 'forte' });
+    corpo.append(h('div', {}, h('label', {}, `Comando na pasta ${nomeDe(d)}`), campo), roda, onde);
+    carregar(onde, async () => { const l = await api('tarefas', { projeto: d }); return l.length ? [h('h2', {}, 'Comandos recentes'), h('div', { class: 'vs-lista', style: 'margin-top:8px' }, l.map((t) => h('button', { type: 'button', class: 'vs-item', onclick: () => ir('t', { d, id: t.id, a: 'terminal' }) }, h('i', { class: `vs-ponto ${t.rodando ? 'trabalhando' : ''}` }), h('span', {}, h('b', {}, t.nome), h('small', {}, `${t.rodando ? 'rodando' : t.ok ? 'terminou' : 'terminou com erro'} · ${ha(t.inicio)}`)), ic('chevron-right'))))] : ''; });
+  }
+  function telaTarefa(q) {
+    const eu = vez, d = q.get('d'), id = q.get('id'), a = q.get('a') || '', aberto = q.get('novo');
+    const est = h('p', { class: 'vs-trilha', role: 'status' }, 'Rodando…'), saida = h('pre', { class: 'vs-pre vs-saida' }), depois = h('div', { class: 'vs-cont' });
+    const para = btn('Parar', () => fazer(para, () => api('pararTarefa', { id })), { icone: 'square', cls: 'perigo' });
+    const corpo = rola(est, saida, para, depois);
+    tela({ titulo: 'Comando', sub: nomeDe(d), corpo, volta: () => (aberto ? ir('') : ir('p', { d, a })) });
+    (async () => {
+      let ver = -1;
+      while (eu === vez) {
+        try {
+          const t = await api('lerTarefa', { id, ver });
+          if (eu !== vez) return;
+          const colado = corpo.scrollHeight - corpo.scrollTop - corpo.clientHeight < 120;
+          raiz.querySelector('.vs-topo h1').textContent = t.nome; ver = t.ver;
+          // "\r" sozinho reescreve a linha (barra de progresso): fica só a última versão dela.
+          saida.textContent = t.saida.replace(/\r\n/g, '\n').split('\n').map((l) => l.split('\r').filter(Boolean).pop() || '').join('\n').trim() || (t.rodando ? '' : '(sem saída)');
+          saida.hidden = !saida.textContent;
+          if (colado) corpo.scrollTop = corpo.scrollHeight;
+          if (!t.rodando) { est.textContent = t.ok ? 'Terminou.' : 'Terminou com erro.'; est.className = t.ok ? 'vs-trilha' : 'vs-aviso erro'; para.remove(); if (aberto && t.ok) depois.replaceChildren(h('div', { style: 'height:12px' }), btn('Abrir o projeto aqui', () => ir('p', { d }), { cls: 'forte' }), h('div', { style: 'height:10px' }), pcBtn(d)); return; }
+          await dormir(250);
+        } catch (e) { if (eu !== vez) return; est.textContent = e.message; if (!/internet|tempo|desligado/.test(e.message)) return para.remove(); await dormir(3000); }
+      }
+    })();
+  }
+  const pcBtn = (d) => { const b = btn('Abrir no VS Code do computador', () => fazer(b, async () => { await api('abrirVscode', { caminho: d }); alert('Abri no VS Code do computador.'); }), { icone: 'monitor' }); return b; };
+
+  // ---- Novo projeto ----
+  function telaNovo(q) {
+    const tipo = q.get('tipo') || 'github', corpo = rola();
+    tela({ titulo: 'Novo projeto', corpo, volta: () => ir('') });
+    const troca = (t, n) => h('button', { type: 'button', 'aria-pressed': String(t === tipo), onclick: () => location.replace(`#/novo?tipo=${t}`) }, n);
+    corpo.append(h('div', { class: 'vs-escolhe' }, troca('github', 'Trazer do GitHub'), troca('pasta', 'Pasta do computador')));
+    if (tipo === 'pasta') return corpo.append(seletor(pegar('vs-onde') || 'C:\\FuseDev', (p, fechar) => [btn('Abrir esta pasta', () => { ir('p', { d: p }); }, { cls: 'forte' }), pcBtn(p)], true));
+    const onde = h('div'), lista = h('div', { class: 'vs-lista' });
+    let todos = [];
+    const escolher = (repo) => ir('clonar', { repo });
+    const pintar = () => {
+      const t = busca.value.trim(), url = t.match(/^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/);
+      const v = todos.filter((r) => r.nome.toLowerCase().includes(t.toLowerCase())).slice(0, 80);
+      lista.replaceChildren(...(url && !v.length ? [h('button', { type: 'button', class: 'vs-item', onclick: () => escolher(url[1]) }, ic('folder-git-2'), h('span', {}, h('b', {}, url[1]), h('small', {}, 'usar este endereço')))] : []), ...v.map((r) => h('button', { type: 'button', class: 'vs-item', onclick: () => escolher(r.nome) }, ic('folder-git-2'), h('span', {}, h('b', {}, r.nome.split('/')[1]), h('small', {}, [r.privado ? 'privado' : 'público', ha(r.em), r.sobre].filter(Boolean).join(' · '))), ic('chevron-right'))));
+      if (!lista.children.length) lista.append(h('p', { class: 'vs-vazio' }, 'Nenhum repositório com esse nome. Você também pode colar o endereço do GitHub.'));
+    };
+    const busca = h('input', { class: 'vs-campo', type: 'search', placeholder: 'Procurar ou colar o endereço', 'aria-label': 'Procurar repositório', oninput: pintar });
+    corpo.append(busca, onde);
+    carregar(onde, async () => { todos = await api('repos'); pintar(); return lista; });
+  }
+  // Navega pelas pastas do computador; `acoes(pasta)` devolve os botões do que fazer com a pasta aberta.
+  function seletor(inicio, acoes) {
+    const cx = h('div', { class: 'vs-cont' });
+    const abrir = (p) => carregar(cx, async () => {
+      let r;
+      try { r = await api('pastas', { caminho: p }); } catch (e) { if (!p) throw e; r = await api('pastas', { caminho: '' }); }
+      if (r.caminho) guardar('vs-onde', r.caminho);
+      const nova = btn('Criar pasta aqui', () => { const nome = prompt('Nome da pasta nova'); if (nome) fazer(nova, async () => abrir((await api('criarPasta', { caminho: r.caminho, nome })).caminho)); }, { icone: 'plus' });
+      return [h('p', { class: 'vs-trilha', style: 'margin:14px 0 10px' }, r.caminho || 'Discos do computador'), r.caminho && h('div', { style: 'display:grid;gap:10px;margin-bottom:14px' }, acoes(r.caminho), nova),
+        h('div', { class: 'vs-lista' }, r.acima !== null && h('button', { type: 'button', class: 'vs-item', onclick: () => abrir(r.acima) }, ic('arrow-left'), h('span', {}, h('b', {}, 'Pasta de cima'))), r.pastas.map((x) => h('button', { type: 'button', class: 'vs-item', onclick: () => abrir(x.caminho) }, ic('folder'), h('span', {}, h('b', {}, x.nome)), ic('chevron-right'))))];
+    });
+    abrir(inicio);
+    return cx;
+  }
+  function telaClonar(q) {
+    const repo = q.get('repo'), corpo = rola();
+    tela({ titulo: repo.split('/')[1], sub: 'Onde guardar no computador?', corpo, volta: () => ir('novo') });
+    const nome = h('input', { class: 'vs-campo', autocapitalize: 'off', spellcheck: 'false' }); nome.value = repo.split('/')[1];
+    corpo.append(h('div', {}, h('label', {}, 'Nome da pasta'), nome), seletor(pegar('vs-onde') || 'C:\\FuseDev', (p) => { const b = btn('Clonar aqui', () => fazer(b, async () => { const r = await api('clonar', { repo, caminho: p, nome: nome.value }); ir('t', { d: r.caminho, id: r.tarefa, novo: '1' }); }), { cls: 'forte' }); return b; }));
+  }
+
+  // ---- Contas do Claude (a mesma troca que já existe em Computador) ----
+  function telaContas() {
+    const eu = vez, corpo = rola();
+    tela({ titulo: 'Contas do Claude', corpo, volta: () => ir('') });
+    const comando = (e) => post('/remoto/comando', { events: [e] });
+    const pintar = async () => {
+      const r = await fetch('/remoto/contas'); if (r.redirected) return location.reload();
+      const c = await r.json(); if (eu !== vez) return;
+      if (!c.contas.length && !c.perfis.length) return corpo.replaceChildren(h('p', { class: 'vs-vazio' }, 'O computador ainda não informou as contas.'));
+      corpo.replaceChildren(...[c.login?.estado && aviso(c.login.msg, c.login.estado === 'erro'), h('div', { class: 'vs-lista' }, c.contas.map((x) => h('button', { type: 'button', class: 'vs-item', disabled: x.email === c.atual, onclick: async () => {
+        if (!confirm(`Trocar para ${x.email}?\n\nTodas as janelas do VS Code do computador recarregam, e o que estiver trabalhando nelas para.`)) return;
+        await comando({ t: 'conta', email: x.email }); corpo.prepend(aviso('Trocando de conta no computador…', false));
+      } }, h('i', { class: `vs-ponto ${x.email === c.atual ? 'aberta' : ''}` }), h('span', {}, h('b', {}, x.name || x.email), h('small', {}, `${x.email}${x.email === c.atual ? ' · em uso' : ''}`))))),
+      c.perfis.length && h('details', { class: 'vs-acoes' }, h('summary', {}, ic('chevron-right'), h('span', {}, 'Entrar em outra conta')), c.perfis.map((p) => h('button', { type: 'button', class: 'vs-item', onclick: async () => { await comando({ t: 'conta_login', perfil: p.perfil }); alert('A autorização abre no Chrome do computador. Toque em Autorizar pela tela do computador.'); } }, h('span', {}, h('b', {}, p.nome || p.email), h('small', {}, p.email)))))].filter(Boolean));
+    };
+    corpo.append(carregando());
+    (async () => { while (eu === vez) { if (!document.hidden && !corpo.querySelector('details[open]')) await pintar().catch(() => {}); await dormir(4000); } })();
+  }
+  function telaMais() {
+    const corpo = rola();
+    tela({ titulo: 'Mais opções', corpo, volta: () => ir('') });
+    const link = (href, icone, t, s) => h('a', { class: 'vs-item', href, style: 'display:flex;align-items:center;gap:12px;padding:10px 14px;min-height:62px;text-decoration:none' }, ic(icone), h('span', {}, h('b', {}, t), h('small', {}, s)));
+    const des = btn('Desligar o acesso agora', () => { if (confirm('Desligar o acesso de todos os aparelhos?\n\nO que foi começado pelo celular para. O VS Code do computador continua normal. Para voltar, use o código do autenticador.')) fazer(des, async () => { await post('/vscode/desligar', {}); location.href = '/'; }); }, { icone: 'log-out', cls: 'perigo' });
+    corpo.append(h('div', { class: 'vs-lista' }, link('/remoto', 'monitor', 'Ver a tela do computador', 'O monitor de sempre'), link('/', 'arrow-left', 'Voltar ao painel', 'Fuse Control')), des);
+  }
+
+  const TELAS = { '': telaProjetos, p: telaProjeto, c: telaConversa, arquivo: telaArquivo, diff: telaDiff, t: telaTarefa, novo: telaNovo, clonar: telaClonar, contas: telaContas, mais: telaMais };
+  function rota() {
+    vez++;
+    const [, nome = '', q = ''] = location.hash.match(/^#\/?([a-z]*)\??(.*)$/) || [];
+    (TELAS[nome] || telaProjetos)(new URLSearchParams(q));
+  }
+  addEventListener('hashchange', rota);
+  rota();
+})();

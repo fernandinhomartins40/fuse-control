@@ -44,17 +44,17 @@ const AREAS = [
   { id: 'velomail', label: 'VeloMail', icon: 'mail', pages: [['/velomail', 'Visão geral'], ['/velomail/contas', 'Contas'], ['/velomail/planos', 'Planos'], ['/velomail/usuarios', 'Usuários'], ['/velomail/entregabilidade', 'Entregabilidade'], ['/velomail/auditoria', 'Auditoria'], ['/velomail/startups', 'Minhas startups']] },
   { id: 'startups', label: 'Startups', icon: 'layout-grid', pages: [['/startups', 'Todas as startups']] },
   { id: 'estrutura', label: 'Estrutura', icon: 'server', pages: [['/dominios', 'Domínios'], ['/esteira', 'Esteira'], ['/auditoria', 'Auditoria'], ['/chaves', 'Chaves']] },
-  { id: 'projetos', label: 'Projetos', icon: 'folder-git-2', pages: [['/projetos', 'Projetos'], ['/remoto', 'Computador (plano B)', 'mais']] },
+  { id: 'projetos', label: 'Projetos', icon: 'folder-git-2', pages: [['/projetos', 'Projetos'], ['/vscode', 'VS Code', 'mais'], ['/remoto', 'Computador (plano B)', 'mais']] },
   { id: 'assistente', label: 'Fuseco', icon: 'sparkles', pages: [['/assistente', 'Fuseco']] },
 ];
-const STARTUPS_ONLY = ['/startups', '/campanhas/', '/fusai', '/velomail', '/chaves', '/remoto', '/projetos']; // o resto existe nos dois painéis
+const STARTUPS_ONLY = ['/startups', '/campanhas/', '/fusai', '/velomail', '/chaves', '/remoto', '/vscode', '/projetos']; // o resto existe nos dois painéis
 const BRAND = '<img src="/static/emblema.webp" alt="" width="26" height="32">Fuse Control';
 
 // `inside`: páginas do super-admin de uma startup ({ active, pages }), no lugar das páginas da área.
 function header(active = '/', group = 'startups', inside = null) {
   const base = prefix(group);
   // Auditoria é uma tela só, com filtro de grupo; o assistente enxerga os dois painéis.
-  const link = (href) => (['/campanhas/', '/assistente', '/remoto', '/projetos'].includes(href) ? href : href === '/auditoria' ? `/auditoria?grupo=${group}` : href === '/' ? base || '/' : base + href);
+  const link = (href) => (['/campanhas/', '/assistente', '/remoto', '/vscode', '/projetos'].includes(href) ? href : href === '/auditoria' ? `/auditoria?grupo=${group}` : href === '/' ? base || '/' : base + href);
   const visible = ([href]) => group === 'startups' || !STARTUPS_ONLY.some((p) => href.startsWith(p));
   const areas = AREAS.map((a) => ({ ...a, pages: a.pages.filter(visible) })).filter((a) => a.pages.length);
   const here = areas.find((a) => a.pages.some(([href]) => href === active)) || areas[0];
@@ -201,4 +201,4 @@ ${ctrRows ? `<section><div class="sec-head"><h2>Serviços no servidor ${app.vps}
 </main>`, { refresh: true });
 }
 
-module.exports = { CSS_HREF, loginPage, setupPage, pendingSetupPage, appHealth, alertItem, serverBlock, appPage, page, header, icon, appLogo, plural, esc, ago, fmtDate, gb };
+module.exports = { CSS_HREF, asset, loginPage, setupPage, pendingSetupPage, appHealth, alertItem, serverBlock, appPage, page, header, icon, appLogo, plural, esc, ago, fmtDate, gb };

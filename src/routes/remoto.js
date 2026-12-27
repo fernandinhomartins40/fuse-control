@@ -141,6 +141,7 @@ module.exports = (app, ctx) => {
     res.send(views.page('Computador, Fuse Control', `${views.header('/remoto')}<main class="remote-main">
 <div class="rm-top">
   <div><h1>Computador</h1><p><span id="rm-status" class="rm-dot">Conectando</span></p></div>
+  <a class="btn" href="/vscode">VS Code no celular</a>
   <button id="rm-full-top" class="btn" type="button">${icon('maximize')}Tela cheia</button>
 </div>
 <div id="rm-wrap" class="rm-wrap">

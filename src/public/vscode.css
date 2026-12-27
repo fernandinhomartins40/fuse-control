@@ -62,6 +62,17 @@ body{background:var(--night);color:var(--night-text);overscroll-behavior:none}
 .vs-fotos .i{position:absolute;top:-1px;right:-1px;background:#000b;border-radius:50%;padding:3px;width:22px;height:22px}
 .vs-escolhe{display:grid;grid-template-columns:1fr 1fr;background:var(--caixa);border-radius:13px;padding:4px}.vs .vs-escolhe button{min-height:42px;text-align:center;border-radius:10px;font-weight:600;color:var(--fraco)}.vs .vs-escolhe [aria-pressed=true]{background:var(--caixa2);color:#fff}
 
+/* O que está acontecendo agora */
+.vs .vs-agora{display:flex;align-items:center;gap:10px;margin:0 4px 9px;font-size:14.5px;color:var(--night-text)}
+.vs-agora span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.vs-agora small{color:var(--fraco);font-size:13.5px;font-variant-numeric:tabular-nums;flex:none}
+.vs-passos{display:flex;flex-direction:column;gap:2px;border-left:2px solid var(--linha);padding-left:10px}.vs-passos>.vs-acoes{margin-bottom:4px}
+.vs-passo{font-size:14.5px;color:var(--fraco)}.vs-passo summary{display:flex;gap:10px;align-items:flex-start;padding:7px 0;cursor:pointer;list-style:none;min-height:38px}.vs-passo summary::-webkit-details-marker{display:none}
+.vs-passo summary .i{width:17px;height:17px;margin-top:2px;color:var(--verde)}.vs-passo.ruim summary .i{color:var(--erro)}.vs-passo .vs-ponto{margin:6px 3px 0 4px}
+.vs-passo span{flex:1;min-width:0;overflow-wrap:anywhere}.vs-passo b{color:var(--night-text);font-weight:600}
+.vs-passo code{display:block;font:12.5px/1.5 ui-monospace,Consolas,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.vs-passo .vs-pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;margin:2px 0 8px;color:var(--night-text)}
+.vs-nota a{color:var(--azul)}
+
 /* Arquivos, mudanças e terminal */
 .vs-trilha{color:var(--fraco);font-size:14px;overflow-wrap:anywhere}
 .vs-editor{width:100%;height:calc(100dvh - 190px);background:#0b1024;border:1px solid var(--linha);border-radius:12px;padding:11px;font:14px/1.5 ui-monospace,Consolas,monospace!important;white-space:pre;overflow:auto;resize:none}

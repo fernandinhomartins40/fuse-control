@@ -70,4 +70,5 @@ test('histórico do Claude vira mensagens limpas, sem avisos internos', () => {
   ]);
   assert.deepStrictEqual(m.map((x) => [x.de, x.texto]), [['voce', 'oi'], ['ia', 'olá'], ['acao', 'ls']]);
   assert.strictEqual(m[2].saida, 'a.txt');
+  assert.strictEqual(m[2].fazendo, 'Rodando comando: ls');
 });

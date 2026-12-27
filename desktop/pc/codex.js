@@ -59,7 +59,7 @@ function servidor() {
 
 const cortar = (t, n) => (t && t.length > n ? `${t.slice(0, n)}\n… (cortado)` : t || '');
 function mensagem(it, em) {
-  const acao = (nome, texto, detalhe, saida) => ({ id: it.id, de: 'acao', nome, texto: String(texto || '').replace(/\s+/g, ' ').slice(0, 160), detalhe: cortar(detalhe, 3000), saida: cortar(saida, 3000), pronta: it.status !== 'inProgress', erro: ['failed', 'declined'].includes(it.status), em });
+  const acao = (nome, texto, detalhe, saida) => ({ id: it.id, de: 'acao', nome, fazendo: `${{ Comando: 'Rodando comando', Editou: 'Editando', 'Pesquisou na internet': 'Pesquisando na internet' }[nome] || nome}${texto ? `: ${String(texto).replace(/\s+/g, ' ').slice(0, 160)}` : ''}`, texto: String(texto || '').replace(/\s+/g, ' ').slice(0, 160), detalhe: cortar(detalhe, 3000), saida: cortar(saida, 3000), pronta: it.status !== 'inProgress', erro: ['failed', 'declined'].includes(it.status), em });
   if (it.type === 'userMessage') {
     const texto = it.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n').replace(/^# Context from my IDE setup:[\s\S]*?## My request for Codex:\s*/, '').trim();
     return { id: it.id, de: 'voce', texto: cortar(texto, 30000), imagens: it.content.filter((c) => /image/i.test(c.type)).length, em };
@@ -129,7 +129,12 @@ async function ler(id, limite = 60) {
   const por = (it, em) => { if (vistos.has(it.id)) return; vistos.add(it.id); const m = mensagem(c?.itens.get(it.id) || it, em); if (m) msgs.push(m); };
   for (const turno of t?.turns || []) for (const it of turno.items) por(it, (turno.startedAt || 0) * 1000);
   if (c?.trabalhando) for (const it of c.itens.values()) por(it, Date.now());
-  return { versao: v, titulo: (t?.name || t?.preview || 'Nova conversa').replace(/\s+/g, ' ').slice(0, 120), situacao: situacao(id, t?.path), mensagens: msgs.slice(-limite), temMais: msgs.length > limite, parcial: c?.parcial || '', erro: c?.erro || '', modo: c?.modo || null, pedidos: c ? [...c.pedidos.values()].map((x) => x.publico) : [] };
+  const sit = situacao(id, t?.path);
+  const u = msgs.findLast((m) => m.de === 'acao' && !m.pronta);
+  const texto = c?.parcial ? 'Escrevendo a resposta' : u ? u.fazendo : 'Pensando';
+  if (c && c.agora?.texto !== texto) c.agora = { texto, desde: Date.now() };
+  const agora = sit === 'trabalhando' || sit === 'trabalhando_pc' ? { texto, ms: c?.agora ? Date.now() - c.agora.desde : 0 } : null;
+  return { versao: v, agora, remoto: '', remotoErro: '', titulo: (t?.name || t?.preview || 'Nova conversa').replace(/\s+/g, ' ').slice(0, 120), situacao: sit, mensagens: msgs.slice(-limite), temMais: msgs.length > limite, parcial: c?.parcial || '', erro: c?.erro || '', modo: c?.modo || null, pedidos: c ? [...c.pedidos.values()].map((x) => x.publico) : [] };
 }
 
 async function enviar({ id, caminho, texto, imagens = [], modo = 'auto', assumir = false }) {

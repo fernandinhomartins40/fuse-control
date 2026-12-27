@@ -174,8 +174,11 @@
     const noFim = () => corpo.scrollHeight - corpo.scrollTop - corpo.clientHeight < 140;
     const descer = () => { corpo.scrollTop = corpo.scrollHeight; };
 
-    const acao = (a) => h('details', { class: 'vs-acoes' }, h('summary', {}, ic('chevron-right'), h('span', { class: a.erro ? 'ruim' : '' }, `${a.nome}${a.texto ? `: ${a.texto}` : ''}`), !a.pronta && ['trabalhando', 'trabalhando_pc'].includes(situacao) && h('i', { class: 'vs-ponto trabalhando' })), a.detalhe && h('pre', { class: 'vs-pre' }, a.detalhe), a.saida && h('pre', { class: 'vs-pre' }, a.saida));
+    const acao = (a) => h('details', { class: 'vs-acoes', 'data-id': a.id }, h('summary', {}, ic('chevron-right'), h('span', { class: a.erro ? 'ruim' : '' }, `${a.nome}${a.texto ? `: ${a.texto}` : ''}`), !a.pronta && ['trabalhando', 'trabalhando_pc'].includes(situacao) && h('i', { class: 'vs-ponto trabalhando' })), a.detalhe && h('pre', { class: 'vs-pre' }, a.detalhe), a.saida && h('pre', { class: 'vs-pre' }, a.saida));
+    // No que está acontecendo agora, os passos ficam à vista; depois que termina, viram um resumo.
+    const passo = (a) => h('details', { class: `vs-passo${a.erro ? ' ruim' : ''}`, 'data-id': a.id }, h('summary', {}, a.pronta ? ic(a.erro ? 'triangle-alert' : 'circle-check') : h('i', { class: 'vs-ponto trabalhando' }), h('span', {}, h('b', {}, a.pronta ? a.nome : a.fazendo.split(':')[0]), a.texto && ` ${a.texto}`, !a.pronta && a.detalhe && h('code', {}, a.detalhe.split('\n')[0].slice(0, 200)))), a.detalhe && h('pre', { class: 'vs-pre' }, a.detalhe), a.saida && h('pre', { class: 'vs-pre' }, a.saida));
     function bloco(m) {
+      if (m.vivo) { const antes = m.grupo.slice(0, -5); return h('div', { class: 'vs-passos' }, antes.length ? h('details', { class: 'vs-acoes', 'data-id': 'antes' }, h('summary', {}, ic('chevron-right'), h('span', {}, antes.length === 1 ? 'Mais 1 passo antes' : `Mais ${antes.length} passos antes`)), antes.map(passo)) : '', m.grupo.slice(-5).map(passo)); }
       if (m.grupo) { const u = m.grupo.at(-1); return m.grupo.length === 1 ? acao(u) : h('details', { class: 'vs-acoes' }, h('summary', {}, ic('chevron-right'), h('span', {}, `${m.grupo.length} ações · ${u.nome}${u.texto ? `: ${u.texto}` : ''}`), !u.pronta && ['trabalhando', 'trabalhando_pc'].includes(situacao) && h('i', { class: 'vs-ponto trabalhando' })), m.grupo.map(acao)); }
       if (m.de === 'voce') return h('div', { class: 'vs-voce' }, m.texto, m.imagens ? h('small', {}, m.imagens === 1 ? '1 imagem' : `${m.imagens} imagens`) : '');
       if (m.de === 'aviso') return h('p', { class: 'vs-nota' }, m.texto);
@@ -185,11 +188,12 @@
       const colado = !versao || noFim();
       const itens = [];
       for (const m of r.mensagens) { const u = itens.at(-1); if (m.de === 'acao') { if (u?.grupo) u.grupo.push(m); else itens.push({ id: `g${m.id}`, grupo: [m] }); } else itens.push(m); }
-      const usados = new Set();
+      const usados = new Set(), ultima = itens.findLastIndex((m) => m.de === 'voce');
+      if (['trabalhando', 'trabalhando_pc', 'esperando', 'esperando_pc'].includes(r.situacao)) itens.forEach((m, i) => { if (m.grupo && i > ultima) m.vivo = true; });
       itens.forEach((m, i) => {
         const marca = JSON.stringify(m) + (m.grupo ? situacao : '');
         let n = nos.get(m.id);
-        if (n?.marca !== marca) { const no = bloco(m); if (n?.no.open) no.open = true; n?.no.remove(); n = { no, marca }; nos.set(m.id, n); }
+        if (n?.marca !== marca) { const no = bloco(m); if (n) { if (n.no.open) no.open = true; const ab = new Set([...n.no.querySelectorAll('details[open]')].map((e) => e.dataset.id)); no.querySelectorAll('details').forEach((e) => { if (ab.has(e.dataset.id)) e.open = true; }); } n?.no.remove(); n = { no, marca }; nos.set(m.id, n); }
         usados.add(m.id);
         if (msgs.children[i] !== n.no) msgs.insertBefore(n.no, msgs.children[i] || null);
       });
@@ -203,14 +207,21 @@
       if (ajustar) { corpo.scrollTop = corpo.scrollHeight - ajustar; ajustar = 0; } else if (colado) descer();
     }
     let ajustar = 0, marcaPedidos = '';
-    const parcial = h('div', { class: 'vs-ia' }), avisos = h('div'), pedidos = h('div', { class: 'vs-msgs' }), pensando = h('p', { class: 'vs-nota', role: 'status' });
+    const parcial = h('div', { class: 'vs-ia' }), avisos = h('div'), pedidos = h('div', { class: 'vs-msgs' }), remoto = h('p', { class: 'vs-nota' });
+    const agoraTexto = h('span'), agoraTempo = h('small'), pensando = h('div', { class: 'vs-agora', role: 'status' }, h('i', { class: 'vs-ponto trabalhando' }), agoraTexto, agoraTempo);
+    let desde = 0;
+    const relogio = () => { const s = Math.floor((Date.now() - desde) / 1000); agoraTempo.textContent = s < 3 ? '' : s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`; };
+    const tique = setInterval(() => (eu === vez ? relogio() : clearInterval(tique)), 1000);
     const enviada = h('div', { class: 'vs-voce indo' });
-    fim.append(enviada, parcial, pensando, avisos, pedidos);
+    fim.append(enviada, parcial, avisos, pedidos, remoto);
     function pintarFim(r) {
       enviada.hidden = !indo; if (indo) enviada.textContent = indo.texto || 'Imagem';
       parcial.hidden = !r.parcial; if (r.parcial) parcial.replaceChildren(...md(r.parcial));
       const trab = ['trabalhando', 'trabalhando_pc'].includes(situacao);
-      pensando.hidden = !trab || Boolean(r.parcial); pensando.textContent = `${nomeIa} está trabalhando…`;
+      pensando.hidden = !trab;
+      if (trab) { const a = r.agora || { texto: 'Pensando', ms: 0 }; agoraTexto.textContent = a.texto; desde = Date.now() - a.ms; relogio(); }
+      remoto.hidden = !r.remoto && !r.remotoErro;
+      remoto.replaceChildren(...(r.remoto ? [h('a', { href: r.remoto, target: '_blank', rel: 'noopener noreferrer' }, 'Remote Control ligado: abrir no Claude')] : r.remotoErro ? [`O Remote Control não ligou: ${r.remotoErro}`] : []));
       avisos.replaceChildren(...(r.erro ? [aviso(r.erro)] : []), ...(situacao === 'esperando_pc' ? [aviso('Esta conversa espera uma resposta sua no VS Code do computador. Responda por lá, ou pelo remoto do Claude.', false)] : []));
       avisos.hidden = !avisos.children.length;
       const mp = JSON.stringify(r.pedidos);
@@ -284,7 +295,7 @@
       situacao = 'trabalhando'; pintarFim({ pedidos: [], parcial: '', erro: '' }); marcaPedidos = '';
       descer();
     }
-    const pe = h('div', { class: 'vs-escreve' }, cxFotos, campo, h('div', {}, icBtn('image', 'Mandar foto', () => arquivo.click()), modo, modelo, h('span', { class: 'espaco' }), para, manda), arquivo);
+    const pe = h('div', { class: 'vs-escreve' }, pensando, cxFotos, campo, h('div', {}, icBtn('image', 'Mandar foto', () => arquivo.click()), modo, modelo, h('span', { class: 'espaco' }), para, manda), arquivo);
     tela({ titulo: id ? 'Conversa' : `Nova conversa`, sub: nomeIa, corpo, pe, volta: () => ir('p', { d }) });
     campo.value = pegar(rascunho); crescer();
     pintarFim({ pedidos: [], parcial: '', erro: '' });

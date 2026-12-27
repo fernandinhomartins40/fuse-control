@@ -67,8 +67,9 @@ test('histórico do Claude vira mensagens limpas, sem avisos internos', () => {
     { type: 'assistant', uuid: '3', message: { content: [{ type: 'thinking', thinking: 'x' }, { type: 'text', text: 'olá' }, { type: 'tool_use', id: 't', name: 'Bash', input: { command: 'ls' } }] } },
     { type: 'user', uuid: '4', message: { content: [{ type: 'tool_result', tool_use_id: 't', content: 'a.txt', is_error: false }] } },
     { type: 'assistant', uuid: '5', isSidechain: true, message: { content: [{ type: 'text', text: 'ajudante' }] } },
+    { type: 'system', subtype: 'local_command', uuid: '6', content: '<local-command-stdout>\u001b[1mUso\u001b[0m 3%</local-command-stdout>' },
   ]);
-  assert.deepStrictEqual(m.map((x) => [x.de, x.texto]), [['voce', 'oi'], ['ia', 'olá'], ['acao', 'ls']]);
+  assert.deepStrictEqual(m.map((x) => [x.de, x.texto]), [['voce', 'oi'], ['ia', 'olá'], ['acao', 'ls'], ['ia', 'Uso 3%']]);
   assert.strictEqual(m[2].saida, 'a.txt');
   assert.strictEqual(m[2].fazendo, 'Rodando comando: ls');
 });

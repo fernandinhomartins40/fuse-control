@@ -71,7 +71,7 @@ body{background:var(--night);color:var(--night-text);overscroll-behavior:none}
 .vs-passo span{flex:1;min-width:0;overflow-wrap:anywhere}.vs-passo b{color:var(--night-text);font-weight:600}
 .vs-passo code{display:block;font:12.5px/1.5 ui-monospace,Consolas,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
 .vs-passo .vs-pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;margin:2px 0 8px;color:var(--night-text)}
-.vs-nota a{color:var(--azul)}
+.vs-nota a{color:var(--azul)}.vs-nota .vs-btn{width:auto;margin:8px auto 0;font-size:14.5px;min-height:46px}
 
 /* Arquivos, mudanças e terminal */
 .vs-trilha{color:var(--fraco);font-size:14px;overflow-wrap:anywhere}
@@ -82,3 +82,18 @@ body{background:var(--night);color:var(--night-text);overscroll-behavior:none}
 .vs h2{font-size:15px;color:var(--fraco);font-weight:600;margin-top:20px}
 .vs-pedido h2{margin-top:0}
 @media (prefers-reduced-motion:reduce){.vs-ponto.trabalhando{animation:none}}
+
+/* Ajustes do Claude e microfone */
+.vs-folha{width:100%;max-width:860px;height:92dvh;max-height:none;margin:auto auto 0;padding:0;border:0;border-radius:20px 20px 0 0;background:#0a0f24;color:var(--night-text)}
+.vs-folha[open]{display:flex;flex-direction:column}.vs-folha::backdrop{background:rgba(0,0,0,.6)}
+.vs .vs-ic[hidden]{display:none}
+.vs-item small.solto{white-space:normal;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.vs-cont>*+*{margin-top:12px}
+.vs-chave>i{width:48px;height:28px;border-radius:14px;background:#48507f;position:relative;transition:background .15s}.vs-chave>i::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:transform .15s}
+.vs-chave[aria-checked=true]>i{background:var(--verde)}.vs-chave[aria-checked=true]>i::after{transform:translateX(20px)}
+.vs .vs-mini{min-height:44px;padding:0 12px;background:var(--caixa2);font-weight:600;font-size:14px;flex:none}
+.vs-medida{display:grid;grid-template-columns:1fr auto;gap:6px 10px;padding:12px 14px;font-size:15px}div+div>.vs-medida,.vs-medida+.vs-medida{border-top:1px solid var(--linha)}
+.vs-medida b{font-weight:600}.vs-medida small{grid-column:1/-1;color:var(--fraco);font-size:13.5px}
+.vs-medida progress{grid-column:1/-1;width:100%;height:7px;appearance:none;border:0;border-radius:4px;overflow:hidden;background:#48507f}.vs-medida progress::-webkit-progress-bar{background:#48507f}.vs-medida progress::-webkit-progress-value{background:var(--azul)}.vs-medida progress::-moz-progress-bar{background:var(--azul)}
+.vs .vs-mic[aria-pressed=true]{background:var(--erro);color:#2a0710;border-radius:50%;animation:vs-pulsa 1.4s infinite}
+@media (prefers-reduced-motion:reduce){.vs .vs-mic[aria-pressed=true]{animation:none}.vs-chave>i,.vs-chave>i::after{transition:none}}

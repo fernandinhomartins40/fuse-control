@@ -5,8 +5,8 @@ const crypto = require('crypto');
 const express = require('express');
 
 // Método -> prazo em ms. Só estes chegam ao PC.
-const METODOS = { projetos: 30e3, pastas: 20e3, criarPasta: 20e3, repos: 60e3, clonar: 20e3, abrirVscode: 20e3, arquivos: 20e3, lerArquivo: 30e3, salvarArquivo: 20e3, buscar: 40e3, gitEstado: 40e3, gitDiff: 40e3, gitCommit: 60e3, gitEnviar: 40e3, gitReceber: 20e3, terminal: 20e3, lerTarefa: 40e3, tarefas: 20e3, pararTarefa: 20e3, conversas: 60e3, conversa: 60e3, enviar: 60e3, responder: 20e3, parar: 40e3, pararTudo: 20e3 };
-const REGISTRAR = new Set(['criarPasta', 'clonar', 'abrirVscode', 'salvarArquivo', 'gitCommit', 'gitEnviar', 'gitReceber', 'terminal', 'enviar', 'parar', 'pararTudo']);
+const METODOS = { projetos: 30e3, pastas: 20e3, criarPasta: 20e3, repos: 60e3, clonar: 20e3, abrirVscode: 20e3, arquivos: 20e3, lerArquivo: 30e3, salvarArquivo: 20e3, buscar: 40e3, gitEstado: 40e3, gitDiff: 40e3, gitCommit: 60e3, gitEnviar: 40e3, gitReceber: 20e3, terminal: 20e3, lerTarefa: 40e3, tarefas: 20e3, pararTarefa: 20e3, conversas: 60e3, conversa: 60e3, enviar: 60e3, responder: 20e3, remoto: 20e3, ajustes: 60e3, ajustar: 60e3, parar: 40e3, pararTudo: 20e3 };
+const REGISTRAR = new Set(['criarPasta', 'clonar', 'abrirVscode', 'salvarArquivo', 'gitCommit', 'gitEnviar', 'gitReceber', 'terminal', 'enviar', 'remoto', 'ajustar', 'parar', 'pararTudo']);
 const state = { at: 0, fila: [], espera: null, pendentes: new Map() };
 
 function agentOk(req) {
@@ -53,7 +53,7 @@ module.exports = (app, ctx) => {
   // ---- Dono, no celular ----
   const pagina = (corpo, scripts = []) => views.page('VS Code, Fuse Control', `<link rel="stylesheet" href="${views.asset('vscode.css')}">${corpo}`, { app: false, scripts });
 
-  const ICONES = ['arrow-left', 'arrow-up', 'chevron-right', 'plus', 'search', 'folder', 'file', 'folder-git-2', 'terminal', 'messages', 'git-branch', 'square', 'x', 'image', 'monitor', 'external-link', 'users', 'ellipsis', 'rocket', 'circle-check', 'triangle-alert', 'log-out', 'pencil', 'copy'];
+  const ICONES = ['arrow-left', 'arrow-up', 'chevron-right', 'plus', 'search', 'folder', 'file', 'folder-git-2', 'terminal', 'messages', 'git-branch', 'square', 'x', 'image', 'monitor', 'external-link', 'users', 'ellipsis', 'rocket', 'circle-check', 'triangle-alert', 'log-out', 'pencil', 'copy', 'plug', 'mic', 'sliders'];
 
   app.get('/vscode', requireLogin, (req, res) => {
     res.send(pagina(`<div id="vs" class="vs"><p class="vs-vazio">Abrindo…</p></div><div hidden>${ICONES.map((n) => `<i data-i="${n}">${icon(n)}</i>`).join('')}</div>`, ['/static/vscode.js']));

@@ -151,7 +151,45 @@
 
   // ---- Conversa ----
   const MODOS = [['auto', 'Automático'], ['acceptEdits', 'Edita sozinho'], ['default', 'Pergunta antes'], ['plan', 'Só planeja']];
-  const MODELOS = [['', 'Modelo padrão'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']];
+  const ESFORCO = { low: 'Baixo', medium: 'Médio', high: 'Alto', xhigh: 'Muito alto', max: 'Máximo' };
+  const ESTILO = { default: 'Normal', Proactive: 'Proativo', Concise: 'Direto', Explanatory: 'Explica o que faz', Learning: 'Ensina enquanto faz' };
+  const MCP = { connected: 'ligado', pending: 'ligando', failed: 'falhou', disabled: 'desligado', 'needs-auth': 'precisa entrar na conta, pelo computador' };
+  const mil = (n) => (n >= 1e6 ? `${(n / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi` : n >= 1000 ? `${Math.round(n / 1000).toLocaleString('pt-BR')} mil` : String(n || 0));
+  // Fala vira texto pelo reconhecimento de voz do próprio celular; o texto entra no campo para conferir antes de enviar.
+  const Voz = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let calar = () => {};
+  function microfone(campo, mudou) {
+    let rec = null, base = '', ouviu = 0;
+    const parar = () => { const r = rec; rec = null; botao.setAttribute('aria-pressed', 'false'); botao.setAttribute('aria-label', 'Falar'); if (r) r.stop(); };
+    const ERROS = { 'not-allowed': 'O microfone está bloqueado para este site. Libere nas permissões do site, no navegador, e toque de novo.', 'service-not-allowed': 'O ditado está desligado neste aparelho. Ligue nos ajustes do celular ou use o microfone do teclado.', 'audio-capture': 'Não achei o microfone deste aparelho.', network: 'O ditado precisa de internet. Tente de novo.', 'language-not-supported': 'Este navegador não entende português. Use o microfone do teclado.' };
+    function ouvir() {
+      const r = rec = new Voz();
+      r.lang = 'pt-BR'; r.interimResults = true; r.continuous = false; // contínuo repete palavras no Android: religa a cada frase
+      base = campo.value;
+      let falha = '';
+      r.onresult = (e) => {
+        if (r.solto) return;
+        ouviu = Date.now();
+        const t = [...e.results].map((x) => x[0].transcript).join('').trim();
+        campo.value = base + (base && !/\s$/.test(base) && t ? ' ' : '') + t; mudou();
+      };
+      r.onerror = (e) => { falha = e.error; };
+      r.onend = () => {
+        if (rec !== r) return;
+        if (ERROS[falha]) { parar(); alert(ERROS[falha]); } else if (Date.now() - ouviu > 30000 || document.hidden) parar(); else ouvir();
+      };
+      try { r.start(); } catch { parar(); }
+    }
+    const botao = icBtn('mic', 'Falar', () => {
+      if (rec) return parar();
+      if (!Voz) { campo.focus(); return alert('Este navegador não tem ditado. Use o microfone do teclado do celular.'); }
+      ouviu = Date.now(); botao.setAttribute('aria-pressed', 'true'); botao.setAttribute('aria-label', 'Parar de ouvir'); ouvir();
+    }, 'vs-mic');
+    botao.setAttribute('aria-pressed', 'false');
+    // Ao enviar ou sair da tela, o que ainda chegar não pode voltar para o campo.
+    calar = () => { if (rec) { rec.solto = true; parar(); } };
+    return botao;
+  }
   async function reduzir(arquivo) {
     const url = URL.createObjectURL(arquivo);
     try {
@@ -207,7 +245,7 @@
       if (ajustar) { corpo.scrollTop = corpo.scrollHeight - ajustar; ajustar = 0; } else if (colado) descer();
     }
     let ajustar = 0, marcaPedidos = '';
-    const parcial = h('div', { class: 'vs-ia' }), avisos = h('div'), pedidos = h('div', { class: 'vs-msgs' }), remoto = h('p', { class: 'vs-nota' });
+    const parcial = h('div', { class: 'vs-ia' }), avisos = h('div'), pedidos = h('div', { class: 'vs-msgs' }), remoto = h('div', { class: 'vs-nota' });
     const agoraTexto = h('span'), agoraTempo = h('small'), pensando = h('div', { class: 'vs-agora', role: 'status' }, h('i', { class: 'vs-ponto trabalhando' }), agoraTexto, agoraTempo);
     let desde = 0;
     const relogio = () => { const s = Math.floor((Date.now() - desde) / 1000); agoraTempo.textContent = s < 3 ? '' : s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`; };
@@ -220,8 +258,10 @@
       const trab = ['trabalhando', 'trabalhando_pc'].includes(situacao);
       pensando.hidden = !trab;
       if (trab) { const a = r.agora || { texto: 'Pensando', ms: 0 }; agoraTexto.textContent = a.texto; desde = Date.now() - a.ms; relogio(); }
-      remoto.hidden = !r.remoto && !r.remotoErro;
-      remoto.replaceChildren(...(r.remoto ? [h('a', { href: r.remoto, target: '_blank', rel: 'noopener noreferrer' }, 'Remote Control ligado: abrir no Claude')] : r.remotoErro ? [`O Remote Control não ligou: ${r.remotoErro}`] : []));
+      const pode = ia === 'claude' && id && !r.remoto && r.agora !== undefined && !['trabalhando_pc', 'esperando_pc'].includes(situacao);
+      const liga = pode && btn(r.remotoErro ? 'Tentar ligar de novo' : 'Ligar Remote Control', () => fazer(liga, () => api('remoto', { id, modo: modo.value })), { icone: 'plug' });
+      remoto.hidden = !r.remoto && !r.remotoErro && !pode;
+      remoto.replaceChildren(...(r.remoto ? [h('a', { href: r.remoto, target: '_blank', rel: 'noopener noreferrer' }, 'Remote Control ligado: abrir no Claude')] : r.remotoErro ? [h('span', {}, `O Remote Control não ficou ligado: ${r.remotoErro}`)] : []), ...(liga ? [liga] : []));
       avisos.replaceChildren(...(r.erro ? [aviso(r.erro)] : []), ...(situacao === 'esperando_pc' ? [aviso('Esta conversa espera uma resposta sua no VS Code do computador. Responda por lá, ou pelo remoto do Claude.', false)] : []));
       avisos.hidden = !avisos.children.length;
       const mp = JSON.stringify(r.pedidos);
@@ -275,27 +315,121 @@
     const crescer = () => { campo.style.height = 'auto'; campo.style.height = `${campo.scrollHeight + 2}px`; };
     const modo = h('select', { 'aria-label': 'Quanta liberdade', onchange() { mexeuModo = true; guardar('vs-modo', modo.value); } }, MODOS.map(([v, n]) => h('option', { value: v }, n)));
     modo.value = pegar('vs-modo') || 'auto'; if (!modo.value) modo.value = 'auto';
-    const modelo = ia === 'claude' && h('select', { 'aria-label': 'Modelo', onchange: () => guardar('vs-modelo', modelo.value) }, MODELOS.map(([v, n]) => h('option', { value: v }, n)));
-    if (modelo) { modelo.value = pegar('vs-modelo'); if (modelo.selectedIndex < 0) modelo.value = ''; }
+    let modelo = ia === 'claude' ? pegar('vs-modelo') : '';
+    const mic = microfone(campo, () => { crescer(); guardar(rascunho, campo.value); campo.scrollTop = campo.scrollHeight; });
     const cxFotos = h('div', { class: 'vs-fotos' });
     const pintarFotos = () => cxFotos.replaceChildren(...fotos.map((f, i) => h('button', { type: 'button', 'aria-label': 'Tirar esta foto', onclick: () => { fotos.splice(i, 1); pintarFotos(); } }, h('img', { src: f.url, alt: '' }), ic('x'))));
     const arquivo = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, async onchange() { try { for (const f of [...arquivo.files].slice(0, 6 - fotos.length)) fotos.push(await reduzir(f)); } catch (e) { alert(e.message); } arquivo.value = ''; pintarFotos(); } });
     const para = icBtn('square', 'Parar', () => fazer(para, () => api('parar', { ia, id })), 'vs-para vs-manda');
     para.hidden = true;
     const manda = icBtn('arrow-up', 'Enviar', () => fazer(manda, () => enviar()), 'vs-manda');
+    function seguir(novo) {
+      if (novo === id) return;
+      history.replaceState(null, '', `#/c?${new URLSearchParams({ ia, id: novo, p: d })}`);
+      if (id) { nos.clear(); msgs.replaceChildren(); }
+      id = novo; versao = null; msgs.querySelector('.vs-vazio')?.remove(); girar();
+    }
     async function enviar(extra = {}) {
-      const texto = campo.value, imagens = fotos.map(({ tipo, dados }) => ({ tipo, dados }));
+      calar();
+      const texto = extra.texto ?? campo.value, imagens = extra.texto ? [] : fotos.map(({ tipo, dados }) => ({ tipo, dados }));
       if (!texto.trim() && !imagens.length) return campo.focus();
-      const r = await api('enviar', { ia, id: id || undefined, projeto: d, texto, imagens, modo: modo.value, modelo: modelo ? modelo.value : '', ...extra });
-      if (r.precisa === 'copia') { if (confirm('Esta conversa está trabalhando agora no VS Code do computador.\n\nQuer continuar numa cópia dela? A original segue sem mudança.')) await enviar({ copia: true }); return; }
-      if (r.precisa === 'assumir') { if (confirm('Esta conversa também está aberta no VS Code do computador.\n\nPode continuar por aqui. Quando voltar ao computador, feche a aba dela e abra de novo pelo histórico antes de escrever, para o VS Code ver o que foi feito pelo celular.')) await enviar({ assumir: true }); return; }
-      campo.value = ''; crescer(); guardar(rascunho, ''); fotos = []; pintarFotos();
+      const r = await api('enviar', { ia, id: id || undefined, projeto: d, texto, imagens, modo: modo.value, modelo, ...extra });
+      if (r.precisa === 'copia') { if (confirm('Esta conversa está trabalhando agora no VS Code do computador.\n\nQuer continuar numa cópia dela? A original segue sem mudança.')) await enviar({ ...extra, copia: true }); return; }
+      if (r.precisa === 'assumir') { if (confirm('Esta conversa também está aberta no VS Code do computador.\n\nPode continuar por aqui. Quando voltar ao computador, feche a aba dela e abra de novo pelo histórico antes de escrever, para o VS Code ver o que foi feito pelo celular.')) await enviar({ ...extra, assumir: true }); return; }
+      if (!extra.texto) { campo.value = ''; crescer(); guardar(rascunho, ''); fotos = []; pintarFotos(); }
       indo = { texto, em: Date.now() };
-      if (r.id !== id) { history.replaceState(null, '', `#/c?${new URLSearchParams({ ia, id: r.id, p: d })}`); if (id) { nos.clear(); msgs.replaceChildren(); } id = r.id; versao = null; msgs.querySelector('.vs-vazio')?.remove(); girar(); }
+      seguir(r.id);
       situacao = 'trabalhando'; pintarFim({ pedidos: [], parcial: '', erro: '' }); marcaPedidos = '';
       descer();
     }
-    const pe = h('div', { class: 'vs-escreve' }, pensando, cxFotos, campo, h('div', {}, icBtn('image', 'Mandar foto', () => arquivo.click()), modo, modelo, h('span', { class: 'espaco' }), para, manda), arquivo);
+
+    // ---- Ajustes: o menu "/" do VS Code em botões ----
+    function abrirAjustes() {
+      calar();
+      const corpoA = h('div', { class: 'vs-rola' }), nome = h('h1'), volta = icBtn('arrow-left', 'Voltar', () => inicio());
+      const cx = h('dialog', { class: 'vs-folha', 'aria-label': 'Ajustes do Claude', onclose: () => cx.remove(), onclick: (e) => { if (e.target === cx) cx.close(); } }, h('header', { class: 'vs-topo' }, volta, h('div', {}, nome), icBtn('x', 'Fechar', () => cx.close())), corpoA);
+      raiz.append(cx); cx.showModal();
+      const base = () => ({ id: id || undefined, projeto: d, modo: modo.value, modelo });
+      const ler = async (parte) => { const r = await api('ajustes', { ...base(), parte }); if (eu === vez) seguir(r.id); return r.dados; };
+      const mudar = (o, valor) => api('ajustar', { ...base(), o, valor });
+      const linha = (t, sub, fn, { icone = 'chevron-right', ...p } = {}) => h('button', { type: 'button', class: 'vs-item', onclick: fn, ...p }, h('span', {}, h('b', {}, t), sub && h('small', { class: 'solto' }, sub)), icone && ic(icone));
+      const pagina = (t, fn) => { nome.textContent = t; volta.hidden = false; const onde = h('div', { class: 'vs-cont' }); corpoA.replaceChildren(onde); corpoA.scrollTop = 0; carregar(onde, fn); };
+      const lista = (itens, vazio) => (itens.length ? h('div', { class: 'vs-lista' }, itens) : h('p', { class: 'vs-vazio' }, vazio));
+      const escolha = (titulo, ops, atual, fn) => pagina(titulo, async () => lista(ops.map(([v, n, s]) => linha(n, s, (e) => fazer(e.currentTarget, async () => { await fn(v); geral = null; inicio(); }), { icone: v === atual ? 'circle-check' : '', 'aria-pressed': String(v === atual) })), 'Nada para escolher.'));
+      const texto = (x) => h('div', { class: 'vs-item' }, h('span', {}, h('b', {}, x.nome), x.sobre && h('small', { class: 'solto' }, x.sobre)));
+      const mandar = (t) => { cx.close(); enviar({ texto: t }).catch((e) => alert(e.message)); };
+      const barra = (n, p, sub) => h('div', { class: 'vs-medida' }, h('b', {}, n), h('span', {}, `${Math.round(p)}%`), h('progress', { max: '100', value: String(p), 'aria-label': n }), sub && h('small', {}, sub));
+      const LIM = { session: 'Uso das últimas 5 horas', weekly_all: 'Uso da semana' };
+
+      const paginas = {
+        comandos: () => pagina('Comandos', async () => {
+          const l = await ler('comandos'), onde = h('div');
+          const pinta = () => onde.replaceChildren(lista(l.filter((c) => `${c.nome} ${c.sobre}`.toLowerCase().includes(b.value.trim().toLowerCase())).map((c) => linha(`/${c.nome}`, c.sobre, () => { campo.value = `/${c.nome} `; cx.close(); crescer(); campo.focus(); })), 'Nenhum comando com esse nome.'));
+          const b = h('input', { class: 'vs-campo', type: 'search', placeholder: 'Procurar comando', 'aria-label': 'Procurar comando', oninput: pinta });
+          pinta();
+          return [h('p', { class: 'vs-trilha' }, 'Toque para pôr no campo de mensagem. Só vai quando você enviar.'), b, onde];
+        }),
+        mcp: () => pagina('Conectores (MCP)', async () => lista((await ler('mcp')).map((m) => h('div', { class: 'vs-item' }, h('span', {}, h('b', {}, m.nome), h('small', { class: 'solto' }, [MCP[m.estado] || m.estado, m.ferramentas && `${m.ferramentas} ferramentas`, m.erro].filter(Boolean).join(' · '))),
+          m.estado === 'failed' && btnMini('Religar', () => mudar('mcpReligar', m.nome), paginas.mcp), btnMini(m.estado === 'disabled' ? 'Ligar' : 'Desligar', () => mudar('mcp', { nome: m.nome, ligar: m.estado === 'disabled' }), paginas.mcp))), 'Nenhum conector.')),
+        memoria: () => pagina('Memória e instruções', async () => lista((await ler('memoria')).map((m) => linha(m.nome, m.sobre, () => ir('arquivo', { d: m.pasta, rel: m.nome }))), 'Nenhum arquivo de instruções ainda. O comando /init cria um para este projeto.')),
+        habilidades: () => pagina('Habilidades', async () => lista((await ler('habilidades')).map((x) => texto({ nome: x.nome, sobre: `${x.ligada ? '' : 'Desligada. '}${x.sobre}` })), 'Nenhuma habilidade.')),
+        ajudantes: () => pagina('Ajudantes', async () => lista((await ler('ajudantes')).map(texto), 'Nenhum ajudante.')),
+        ganchos: () => pagina('Ganchos (hooks)', async () => lista((await ler('ganchos')).map(texto), 'Nenhum gancho.')),
+        regras: () => pagina('Regras de permissão', async () => lista((await ler('regras')).map((r) => texto({ nome: r.nome, sobre: { allow: 'Permitido', deny: 'Proibido', ask: 'Pergunta antes' }[r.sobre] || r.sobre })), 'Nenhuma regra guardada. Valem os modos do botão ao lado do campo de mensagem.')),
+        voltar: () => pagina('Voltar os arquivos', async () => {
+          const l = (await api('conversa', { ia, id, limite: 200 })).mensagens.filter((m) => m.de === 'voce' && m.texto).reverse().slice(0, 30);
+          return [h('p', { class: 'vs-trilha' }, 'Escolha a mensagem. Os arquivos que o Claude mudou voltam a ser como eram antes dela. A conversa continua igual. O que ele mudou por comando de terminal não volta por aqui: veja em Mudanças.'), lista(l.map((m) => linha(m.texto.slice(0, 140), ha(m.em), (e) => fazer(e.currentTarget, async () => {
+            const { arquivos: a } = await mudar('voltarArquivos', { mensagem: m.id });
+            if (!a.length) return alert('Não há arquivo para voltar desde essa mensagem. Se o Claude mudou algo por comando de terminal, veja em Mudanças.');
+            if (!confirm(`Voltar ${a.length === 1 ? '1 arquivo' : `${a.length} arquivos`} para antes dessa mensagem?\n\n${a.slice(0, 12).map(nomeDe).join('\n')}${a.length > 12 ? '\n…' : ''}\n\nO que foi mudado depois se perde.`)) return;
+            await mudar('voltarArquivos', { mensagem: m.id, certo: true }); cx.close(); alert('Pronto, os arquivos voltaram.');
+          }))), 'Nenhuma mensagem ainda.')];
+        }),
+      };
+      const btnMini = (t, fn, depois) => h('button', { type: 'button', class: 'vs-mini', onclick: (e) => fazer(e.currentTarget, async () => { await fn(); depois(); }) }, t);
+
+      let geral = null, uso = null;
+      function inicio() {
+        nome.textContent = 'Ajustes do Claude'; volta.hidden = true;
+        const dados = h('div', { class: 'vs-cont' });
+        const tem = Boolean(id);
+        corpoA.replaceChildren(dados,
+          h('h2', {}, 'Conversa'),
+          h('div', { class: 'vs-lista' },
+            tem && linha('Resumir para liberar espaço', 'Comando /compact', () => mandar('/compact')),
+            tem && linha('Mudar o nome', '', (e) => { const t = prompt('Novo nome da conversa', raiz.querySelector('.vs-topo h1').textContent); if (t) fazer(e.currentTarget, async () => { await mudar('titulo', t); cx.close(); }); }),
+            tem && linha('Voltar os arquivos', 'Desfaz o que o Claude mudou', paginas.voltar),
+            linha('Começar conversa nova', 'Neste mesmo projeto', () => ir('c', { ia, p: d })),
+            linha('Comandos', 'Tudo que começa com /', paginas.comandos)),
+          h('h2', {}, 'Claude Code'),
+          h('div', { class: 'vs-lista' },
+            linha('Trocar de conta', geral?.conta || '', () => ir('contas')),
+            linha('Conectores (MCP)', 'Ver, ligar e desligar', paginas.mcp),
+            linha('Memória e instruções', 'Ler e editar o CLAUDE.md', paginas.memoria),
+            linha('Habilidades', '', paginas.habilidades), linha('Ajudantes', '', paginas.ajudantes), linha('Ganchos (hooks)', '', paginas.ganchos), linha('Regras de permissão', '', paginas.regras)));
+        carregar(dados, async () => {
+          if (!geral) { dados.firstChild.textContent = 'Perguntando ao Claude…'; await ler('abrir'); geral = await ler('geral'); }
+          const g = geral, m = g.modelos.find((x) => x.valor === modelo);
+          const medeEspaco = h('div', {}, h('p', { class: 'vs-medida' }, 'Vendo o espaço da conversa…'));
+          ler('contexto').then((c) => medeEspaco.replaceChildren(barra('Espaço da conversa', c.porcento, `${mil(c.usado)} de ${mil(c.total)} tokens`)), () => medeEspaco.remove());
+          const medeUso = h('div');
+          const pintaUso = () => medeUso.replaceChildren(...uso.limites.map((l) => barra(LIM[l.tipo] || `Uso da semana${l.de ? `, ${l.de}` : ''}`, l.porcento, l.volta && `Zera ${new Date(l.volta).toLocaleString('pt-BR', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`)));
+          if (uso) pintaUso(); else { medeUso.append(h('p', { class: 'vs-medida' }, 'Vendo o uso da conta…')); ler('uso').then((u) => { uso = u; pintaUso(); }, () => medeUso.replaceChildren(h('p', { class: 'vs-medida' }, 'Não consegui ver o uso da conta agora.'))); }
+          const rc = h('button', { type: 'button', class: 'vs-item vs-chave', role: 'switch', 'aria-checked': String(Boolean(g.remoto)), onclick: () => fazer(rc, async () => {
+            await api('remoto', { ...base(), ligar: !g.remoto });
+            for (let i = 0; i < 20; i++) { await dormir(500); g.remoto = ''; const r = await ler('geral'); Object.assign(g, r); if (rc.getAttribute('aria-checked') === 'true' || g.remoto || g.remotoErro) break; }
+            inicio();
+          }) }, h('span', {}, h('b', {}, 'Remote Control'), h('small', { class: 'solto' }, g.remoto ? 'Ligado: a conversa aparece no app do Claude' : g.remotoErro ? `Não ligou: ${g.remotoErro}` : 'Desligado')), h('i'));
+          return [h('div', { class: 'vs-lista' }, rc,
+            linha('Modelo', m?.nome || modelo || 'Padrão', () => escolha('Modelo', g.modelos.map((x) => [x.valor, x.nome, x.sobre]), modelo, async (v) => { await mudar('modelo', v); modelo = v; guardar('vs-modelo', v); })),
+            linha('Esforço', ESFORCO[g.esforco] || 'Padrão do modelo', () => escolha('Esforço', (m?.esforcos.length ? m.esforcos : Object.keys(ESFORCO)).map((x) => [x, ESFORCO[x] || x, { low: 'Mais rápido, gasta menos', max: 'Pensa mais, gasta mais' }[x]]), g.esforco, (v) => mudar('esforco', v))),
+            linha('Jeito de responder', ESTILO[g.estilo] || g.estilo, () => escolha('Jeito de responder', g.estilos.map((x) => [x, ESTILO[x] || x]), g.estilo, (v) => mudar('estilo', v)))),
+          h('div', { class: 'vs-lista' }, medeEspaco, medeUso)];
+        });
+      }
+      inicio();
+    }
+    const pe = h('div', { class: 'vs-escreve' }, pensando, cxFotos, campo, h('div', {}, icBtn('image', 'Mandar foto', () => arquivo.click()), ia === 'claude' && icBtn('sliders', 'Ajustes do Claude', abrirAjustes), modo, h('span', { class: 'espaco' }), mic, para, manda), arquivo);
     tela({ titulo: id ? 'Conversa' : `Nova conversa`, sub: nomeIa, corpo, pe, volta: () => ir('p', { d }) });
     campo.value = pegar(rascunho); crescer();
     pintarFim({ pedidos: [], parcial: '', erro: '' });
@@ -464,7 +598,7 @@
 
   const TELAS = { '': telaProjetos, p: telaProjeto, c: telaConversa, arquivo: telaArquivo, diff: telaDiff, t: telaTarefa, novo: telaNovo, clonar: telaClonar, contas: telaContas, mais: telaMais };
   function rota() {
-    vez++;
+    vez++; calar();
     const [, nome = '', q = ''] = location.hash.match(/^#\/?([a-z]*)\??(.*)$/) || [];
     (TELAS[nome] || telaProjetos)(new URLSearchParams(q));
   }

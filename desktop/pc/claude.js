@@ -10,10 +10,20 @@ const CASA = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')
 const PROJETOS = path.join(CASA, 'projects');
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const MODOS = ['default', 'acceptEdits', 'auto', 'plan'];
-const MODELOS = ['', 'opus', 'sonnet', 'haiku'];
+const MODELO = /^[a-z0-9.[\]-]{0,60}$/i;
+const ESFORCOS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const OCIOSO = 15 * 60_000;
 const OCIOSO_REMOTO = 4 * 3600_000; // com o Remote Control ligado, a conversa some do app do Claude se o processo fechar
 const vivos = new Map(); // id da conversa -> processo que este programa abriu
+
+// O que o dono escolheu em cada conversa (esforço, estilo, Remote Control desligado) vale também quando ela reabre.
+const ARQ_ESCOLHAS = path.join(process.env.FUSE_PC_CASA || path.join(process.env.APPDATA || os.homedir(), 'FuseRemoto'), 'conversas.json');
+const escolhas = () => { try { return JSON.parse(fs.readFileSync(ARQ_ESCOLHAS, 'utf8')); } catch { return {}; } };
+function escolher(id, mudou) {
+  const t = escolhas();
+  t[id] = { ...t[id], ...mudou, em: Date.now() };
+  fs.writeFileSync(ARQ_ESCOLHAS, JSON.stringify(Object.fromEntries(Object.entries(t).sort((a, b) => b[1].em - a[1].em).slice(0, 300))));
+}
 
 function executavel() {
   const ext = path.join(os.homedir(), '.vscode', 'extensions');
@@ -96,6 +106,11 @@ function mensagens(itens) {
     if (x.isSidechain) continue;
     const em = Date.parse(x.timestamp) || 0;
     if (x.type === 'system' && x.subtype === 'compact_boundary') { out.push({ id: x.uuid, de: 'aviso', texto: 'A conversa ficou longa e foi resumida aqui.', em }); continue; }
+    if (x.type === 'system' && x.subtype === 'local_command') { // resposta de um comando "/"; sai com cores de terminal
+      const t = limpar(String(x.content || '')).replace(/\x1b\[[0-9;]*m/g, '').trim();
+      if (t && !String(x.content).includes('<command-name>')) out.push({ id: x.uuid, de: 'ia', texto: cortar(t, 30000), em });
+      continue;
+    }
     if (x.type === 'attachment' && x.attachment?.type === 'queued_command' && x.attachment.commandMode !== 'task-notification') {
       const t = limpar(textoDe(x.attachment.prompt));
       if (t) out.push({ id: x.uuid, de: 'voce', texto: t, em });
@@ -199,20 +214,28 @@ function ler(id, limite = 60) {
 function ambiente() {
   const env = { ...process.env };
   for (const k of Object.keys(env)) if (/^(CLAUDECODE|CLAUDE_|ANTHROPIC_|ELECTRON_|VSCODE_)/i.test(k)) delete env[k];
+  env.CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING = '1'; // guarda os arquivos antes de cada mensagem, para poder voltar
   if (process.env.CLAUDE_CONFIG_DIR) env.CLAUDE_CONFIG_DIR = process.env.CLAUDE_CONFIG_DIR;
   return env;
 }
 const escrever = (p, o) => { if (p.proc.stdin.writable) p.proc.stdin.write(`${JSON.stringify(o)}\n`); };
 const controle = (p, request) => escrever(p, { type: 'control_request', request_id: crypto.randomUUID(), request });
+// O mesmo, esperando a resposta.
+const pedir = (p, request, prazo = 50_000) => new Promise((ok, no) => {
+  const id = crypto.randomUUID();
+  const t = setTimeout(() => { p.respostas.delete(id); no(new Error('O Claude não respondeu a tempo. Tente de novo.')); }, prazo);
+  p.respostas.set(id, (r) => { clearTimeout(t); p.respostas.delete(id); if (r?.subtype === 'success') ok(r.response || {}); else no(new Error(String(r?.error || 'O Claude fechou.').slice(0, 300))); });
+  escrever(p, { type: 'control_request', request_id: id, request });
+});
 
-function abrir({ id, caminho, modo, modelo, retomar, copiaDe, remoto }) {
+function abrir({ id, caminho, modo, modelo, retomar, copiaDe }) {
   const args = ['--output-format', 'stream-json', '--input-format', 'stream-json', '--verbose', '--permission-prompt-tool=stdio', '--include-partial-messages', '--setting-sources=user,project,local', `--permission-mode=${modo}`];
   if (modelo) args.push('--model', modelo);
   if (copiaDe) args.push('--resume', copiaDe, '--fork-session', '--session-id', id);
   else if (retomar) args.push('--resume', id);
   else args.push('--session-id', id);
   const proc = spawn(executavel(), args, { cwd: caminho, env: ambiente(), windowsHide: true });
-  const p = { id, proc, caminho, modo, modelo, conta: contaAtual(), trabalhando: false, parcial: '', erro: '', agora: null, remoto: '', remotoErro: '', pedidos: new Map(), ver: 1, ultimo: Date.now() };
+  const p = { id, proc, caminho, modo, modelo, conta: contaAtual(), trabalhando: false, parcial: '', erro: '', agora: null, remoto: '', remotoErro: '', pedidos: new Map(), respostas: new Map(), ver: 1, ultimo: Date.now() };
   vivos.set(id, p);
   let resto = '', erros = '';
   proc.stdout.setEncoding('utf8');
@@ -224,17 +247,101 @@ function abrir({ id, caminho, modo, modelo, retomar, copiaDe, remoto }) {
   });
   proc.stderr.on('data', (d) => { erros = (erros + d).slice(-2000); });
   proc.stdin.on('error', () => {});
-  const fim = (msg) => { if (vivos.get(id) === p && !p.saindo) { p.trabalhando = false; p.parcial = ''; p.pedidos.clear(); p.erro = msg; p.ver++; p.morto = true; } else if (vivos.get(id) === p) vivos.delete(id); };
+  const fim = (msg) => { for (const r of [...p.respostas.values()]) r(null); if (vivos.get(id) === p && !p.saindo) { p.trabalhando = false; p.parcial = ''; p.pedidos.clear(); p.erro = msg; p.ver++; p.morto = true; } else if (vivos.get(id) === p) vivos.delete(id); };
   proc.on('error', (e) => fim(`Não consegui abrir o Claude: ${e.message}`));
   proc.on('close', () => fim(p.erro || erros.trim().split('\n').at(-1)?.slice(0, 300) || 'O Claude fechou. Mande a mensagem de novo.'));
-  // O mesmo pedido que o plugin do VS Code faz: a conversa aparece no app do Claude.
-  if (remoto) { p.pedidoRemoto = crypto.randomUUID(); escrever(p, { type: 'control_request', request_id: p.pedidoRemoto, request: { subtype: 'remote_control', enabled: true } }); }
+  p.inicio = pedir(p, { subtype: 'initialize' });
+  p.inicio.catch(() => {});
+  const e = { ...(copiaDe && escolhas()[copiaDe]), ...escolhas()[id] };
+  if (e.esforco || e.estilo) controle(p, { subtype: 'apply_flag_settings', settings: { ...(e.esforco && { effortLevel: e.esforco }), ...(e.estilo && { outputStyle: e.estilo }) } });
+  if (!e.semRemoto) ligarRemoto(p);
   return p;
+}
+// O mesmo pedido que o plugin do VS Code faz: a conversa aparece no app do Claude. Se ela também está aberta no VS Code,
+// é a mesma do app: esta ligação assume e a do VS Code se afasta sozinha.
+function ligarRemoto(p) {
+  p.remotoErro = '';
+  p.pedidoRemoto = crypto.randomUUID();
+  escrever(p, { type: 'control_request', request_id: p.pedidoRemoto, request: { subtype: 'remote_control', enabled: true } });
+}
+// A pasta onde a conversa nasceu manda: o Claude procura o histórico por ela.
+const pastaDaConversa = (f) => linhas(trecho(f, 0, Math.min(fs.statSync(f).size, 262144))).find((x) => x.cwd)?.cwd;
+// Devolve a conversa ligada; se estava fechada, abre sem mandar mensagem. Sem `id`, começa uma vazia na pasta.
+function garantir({ id, caminho, modo = 'auto', modelo = '' }) {
+  const p = vivos.get(id);
+  if (p && !p.morto) return p;
+  if (!MODOS.includes(modo) || !MODELO.test(modelo)) throw new Error('modo inválido');
+  if (!id) return abrir({ id: crypto.randomUUID(), caminho, modo, modelo });
+  const f = arquivoDe(id), a = abertas().get(id);
+  if (!f) throw new Error('Não achei esta conversa no computador.');
+  if (a && !a.nossa && a.status !== 'idle') throw new Error('Esta conversa está trabalhando no VS Code do computador. Espere ela terminar.');
+  return abrir({ id, caminho: pastaDaConversa(f), modo, modelo, retomar: true });
+}
+function remoto({ ligar = true, ...a }) {
+  const antes = vivos.get(a.id);
+  escolher(a.id, { semRemoto: !ligar });
+  const p = garantir(a);
+  if (ligar) { if (p === antes) ligarRemoto(p); } else { controle(p, { subtype: 'remote_control', enabled: false }); p.pedidoRemoto = null; p.remoto = ''; p.remotoErro = ''; }
+  p.ver++;
+  return { ok: true };
+}
+
+// ---- Ajustes: o que o menu "/" do VS Code mostra ----
+const LER = {
+  abrir: () => null, // só deixa a conversa ligada
+  async geral(p) {
+    const [i, conf] = await Promise.all([p.inicio, pedir(p, { subtype: 'get_settings' })]);
+    for (let i = 0; i < 20 && p.pedidoRemoto && !p.remoto && !p.remotoErro; i++) await new Promise((r) => setTimeout(r, 250)); // ainda ligando
+    return {
+      modelos: (i.models || []).map((m) => ({ valor: m.value === 'default' ? '' : m.value, nome: m.value === 'default' ? 'Padrão' : m.displayName, sobre: m.description, antigo: Boolean(m.overflow), esforcos: m.supportedEffortLevels || [] })),
+      modelo: p.modelo, esforco: conf.effective?.effortLevel || '', estilo: conf.effective?.outputStyle || 'default', estilos: i.available_output_styles || [],
+      conta: i.account?.email || '', plano: i.account?.subscriptionType || '', versao: i.claude_code_version || '', remoto: p.remoto, remotoErro: p.remotoErro,
+    };
+  },
+  async contexto(p) { const c = await pedir(p, { subtype: 'get_context_usage' }); return { usado: c.totalTokens, total: c.maxTokens, porcento: c.percentage }; },
+  // skip_behaviors: sem isso ele varre todas as conversas do computador e passa de 45 s.
+  async uso(p) { const u = await pedir(p, { subtype: 'get_usage', skip_behaviors: true }); return { limites: (u.rate_limits?.limits || []).map((l) => ({ tipo: l.kind, porcento: l.percent, volta: Date.parse(l.resets_at) || null, de: l.scope?.model?.display_name || '' })) }; },
+  async comandos(p) { return ((await p.inicio).commands || []).filter((c) => !/^(__|workflow-launch|heapdump$|clear$|color$|focus$)/.test(c.name)).map((c) => ({ nome: c.name, sobre: String(c.description || '').slice(0, 200), pede: String(c.argumentHint || '') })); },
+  async ajudantes(p) { return ((await p.inicio).agents || []).map((a) => ({ nome: a.name, sobre: String(a.description || '').slice(0, 300) })); },
+  async mcp(p) { return ((await pedir(p, { subtype: 'mcp_status' })).mcpServers || []).map((m) => ({ nome: m.name, estado: m.status, erro: String(m.error || '').slice(0, 200), ferramentas: m.tools?.length || 0 })); },
+  async memoria(p) { return ((await pedir(p, { subtype: 'get_memory_dialog' })).files || []).filter((f) => f.exists).map((f) => ({ pasta: path.dirname(f.path), nome: path.basename(f.path), sobre: f.description })); },
+  async ganchos(p) { return ((await pedir(p, { subtype: 'get_hooks_listing' })).hooks || []).map((g) => ({ nome: [g.event, g.matcher].filter(Boolean).join(': '), sobre: String(g.displayText || '').slice(0, 300) })); },
+  async habilidades(p) { return ((await pedir(p, { subtype: 'get_skills_dialog' })).skills || []).map((x) => ({ nome: x.display_name || x.name, sobre: String(x.description || '').slice(0, 200), ligada: x.state === 'on' })); },
+  async regras(p) { return ((await pedir(p, { subtype: 'list_permission_rules' })).state?.rules || []).map((r) => ({ nome: typeof r === 'string' ? r : String(r.rule || r.ruleString || r.display || JSON.stringify(r)).slice(0, 200), sobre: String(r.behavior || '') })); },
+};
+async function ajustes({ parte, ...a }) {
+  if (!Object.hasOwn(LER, parte)) throw new Error('Ajuste desconhecido.');
+  const p = garantir(a);
+  return { id: p.id, dados: await LER[parte](p) };
+}
+const MUDAR = {
+  async modelo(p, v) { if (!MODELO.test(v)) throw new Error('Modelo inválido.'); await pedir(p, { subtype: 'set_model', model: v || 'default' }); p.modelo = v; },
+  async esforco(p, v) { if (!ESFORCOS.includes(v)) throw new Error('Esforço inválido.'); await pedir(p, { subtype: 'apply_flag_settings', settings: { effortLevel: v } }); escolher(p.id, { esforco: v }); },
+  async estilo(p, v) { if (!((await p.inicio).available_output_styles || []).includes(v)) throw new Error('Estilo inválido.'); await pedir(p, { subtype: 'apply_flag_settings', settings: { outputStyle: v } }); escolher(p.id, { estilo: v }); },
+  async titulo(p, v) { const t = String(v || '').replace(/\s+/g, ' ').trim().slice(0, 100); if (!t) throw new Error('Escreva um nome.'); await pedir(p, { subtype: 'rename_session', title: t }); },
+  async mcp(p, v) { await pedir(p, { subtype: 'mcp_toggle', serverName: String(v?.nome), enabled: Boolean(v?.ligar) }); },
+  async mcpReligar(p, v) { await pedir(p, { subtype: 'mcp_reconnect', serverName: String(v) }); },
+  // Sem `certo`, só conta o que mudaria.
+  async voltarArquivos(p, v) {
+    if (!UUID.test(v?.mensagem || '')) throw new Error('Mensagem inválida.');
+    if (p.trabalhando) throw new Error('Espere o Claude terminar.');
+    const r = await pedir(p, { subtype: 'rewind_files', user_message_id: v.mensagem, dry_run: !v.certo });
+    if (r.canRewind === false) throw new Error('O Claude não guardou os arquivos desse ponto.');
+    return { arquivos: r.filesChanged || [] };
+  },
+};
+async function ajustar({ o, valor, ...a }) {
+  if (!Object.hasOwn(MUDAR, o)) throw new Error('Ajuste desconhecido.');
+  const p = garantir(a);
+  const r = await MUDAR[o](p, valor);
+  p.ver++;
+  return { id: p.id, ...r };
 }
 const agora = (p, texto) => { if (p.agora?.texto === texto) return false; p.agora = { texto, desde: Date.now() }; return true; };
 
 function receber(p, m) {
   p.ultimo = Date.now();
+  if (m.type === 'control_response' && p.respostas.has(m.response?.request_id)) return p.respostas.get(m.response.request_id)(m.response);
   if (m.type === 'stream_event') {
     if (m.parent_tool_use_id) return;
     if (m.event?.type === 'content_block_start') {
@@ -256,7 +363,7 @@ function receber(p, m) {
   else if (m.type === 'control_response' && m.response?.request_id === p.pedidoRemoto) {
     const url = m.response.response?.session_url;
     if (/^https:\/\/claude\.ai\//.test(url || '')) p.remoto = url; else p.remotoErro = String(m.response.error || 'o Claude não deu o endereço').slice(0, 300);
-  } else if (m.type === 'system' && m.subtype === 'bridge_state' && m.state === 'failed') { p.remoto = ''; p.remotoErro = String(m.detail || 'a ligação caiu').slice(0, 300); }
+  } else if (m.type === 'system' && m.subtype === 'bridge_state' && m.state === 'failed') { p.remoto = ''; p.remotoErro = /4090|took over/.test(m.detail || '') ? 'esta conversa foi aberta em outro lugar, que ficou com ele.' : String(m.detail || 'a ligação caiu').slice(0, 300); }
   else if (m.type === 'control_request' && m.request?.subtype === 'can_use_tool') {
     const { tool_name: nome, input = {}, permission_suggestions: sugestoes = [] } = m.request;
     p.pedidos.set(m.request_id, { entrada: input, sugestoes, publico: { id: m.request_id, nome: nomeAcao(nome), texto: resumo(nome, input), detalhe: cortar(detalhe(nome, input), 6000), plano: nome === 'ExitPlanMode', sempre: sugestoes.length > 0, perguntas: nome === 'AskUserQuestion' ? input.questions : null } });
@@ -268,28 +375,26 @@ function receber(p, m) {
 }
 
 function enviar({ id, caminho, texto, imagens = [], modo = 'auto', modelo = '', assumir = false, copia = false }) {
-  if (!MODOS.includes(modo) || !MODELOS.includes(modelo)) throw new Error('modo inválido');
+  if (!MODOS.includes(modo) || !MODELO.test(modelo)) throw new Error('modo inválido');
   const content = imagens.slice(0, 6).filter((i) => /^image\/(jpeg|png|webp|gif)$/.test(i?.tipo) && typeof i.dados === 'string').map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.tipo, data: i.dados } }));
   if (String(texto || '').trim()) content.push({ type: 'text', text: String(texto) });
   if (!content.length) throw new Error('Escreva a mensagem.');
-  let p = id && !copia ? vivos.get(id) : null;
-  if (p && (p.morto || (!p.trabalhando && (p.conta !== contaAtual() || p.modelo !== modelo)))) { encerrar(p); p = null; }
+  let p = id && !copia ? vivos.get(id) : null, vazia = false; // vazia: aberta pelos ajustes, ainda sem mensagem
+  if (p && (p.morto || (!p.trabalhando && p.conta !== contaAtual()))) { vazia = !arquivoDe(id); encerrar(p); p = null; }
   if (!p) {
-    let noVscode = false;
     const existe = id && arquivoDe(id);
-    if (id && !existe) throw new Error('Não achei esta conversa no computador.');
+    if (id && !existe && !vazia) throw new Error('Não achei esta conversa no computador.');
     if (existe && !copia) {
       const a = abertas().get(id);
       if (a && !a.nossa && a.status !== 'idle') return { precisa: 'copia' };
       if (a && !a.nossa && !assumir) return { precisa: 'assumir' };
-      noVscode = Boolean(a && !a.nossa); // o VS Code já cuida do Remote Control dela
     }
     const novo = !id || copia ? crypto.randomUUID() : id;
-    // A pasta onde a conversa nasceu manda: o Claude procura o histórico por ela.
-    const cwd = (existe && linhas(trecho(existe, 0, Math.min(fs.statSync(existe).size, 262144))).find((x) => x.cwd)?.cwd) || caminho;
+    const cwd = (existe && pastaDaConversa(existe)) || caminho;
     if (!fs.statSync(cwd).isDirectory()) throw new Error('A pasta não existe.');
-    p = abrir({ id: novo, caminho: cwd, modo, modelo, retomar: Boolean(existe), copiaDe: copia ? id : null, remoto: !noVscode });
+    p = abrir({ id: novo, caminho: cwd, modo, modelo, retomar: Boolean(existe), copiaDe: copia ? id : null });
   }
+  if (p.modelo !== modelo) { controle(p, { subtype: 'set_model', model: modelo || 'default' }); p.modelo = modelo; }
   if (p.modo !== modo) { controle(p, { subtype: 'set_permission_mode', mode: modo }); p.modo = modo; }
   escrever(p, { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null });
   Object.assign(p, { trabalhando: true, erro: '', ultimo: Date.now(), ver: p.ver + 1 });
@@ -317,4 +422,4 @@ function encerrar(p) { p.saindo = true; vivos.delete(p.id); p.proc.stdin.end(); 
 function pararTudo() { for (const p of [...vivos.values()]) { controle(p, { subtype: 'interrupt' }); encerrar(p); } }
 setInterval(() => { for (const p of [...vivos.values()]) if (!p.trabalhando && !p.pedidos.size && Date.now() - p.ultimo > (p.remoto ? OCIOSO_REMOTO : OCIOSO)) encerrar(p); }, 60_000).unref();
 
-module.exports = { listar, ler, versao, enviar, responder, parar, pararTudo, abertas, mensagens, pastaDe, vivos, contaAtual };
+module.exports = { listar, ler, versao, enviar, remoto, ajustes, ajustar, responder, parar, pararTudo, abertas, mensagens, pastaDe, vivos, contaAtual };

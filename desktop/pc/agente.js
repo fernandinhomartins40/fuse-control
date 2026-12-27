@@ -36,6 +36,7 @@ const METODOS = {
   },
   enviar: (a) => IA(a.ia).enviar({ ...a, caminho: a.id ? a.projeto : pc.pasta(a.projeto) }),
   responder: (a) => IA(a.ia).responder(a),
+  pedaco: (a) => claude.pedaco(a),
   remoto: (a) => claude.remoto(a),
   ajustes: (a) => claude.ajustes({ ...a, caminho: a.id ? '' : pc.pasta(a.projeto) }),
   ajustar: (a) => claude.ajustar({ ...a, caminho: a.id ? '' : pc.pasta(a.projeto) }),

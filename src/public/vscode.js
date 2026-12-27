@@ -215,7 +215,18 @@
     const acao = (a) => h('details', { class: 'vs-acoes', 'data-id': a.id }, h('summary', {}, ic('chevron-right'), h('span', { class: a.erro ? 'ruim' : '' }, `${a.nome}${a.texto ? `: ${a.texto}` : ''}`), !a.pronta && ['trabalhando', 'trabalhando_pc'].includes(situacao) && h('i', { class: 'vs-ponto trabalhando' })), a.detalhe && h('pre', { class: 'vs-pre' }, a.detalhe), a.saida && h('pre', { class: 'vs-pre' }, a.saida));
     // No que está acontecendo agora, os passos ficam à vista; depois que termina, viram um resumo.
     const passo = (a) => h('details', { class: `vs-passo${a.erro ? ' ruim' : ''}`, 'data-id': a.id }, h('summary', {}, a.pronta ? ic(a.erro ? 'triangle-alert' : 'circle-check') : h('i', { class: 'vs-ponto trabalhando' }), h('span', {}, h('b', {}, a.pronta ? a.nome : a.fazendo.split(':')[0]), a.texto && ` ${a.texto}`, !a.pronta && a.detalhe && h('code', {}, a.detalhe.split('\n')[0].slice(0, 200)))), a.detalhe && h('pre', { class: 'vs-pre' }, a.detalhe), a.saida && h('pre', { class: 'vs-pre' }, a.saida));
+    const tamanho = (b) => (b >= 1e6 ? `${(b / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(b / 1000))} KB`);
+    function anexo(m, a, n) {
+      if (a.tam === null) return h('p', { class: 'vs-trilha' }, `${a.nome}: não está mais no computador.`);
+      const url = `/vscode/arquivo?${new URLSearchParams({ id, envio: m.id, n })}`, ext = a.nome.split('.').pop().toLowerCase();
+      const falhou = (e) => e.target.replaceWith(h('p', { class: 'vs-trilha' }, 'Não consegui mostrar aqui. Baixe o arquivo para ver.'));
+      const ver = /^(mp4|m4v|mov|webm)$/.test(ext) ? h('video', { src: `${url}#t=0.1`, controls: true, playsinline: '', preload: 'metadata', 'aria-label': a.nome, onerror: falhou })
+        : /^(mp3|m4a|wav|ogg)$/.test(ext) ? h('audio', { src: url, controls: true, preload: 'none', 'aria-label': a.nome, onerror: falhou })
+          : /^(png|jpe?g|gif|webp)$/.test(ext) ? h('a', { href: url, target: '_blank', rel: 'noopener' }, h('img', { src: url, alt: a.nome, loading: 'lazy', onerror: falhou })) : null;
+      return h('div', { class: 'vs-anexo' }, ver, h('div', {}, ic('file'), h('span', {}, h('b', {}, a.nome), h('small', {}, tamanho(a.tam))), ext === 'pdf' && h('a', { href: url, target: '_blank', rel: 'noopener' }, 'Abrir'), h('a', { href: `${url}&baixar=1`, download: a.nome, 'aria-label': `Baixar ${a.nome}` }, ic('download'))));
+    }
     function bloco(m) {
+      if (m.de === 'arquivo') return h('div', { class: 'vs-ia' }, m.texto && md(m.texto), m.arquivos.map((a, n) => anexo(m, a, n)));
       if (m.vivo) { const antes = m.grupo.slice(0, -5); return h('div', { class: 'vs-passos' }, antes.length ? h('details', { class: 'vs-acoes', 'data-id': 'antes' }, h('summary', {}, ic('chevron-right'), h('span', {}, antes.length === 1 ? 'Mais 1 passo antes' : `Mais ${antes.length} passos antes`)), antes.map(passo)) : '', m.grupo.slice(-5).map(passo)); }
       if (m.grupo) { const u = m.grupo.at(-1); return m.grupo.length === 1 ? acao(u) : h('details', { class: 'vs-acoes' }, h('summary', {}, ic('chevron-right'), h('span', {}, `${m.grupo.length} ações · ${u.nome}${u.texto ? `: ${u.texto}` : ''}`), !u.pronta && ['trabalhando', 'trabalhando_pc'].includes(situacao) && h('i', { class: 'vs-ponto trabalhando' })), m.grupo.map(acao)); }
       if (m.de === 'voce') return h('div', { class: 'vs-voce' }, m.texto, m.imagens ? h('small', {}, m.imagens === 1 ? '1 imagem' : `${m.imagens} imagens`) : '');

@@ -100,6 +100,23 @@ function detalhe(nome, e = {}) {
   return JSON.stringify(e, null, 1);
 }
 
+// Arquivos que o Claude mandou na conversa (SendUserFile). Só estes podem ser baixados por aqui.
+const envios = new Map(); // id do envio -> caminhos
+function envio(x, b) {
+  const caminhos = (Array.isArray(b.input?.files) ? b.input.files : []).filter((f) => typeof f === 'string').map((f) => path.resolve(x.cwd || '.', f));
+  envios.set(b.id, caminhos);
+  return caminhos.map((f) => { let tam = null; try { const st = fs.statSync(f); if (st.isFile()) tam = st.size; } catch { /* apagado ou movido */ } return { nome: path.basename(f), tam }; });
+}
+function pedaco({ id, envio: e, n, ini, tam }) {
+  if (!envios.has(e)) ler(id, 1000); // o programa reiniciou depois que a tela abriu
+  const f = envios.get(e)?.[n];
+  if (!f) throw new Error('Não achei este arquivo na conversa.');
+  let total; try { total = fs.statSync(f).size; } catch { throw new Error('Este arquivo não está mais no computador.'); }
+  const de = Math.min(Math.max(Number(ini) || 0, 0), total), b = Buffer.alloc(Math.min(Math.max(Number(tam) || 0, 0), 1024 * 1024, total - de));
+  const fd = fs.openSync(f, 'r');
+  try { return { nome: path.basename(f), total, dados: b.subarray(0, fs.readSync(fd, b, 0, b.length, de)).toString('base64') }; } finally { fs.closeSync(fd); }
+}
+
 function mensagens(itens) {
   const out = [], acoes = new Map();
   for (const x of itens) {
@@ -135,7 +152,8 @@ function mensagens(itens) {
     if (x.type !== 'assistant') continue;
     for (const [i, b] of (Array.isArray(x.message?.content) ? x.message.content : []).entries()) {
       if (b.type === 'text' && b.text.trim()) out.push({ id: `${x.uuid}:${i}`, de: x.isApiErrorMessage ? 'aviso' : 'ia', texto: cortar(b.text, 60000), em });
-      if (b.type === 'tool_use') {
+      if (b.type === 'tool_use' && b.name === 'SendUserFile') out.push({ id: b.id, de: 'arquivo', texto: String(b.input?.caption || ''), arquivos: envio(x, b), em });
+      else if (b.type === 'tool_use') {
         const a = { id: b.id, de: 'acao', nome: nomeAcao(b.name), fazendo: fazendo(b.name, b.input), texto: resumo(b.name, b.input), detalhe: cortar(detalhe(b.name, b.input), 3000), pronta: false, em };
         acoes.set(b.id, a); out.push(a);
       }
@@ -422,4 +440,4 @@ function encerrar(p) { p.saindo = true; vivos.delete(p.id); p.proc.stdin.end(); 
 function pararTudo() { for (const p of [...vivos.values()]) { controle(p, { subtype: 'interrupt' }); encerrar(p); } }
 setInterval(() => { for (const p of [...vivos.values()]) if (!p.trabalhando && !p.pedidos.size && Date.now() - p.ultimo > (p.remoto ? OCIOSO_REMOTO : OCIOSO)) encerrar(p); }, 60_000).unref();
 
-module.exports = { listar, ler, versao, enviar, remoto, ajustes, ajustar, responder, parar, pararTudo, abertas, mensagens, pastaDe, vivos, contaAtual };
+module.exports = { listar, ler, versao, enviar, remoto, ajustes, ajustar, pedaco, responder, parar, pararTudo, abertas, mensagens, pastaDe, vivos, contaAtual };

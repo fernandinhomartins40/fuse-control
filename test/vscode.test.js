@@ -59,6 +59,43 @@ test('a lista de métodos do painel é a mesma do programa do PC, e ele não sai
   assert.match((await atender({ id: 1, metodo: 'clonar', args: { repo: '--upload-pack=x/y', caminho: __dirname } })).erro, /Escolha um repositório/);
 });
 
+test('arquivo mandado pelo Claude passa do PC para o celular, inteiro ou por faixa, e página nunca abre no painel', async (t) => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { mensagens } = require('../desktop/pc/claude');
+  const { atender } = require('../desktop/pc/agente');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-'));
+  const bytes = require('crypto').randomBytes(2_500_000);
+  fs.writeFileSync(path.join(d, 'vídeo.mp4'), bytes); fs.writeFileSync(path.join(d, 'x.html'), '<script>1</script>');
+  const [m] = mensagens([{ type: 'assistant', uuid: '1', cwd: d, message: { content: [{ type: 'tool_use', id: 'envio1', name: 'SendUserFile', input: { files: [path.join(d, 'vídeo.mp4'), 'x.html', 'sumiu.txt'], caption: 'veja' } }] } }]);
+  assert.deepStrictEqual([m.de, m.texto, m.arquivos.map((a) => a.tam)], ['arquivo', 'veja', [2_500_000, 18, null]]);
+
+  process.env.REMOTE_TOKEN = 'r'.repeat(48);
+  const app = express();
+  let logado = true;
+  require('../src/routes/vscode')(app, { views, db: null, requireLogin: (q, s, n) => (logado ? n() : s.redirect('/login')), audit() {} });
+  const server = app.listen(0), base = `http://127.0.0.1:${server.address().port}`, chave = { Authorization: `Bearer ${'r'.repeat(48)}` };
+  let vivo = true;
+  t.after(() => { vivo = false; server.close(); server.closeAllConnections(); delete process.env.REMOTE_TOKEN; fs.rmSync(d, { recursive: true }); });
+  (async () => { while (vivo) for (const p of (await (await fetch(`${base}/api/pc/pedidos`, { headers: chave })).json()).pedidos) atender(p).then((r) => fetch(`${base}/api/pc/resposta`, { method: 'POST', headers: { ...chave, 'Content-Type': 'application/json' }, body: JSON.stringify(r) })); })().catch(() => {});
+  await new Promise((r) => setTimeout(r, 50));
+  const pega = (n, headers = {}, mais = '') => fetch(`${base}/vscode/arquivo?id=x&envio=envio1&n=${n}${mais}`, { headers, redirect: 'manual' });
+  const corpo = async (r) => Buffer.from(await r.arrayBuffer());
+  let r = await pega(0);
+  assert.deepStrictEqual([r.status, r.headers.get('content-type'), r.headers.get('content-disposition')], [200, 'video/mp4', null]);
+  assert.ok((await corpo(r)).equals(bytes));
+  r = await pega(0, { Range: 'bytes=1000-2200000' });
+  assert.deepStrictEqual([r.status, r.headers.get('content-range')], [206, 'bytes 1000-2200000/2500000']);
+  assert.ok((await corpo(r)).equals(bytes.subarray(1000, 2200001)));
+  assert.strictEqual((await pega(0, { Range: 'bytes=9000000-' })).status, 416);
+  assert.match((await pega(0, {}, '&baixar=1')).headers.get('content-disposition'), /^attachment/);
+  r = await pega(1);
+  assert.match(r.headers.get('content-disposition'), /^attachment/);
+  assert.strictEqual(r.headers.get('content-type'), 'application/octet-stream');
+  assert.strictEqual((await pega(2)).status, 404);
+  logado = false;
+  assert.strictEqual((await pega(0)).status, 302);
+});
+
 test('histórico do Claude vira mensagens limpas, sem avisos internos', () => {
   const { mensagens } = require('../desktop/pc/claude');
   const m = mensagens([

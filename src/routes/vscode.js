@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const express = require('express');
 
 // Método -> prazo em ms. Só estes chegam ao PC.
-const METODOS = { projetos: 30e3, pastas: 20e3, criarPasta: 20e3, repos: 60e3, clonar: 20e3, abrirVscode: 20e3, arquivos: 20e3, lerArquivo: 30e3, salvarArquivo: 20e3, buscar: 40e3, gitEstado: 40e3, gitDiff: 40e3, gitCommit: 60e3, gitEnviar: 40e3, gitReceber: 20e3, terminal: 20e3, lerTarefa: 40e3, tarefas: 20e3, pararTarefa: 20e3, conversas: 60e3, conversa: 60e3, enviar: 60e3, responder: 20e3, remoto: 20e3, ajustes: 60e3, ajustar: 60e3, parar: 40e3, pararTudo: 20e3 };
+const METODOS = { projetos: 30e3, pastas: 20e3, criarPasta: 20e3, repos: 60e3, clonar: 20e3, abrirVscode: 20e3, arquivos: 20e3, lerArquivo: 30e3, salvarArquivo: 20e3, buscar: 40e3, gitEstado: 40e3, gitDiff: 40e3, gitCommit: 60e3, gitEnviar: 40e3, gitReceber: 20e3, terminal: 20e3, lerTarefa: 40e3, tarefas: 20e3, pararTarefa: 20e3, conversas: 60e3, conversa: 60e3, enviar: 60e3, responder: 20e3, remoto: 20e3, pedaco: 60e3, ajustes: 60e3, ajustar: 60e3, parar: 40e3, pararTudo: 20e3 };
 const REGISTRAR = new Set(['criarPasta', 'clonar', 'abrirVscode', 'salvarArquivo', 'gitCommit', 'gitEnviar', 'gitReceber', 'terminal', 'enviar', 'remoto', 'ajustar', 'parar', 'pararTudo']);
 const state = { at: 0, fila: [], espera: null, pendentes: new Map() };
 
@@ -53,9 +53,43 @@ module.exports = (app, ctx) => {
   // ---- Dono, no celular ----
   const pagina = (corpo, scripts = []) => views.page('VS Code, Fuse Control', `<link rel="stylesheet" href="${views.asset('vscode.css')}">${corpo}`, { app: false, scripts });
 
-  const ICONES = ['arrow-left', 'arrow-up', 'chevron-right', 'plus', 'search', 'folder', 'file', 'folder-git-2', 'terminal', 'messages', 'git-branch', 'square', 'x', 'image', 'monitor', 'external-link', 'users', 'ellipsis', 'rocket', 'circle-check', 'triangle-alert', 'log-out', 'pencil', 'copy', 'plug', 'mic', 'sliders'];
+  const ICONES = ['arrow-left', 'arrow-up', 'chevron-right', 'plus', 'search', 'folder', 'file', 'folder-git-2', 'terminal', 'messages', 'git-branch', 'square', 'x', 'image', 'monitor', 'external-link', 'users', 'ellipsis', 'rocket', 'circle-check', 'triangle-alert', 'log-out', 'pencil', 'copy', 'plug', 'mic', 'sliders', 'download'];
+
+  // Arquivo que o Claude mandou na conversa: vem do PC em pedaços e passa direto, sem ficar guardado aqui.
+  // Aceita Range, que é como o celular toca vídeo.
+  const TIPOS = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf' };
+  const PEDACO = 1024 * 1024;
+  app.get('/vscode/arquivo', requireLogin, async (req, res) => {
+    const { id, envio, n, baixar } = req.query;
+    if (!online()) return res.status(503).type('text').send('O computador está desligado ou sem internet.');
+    const pegar = (ini, tam) => pedir('pedaco', { id: String(id), envio: String(envio), n: Number(n), ini, tam });
+    const cab = await pegar(0, 0);
+    if (!cab.ok) return res.status(404).type('text').send(cab.erro);
+    const { nome, total } = cab.dados, tipo = TIPOS[nome.split('.').pop().toLowerCase()];
+    // Só mídia e PDF abrem no navegador; página ou SVG rodaria código com o login do painel.
+    if (baixar || !tipo) res.attachment(nome);
+    res.set({ 'Content-Type': tipo || 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-store', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; media-src 'self'" });
+    const faixa = total ? req.range(total) : undefined;
+    if (faixa === -1) return res.status(416).set('Content-Range', `bytes */${total}`).end();
+    let ini = 0, fim = total - 1;
+    if (Array.isArray(faixa) && faixa.type === 'bytes' && faixa.length === 1) { ({ start: ini, end: fim } = faixa[0]); res.status(206).set('Content-Range', `bytes ${ini}-${fim}/${total}`); }
+    res.set('Content-Length', String(fim - ini + 1));
+    if (req.method === 'HEAD' || !total) return res.end();
+    const proximo = (de) => (de > fim ? null : pegar(de, Math.min(PEDACO, fim - de + 1)));
+    let vindo = proximo(ini);
+    while (vindo) {
+      const r = await vindo;
+      const b = r.ok ? Buffer.from(r.dados.dados, 'base64') : null;
+      if (res.destroyed || !b?.length) return res.destroy(); // saiu da tela, ou o arquivo mudou no meio
+      ini += b.length;
+      vindo = proximo(ini); // já pede o seguinte enquanto entrega este
+      if (!res.write(b)) await new Promise((ok) => { res.once('drain', ok); res.once('close', ok); });
+    }
+    res.end();
+  });
 
   app.get('/vscode', requireLogin, (req, res) => {
+    res.set('Content-Security-Policy', `${res.get('Content-Security-Policy') || "default-src 'self'"}; media-src 'self'`);
     res.send(pagina(`<div id="vs" class="vs"><p class="vs-vazio">Abrindo…</p></div><div hidden>${ICONES.map((n) => `<i data-i="${n}">${icon(n)}</i>`).join('')}</div>`, ['/static/vscode.js']));
   });
   // Desliga na hora: sai do painel em todos os aparelhos e para o que foi começado por aqui.

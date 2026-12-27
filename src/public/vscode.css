@@ -103,3 +103,5 @@ body{background:var(--night);color:var(--night-text);overscroll-behavior:none}
 .vs-anexo video,.vs-anexo img{display:block;width:100%;max-height:62vh;object-fit:contain;background:#000}.vs-anexo audio{display:block;width:100%;padding:10px 10px 0}.vs-anexo>.vs-trilha{padding:12px 14px 0}
 .vs-anexo>div{display:flex;align-items:center;gap:10px;padding:8px 6px 8px 14px}.vs-anexo span{flex:1;min-width:0}.vs-anexo b{display:block;font-weight:600;font-size:15px;overflow-wrap:anywhere}.vs-anexo small{color:var(--fraco);font-size:13.5px}
 .vs-anexo>div>a{display:grid;place-items:center;min-width:46px;min-height:46px;flex:none}
+.vs-conta em{font-style:normal;font-weight:600;font-size:14px;color:var(--azul);flex:none}
+.vs-conta{flex:none;margin-bottom:12px}

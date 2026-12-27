@@ -107,6 +107,21 @@
     return out;
   }
 
+  // ---- Conta em uso: à vista na lista, no projeto e na conversa; um toque leva à troca ----
+  let contas = null; // última leitura, para a faixa abrir já preenchida
+  async function lerContas() {
+    const r = await fetch('/remoto/contas', { cache: 'no-store' }); if (r.redirected) { location.reload(); throw new Error('sem login'); }
+    contas = await r.json(); return contas;
+  }
+  const irContas = () => ir('contas', { de: location.hash });
+  function faixaConta() {
+    const nome = h('b'), email = h('small');
+    const b = h('button', { type: 'button', class: 'vs-item', onclick: irContas }, ic('users'), h('span', {}, nome, email), h('em', {}, 'Trocar'));
+    const pintar = () => { const a = contas?.contas.find((x) => x.email === contas.atual); nome.textContent = a?.name || contas?.atual || 'Conta do Claude'; email.textContent = a?.name ? a.email : 'conta em uso'; };
+    pintar(); lerContas().then(pintar, () => {});
+    return h('div', { class: 'vs-lista vs-conta' }, b);
+  }
+
   // ---- Projetos ----
   const SIT = { trabalhando: ['trabalhando', 'trabalhando'], esperando: ['esperando', 'precisa de você'], trabalhando_pc: ['trabalhando', 'trabalhando no computador'], esperando_pc: ['esperando', 'esperando você no computador'], no_pc: ['aberta', 'aberta no VS Code'], parada: ['aberta', 'aberta aqui'], fechada: ['', ''] };
   function telaProjetos() {
@@ -121,7 +136,7 @@
         h('span', {}, h('b', {}, p.nome), h('small', {}, [p.esperando ? 'precisa de você' : p.trabalhando ? `${p.trabalhando} trabalhando agora` : p.abertas ? 'aberto no computador' : ha(p.em), p.ramo].filter(Boolean).join(' · '))), ic('chevron-right'))) : [h('p', { class: 'vs-vazio' }, 'Nenhum projeto com esse nome.')]));
     };
     const busca = h('input', { class: 'vs-campo', type: 'search', placeholder: 'Procurar projeto', 'aria-label': 'Procurar projeto', oninput: pintar });
-    tela({ titulo: 'Programar', sub: 'Seus projetos no computador', acoes: [icBtn('users', 'Contas do Claude', () => ir('contas')), icBtn('ellipsis', 'Mais opções', () => ir('mais'))], corpo: rola(btn('Novo projeto', () => ir('novo'), { icone: 'plus', cls: 'forte' }), busca, onde) });
+    tela({ titulo: 'Programar', sub: 'Seus projetos no computador', acoes: [icBtn('ellipsis', 'Mais opções', () => ir('mais'))], corpo: rola(faixaConta(), btn('Novo projeto', () => ir('novo'), { icone: 'plus', cls: 'forte' }), busca, onde) });
     carregar(onde, async () => { todos = (await api('projetos')).projetos; pintar(); return lista; });
   }
 
@@ -137,7 +152,7 @@
   function conversas(corpo, d) {
     const onde = h('div');
     const nova = (ia) => ir('c', { ia, p: d });
-    corpo.append(h('div', { class: 'vs-dupla' }, btn('Claude', () => nova('claude'), { icone: 'plus', cls: 'forte', 'aria-label': 'Nova conversa com o Claude' }), btn('Codex', () => nova('codex'), { icone: 'plus', 'aria-label': 'Nova conversa com o Codex' })), onde);
+    corpo.append(faixaConta(), h('div', { class: 'vs-dupla' }, btn('Claude', () => nova('claude'), { icone: 'plus', cls: 'forte', 'aria-label': 'Nova conversa com o Claude' }), btn('Codex', () => nova('codex'), { icone: 'plus', 'aria-label': 'Nova conversa com o Codex' })), onde);
     const pintar = (conversas, resto) => [resto, conversas.length ? h('div', { class: 'vs-lista' }, conversas.map((c) => h('button', { type: 'button', class: 'vs-item', onclick: () => ir('c', { ia: c.ia, id: c.id, p: d }) },
         h('i', { class: `vs-ponto ${SIT[c.situacao]?.[0] || ''}` }), h('span', {}, h('b', {}, c.titulo), h('small', {}, [c.ia === 'claude' ? 'Claude' : 'Codex', SIT[c.situacao]?.[1], ha(c.em)].filter(Boolean).join(' · '))), ic('chevron-right')))) : !resto && h('p', { class: 'vs-vazio' }, 'Nenhuma conversa neste projeto ainda. Comece uma acima.')];
     const eu = vez;
@@ -385,7 +400,7 @@
             linha('Comandos', 'Tudo que começa com /', paginas.comandos)),
           h('h2', {}, 'Claude Code'),
           h('div', { class: 'vs-lista' },
-            linha('Trocar de conta', geral?.conta || '', () => ir('contas')),
+            linha('Trocar de conta', geral?.conta || '', irContas),
             linha('Conectores (MCP)', 'Ver, ligar e desligar', paginas.mcp),
             linha('Memória e instruções', 'Ler e editar o CLAUDE.md', paginas.memoria),
             linha('Habilidades', '', paginas.habilidades), linha('Ajudantes', '', paginas.ajudantes), linha('Ganchos (hooks)', '', paginas.ganchos), linha('Regras de permissão', '', paginas.regras)));
@@ -412,7 +427,7 @@
       inicio();
     }
     const pe = h('div', { class: 'vs-escreve' }, pensando, cxFotos, campo, h('div', {}, icBtn('image', 'Mandar foto', () => arquivo.click()), ia === 'claude' && icBtn('sliders', 'Ajustes do Claude', abrirAjustes), modo, h('span', { class: 'espaco' }), mic, para, manda), arquivo);
-    tela({ titulo: id ? 'Conversa' : `Nova conversa`, sub: nomeIa, corpo, pe, volta: () => ir('p', { d }) });
+    tela({ titulo: id ? 'Conversa' : `Nova conversa`, sub: nomeIa, acoes: [ia === 'claude' && icBtn('users', 'Trocar de conta do Claude', irContas)], corpo, pe, volta: () => ir('p', { d }) });
     campo.value = pegar(rascunho); crescer();
     pintarFim({ pedidos: [], parcial: '', erro: '' });
     if (id) { msgs.append(carregando()); const v = msgs.firstChild; girar(); const t = setInterval(() => { if (versao || eu !== vez) { v.remove(); clearInterval(t); } }, 100); } else msgs.append(h('p', { class: 'vs-vazio' }, `O ${nomeIa} vai trabalhar na pasta ${nomeDe(d)} do seu computador.`));
@@ -553,22 +568,32 @@
   }
 
   // ---- Contas do Claude (a mesma troca que já existe em Computador) ----
-  function telaContas() {
-    const eu = vez, corpo = rola();
-    tela({ titulo: 'Contas do Claude', corpo, volta: () => ir('') });
+  function telaContas(q) {
+    const eu = vez, corpo = rola(), de = q.get('de') || '';
+    tela({ titulo: 'Contas do Claude', corpo, volta: () => { if (/^#\/(p|c)?\?/.test(de)) location.hash = de; else ir(''); } });
     const comando = (e) => post('/remoto/comando', { events: [e] });
+    let indo = null, recado = ''; // indo: troca pedida, até o computador confirmar
     const pintar = async () => {
-      const r = await fetch('/remoto/contas'); if (r.redirected) return location.reload();
-      const c = await r.json(); if (eu !== vez) return;
+      const c = await lerContas(); if (eu !== vez) return;
       if (!c.contas.length && !c.perfis.length) return corpo.replaceChildren(h('p', { class: 'vs-vazio' }, 'O computador ainda não informou as contas.'));
-      corpo.replaceChildren(...[c.login?.estado && aviso(c.login.msg, c.login.estado === 'erro'), h('div', { class: 'vs-lista' }, c.contas.map((x) => h('button', { type: 'button', class: 'vs-item', disabled: x.email === c.atual, onclick: async () => {
-        if (!confirm(`Trocar para ${x.email}?\n\nTodas as janelas do VS Code do computador recarregam, e o que estiver trabalhando nelas para.`)) return;
-        await comando({ t: 'conta', email: x.email }); corpo.prepend(aviso('Trocando de conta no computador…', false));
-      } }, h('i', { class: `vs-ponto ${x.email === c.atual ? 'aberta' : ''}` }), h('span', {}, h('b', {}, x.name || x.email), h('small', {}, `${x.email}${x.email === c.atual ? ' · em uso' : ''}`))))),
-      c.perfis.length && h('details', { class: 'vs-acoes' }, h('summary', {}, ic('chevron-right'), h('span', {}, 'Entrar em outra conta')), c.perfis.map((p) => h('button', { type: 'button', class: 'vs-item', onclick: async () => { await comando({ t: 'conta_login', perfil: p.perfil }); alert('A autorização abre no Chrome do computador. Toque em Autorizar pela tela do computador.'); } }, h('span', {}, h('b', {}, p.nome || p.email), h('small', {}, p.email)))))].filter(Boolean));
+      const longe = Date.now() - (c.at || 0) > 180_000; // o computador avisa a cada minuto
+      if (indo && c.atual === indo.email) { recado = aviso(`Pronto, agora está em uso: ${c.atual}.`, false); indo = null; }
+      else if (indo && Date.now() - indo.em > 90_000) { recado = aviso('O computador não confirmou a troca. Veja se ele está ligado e tente de novo.', true); indo = null; }
+      corpo.replaceChildren(...[indo ? aviso('Trocando de conta no computador…', false) : longe ? aviso('O computador está desligado ou sem internet. Não dá para trocar agora.', true) : recado,
+        c.login?.estado && aviso(c.login.msg, c.login.estado === 'erro'),
+        h('div', { class: 'vs-lista' }, c.contas.map((x) => h('button', { type: 'button', class: 'vs-item', disabled: Boolean(indo) || longe || x.email === c.atual, onclick: async () => {
+          if (!confirm(`Trocar para ${x.email}?\n\nAs conversas daqui continuam na conta nova, a partir da próxima mensagem.\n\nTodas as janelas do VS Code do computador recarregam, e o que estiver trabalhando nelas para.`)) return;
+          indo = { email: x.email, em: Date.now() };
+          try { await comando({ t: 'conta', email: x.email }); } catch (e) { indo = null; recado = aviso(e.message, true); }
+          pintar().catch(() => {});
+        } }, h('i', { class: `vs-ponto ${x.email === c.atual ? 'aberta' : ''}` }), h('span', {}, h('b', {}, x.name || x.email), h('small', {}, `${x.email}${x.email === c.atual ? ' · em uso' : ''}`))))),
+        !longe && c.perfis.length && h('details', { class: 'vs-acoes' }, h('summary', {}, ic('chevron-right'), h('span', {}, 'Entrar em outra conta')), c.perfis.map((p) => h('button', { type: 'button', class: 'vs-item', onclick: async () => {
+          await comando({ t: 'conta_login', perfil: p.perfil });
+          if (confirm('A autorização abre no Chrome do computador e você precisa tocar em Autorizar lá.\n\nVer a tela do computador agora?')) location.href = '/remoto';
+        } }, h('span', {}, h('b', {}, p.nome || p.email), h('small', {}, p.email)))))].filter(Boolean));
     };
     corpo.append(carregando());
-    (async () => { while (eu === vez) { if (!document.hidden && !corpo.querySelector('details[open]')) await pintar().catch(() => {}); await dormir(4000); } })();
+    (async () => { while (eu === vez) { if (!document.hidden && !corpo.querySelector('details[open]')) await pintar().catch(() => {}); await dormir(indo ? 2000 : 4000); } })();
   }
   function telaMais() {
     const corpo = rola();

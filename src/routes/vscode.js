@@ -90,7 +90,7 @@ module.exports = (app, ctx) => {
 
   app.get('/vscode', requireLogin, (req, res) => {
     res.set('Content-Security-Policy', `${res.get('Content-Security-Policy') || "default-src 'self'"}; media-src 'self'`);
-    res.send(pagina(`<div id="vs" class="vs"><p class="vs-vazio">Abrindo…</p></div><div hidden>${ICONES.map((n) => `<i data-i="${n}">${icon(n)}</i>`).join('')}</div>`, ['/static/vscode.js']));
+    res.send(pagina(`<div id="vs" class="vs"><p class="vs-vazio">Abrindo…</p></div><div hidden>${ICONES.map((n) => `<i data-i="${n}">${icon(n)}</i>`).join('')}</div>`, ['/static/microfone.js', '/static/vscode.js']));
   });
   // Desliga na hora: sai do painel em todos os aparelhos e para o que foi começado por aqui.
   app.post('/vscode/desligar', requireLogin, express.json({ limit: '1kb' }), async (req, res) => {
@@ -110,3 +110,4 @@ module.exports = (app, ctx) => {
   });
 };
 module.exports.state = state;
+Object.assign(module.exports, { pedir, online }); // usado pelo Fuseco (src/acoes.js)

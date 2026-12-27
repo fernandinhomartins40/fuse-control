@@ -121,7 +121,7 @@
         h('span', {}, h('b', {}, p.nome), h('small', {}, [p.esperando ? 'precisa de você' : p.trabalhando ? `${p.trabalhando} trabalhando agora` : p.abertas ? 'aberto no computador' : ha(p.em), p.ramo].filter(Boolean).join(' · '))), ic('chevron-right'))) : [h('p', { class: 'vs-vazio' }, 'Nenhum projeto com esse nome.')]));
     };
     const busca = h('input', { class: 'vs-campo', type: 'search', placeholder: 'Procurar projeto', 'aria-label': 'Procurar projeto', oninput: pintar });
-    tela({ titulo: 'VS Code', sub: 'Seus projetos no computador', acoes: [icBtn('users', 'Contas do Claude', () => ir('contas')), icBtn('ellipsis', 'Mais opções', () => ir('mais'))], corpo: rola(btn('Novo projeto', () => ir('novo'), { icone: 'plus', cls: 'forte' }), busca, onde) });
+    tela({ titulo: 'Programar', sub: 'Seus projetos no computador', acoes: [icBtn('users', 'Contas do Claude', () => ir('contas')), icBtn('ellipsis', 'Mais opções', () => ir('mais'))], corpo: rola(btn('Novo projeto', () => ir('novo'), { icone: 'plus', cls: 'forte' }), busca, onde) });
     carregar(onde, async () => { todos = (await api('projetos')).projetos; pintar(); return lista; });
   }
 
@@ -155,39 +155,10 @@
   const ESTILO = { default: 'Normal', Proactive: 'Proativo', Concise: 'Direto', Explanatory: 'Explica o que faz', Learning: 'Ensina enquanto faz' };
   const MCP = { connected: 'ligado', pending: 'ligando', failed: 'falhou', disabled: 'desligado', 'needs-auth': 'precisa entrar na conta, pelo computador' };
   const mil = (n) => (n >= 1e6 ? `${(n / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi` : n >= 1000 ? `${Math.round(n / 1000).toLocaleString('pt-BR')} mil` : String(n || 0));
-  // Fala vira texto pelo reconhecimento de voz do próprio celular; o texto entra no campo para conferir antes de enviar.
-  const Voz = window.SpeechRecognition || window.webkitSpeechRecognition;
   let calar = () => {};
   function microfone(campo, mudou) {
-    let rec = null, base = '', ouviu = 0;
-    const parar = () => { const r = rec; rec = null; botao.setAttribute('aria-pressed', 'false'); botao.setAttribute('aria-label', 'Falar'); if (r) r.stop(); };
-    const ERROS = { 'not-allowed': 'O microfone está bloqueado para este site. Libere nas permissões do site, no navegador, e toque de novo.', 'service-not-allowed': 'O ditado está desligado neste aparelho. Ligue nos ajustes do celular ou use o microfone do teclado.', 'audio-capture': 'Não achei o microfone deste aparelho.', network: 'O ditado precisa de internet. Tente de novo.', 'language-not-supported': 'Este navegador não entende português. Use o microfone do teclado.' };
-    function ouvir() {
-      const r = rec = new Voz();
-      r.lang = 'pt-BR'; r.interimResults = true; r.continuous = false; // contínuo repete palavras no Android: religa a cada frase
-      base = campo.value;
-      let falha = '';
-      r.onresult = (e) => {
-        if (r.solto) return;
-        ouviu = Date.now();
-        const t = [...e.results].map((x) => x[0].transcript).join('').trim();
-        campo.value = base + (base && !/\s$/.test(base) && t ? ' ' : '') + t; mudou();
-      };
-      r.onerror = (e) => { falha = e.error; };
-      r.onend = () => {
-        if (rec !== r) return;
-        if (ERROS[falha]) { parar(); alert(ERROS[falha]); } else if (Date.now() - ouviu > 30000 || document.hidden) parar(); else ouvir();
-      };
-      try { r.start(); } catch { parar(); }
-    }
-    const botao = icBtn('mic', 'Falar', () => {
-      if (rec) return parar();
-      if (!Voz) { campo.focus(); return alert('Este navegador não tem ditado. Use o microfone do teclado do celular.'); }
-      ouviu = Date.now(); botao.setAttribute('aria-pressed', 'true'); botao.setAttribute('aria-label', 'Parar de ouvir'); ouvir();
-    }, 'vs-mic');
-    botao.setAttribute('aria-pressed', 'false');
-    // Ao enviar ou sair da tela, o que ainda chegar não pode voltar para o campo.
-    calar = () => { if (rec) { rec.solto = true; parar(); } };
+    const botao = icBtn('mic', 'Falar', null, 'vs-mic');
+    calar = window.fuseMicrofone(botao, campo, mudou); // public/microfone.js
     return botao;
   }
   async function reduzir(arquivo) {
@@ -604,7 +575,7 @@
     tela({ titulo: 'Mais opções', corpo, volta: () => ir('') });
     const link = (href, icone, t, s) => h('a', { class: 'vs-item', href, style: 'display:flex;align-items:center;gap:12px;padding:10px 14px;min-height:62px;text-decoration:none' }, ic(icone), h('span', {}, h('b', {}, t), h('small', {}, s)));
     const des = btn('Desligar o acesso agora', () => { if (confirm('Sair do painel em todos os aparelhos, inclusive neste?\n\nO que foi começado pelo celular para. O VS Code do computador continua normal.\n\nPara entrar de novo você vai precisar da senha e do código do autenticador. Não faça isso se estiver sem ele.')) fazer(des, async () => { await post('/vscode/desligar', {}); location.href = '/'; }); }, { icone: 'log-out', cls: 'perigo' });
-    corpo.append(h('div', { class: 'vs-lista' }, link('/remoto', 'monitor', 'Ver a tela do computador', 'O monitor de sempre'), link('/', 'arrow-left', 'Voltar ao painel', 'Fuse Control')), des);
+    corpo.append(h('div', { class: 'vs-lista' }, link('/projetos', 'folder', 'Painel de projetos', 'As telas do Fuseco no computador'), link('/remoto', 'monitor', 'Ver a tela do computador', 'O monitor de sempre'), link('/', 'arrow-left', 'Voltar ao painel', 'Fuse Control')), des);
   }
 
   const TELAS = { '': telaProjetos, p: telaProjeto, c: telaConversa, arquivo: telaArquivo, diff: telaDiff, t: telaTarefa, novo: telaNovo, clonar: telaClonar, contas: telaContas, mais: telaMais };

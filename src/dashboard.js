@@ -59,13 +59,13 @@ function kpis(state, x, online) {
     list.push(worst ? tile('cyan', '/fusai', 'bot', `Crédito ${esc(worst.name)}`, ai.usd(worst.balanceUsd), worst.days === null ? 'sem gasto recente' : worst.days < 1 ? 'acaba hoje' : `dura ${plural(worst.days, 'dia', 'dias')}`)
       : tile('cyan', '/fusai', 'bot', 'Crédito das IAs', '—', 'veja os saldos'));
   }
-  list.push(tile('orange', '#apps', 'globe', 'No ar', `${online}<i> de ${state.apps.length}</i>`, state.group === 'clientes' ? 'aplicações' : 'startups'));
+  list.push(tile('orange', `${base}/resumo#apps`, 'globe', 'No ar', `${online}<i> de ${state.apps.length}</i>`, state.group === 'clientes' ? 'aplicações' : 'startups'));
   return list.join('');
 }
 
 function overviewPage(state, x) {
   const { apps, vpsList, reports, openAlerts, closedAlerts, now, group } = state;
-  const { p, campaigns: c, analysis, costs, audit } = x;
+  const { p, campaigns: c, analysis, costs, audit, caixa, completo } = x;
   const base = prefix(group);
   const noun = group === 'clientes' ? 'aplicações de clientes' : 'startups';
   const list = apps.map((app) => ({ app, h: appHealth(app, state) }));
@@ -82,13 +82,28 @@ function overviewPage(state, x) {
     ? `<ul class="seen">${analysis.items.map((t) => `<li><a href="/assistente">${icon('sparkles')}<span>${rich(t).replace(/^<p>|<\/p>$/g, '')}</span></a></li>`).join('')}</ul><small>Análise da IA há ${ago(Math.max(0, now - analysis.at))}</small>`
     : `<ul class="seen">${observations(seen.slice(0, 4)) || `<li><a class="good" href="/assistente">${icon('circle-check')}<span>Nada fora do normal agora.</span></a></li>`}</ul>`;
 
-  const MAX = 5;
+  const MAX = 4;
   const todoList = (items) => `<ul class="todo">${items.map((a) => alertItem(a, state)).join('')}</ul>`;
   const todo = openAlerts.length
     ? todoList(openAlerts.slice(0, MAX)) + (openAlerts.length > MAX ? `<details class="fold more"><summary>Mostrar mais ${openAlerts.length - MAX}</summary>${todoList(openAlerts.slice(MAX))}</details>` : '')
     : `<div class="card calm"><span class="sign ok">${icon('circle-check')}</span><div><h3>Nada pendente</h3><p class="muted">Sites, domínios e servidores estão em ordem.</p></div></div>`;
   const closed = closedAlerts.length
     ? `<details class="fold more"><summary>Resolvidos recentemente (${closedAlerts.length})</summary><div>${closedAlerts.map((a) => `<p class="kv"><span>${esc(a.msg)}</span><b>${fmtDate(a.closed_at)}</b></p>`).join('')}</div></details>` : '';
+
+  const snoozed = state.snoozedAlerts || [];
+  const adiados = snoozed.length ? `<details class="fold more"><summary>Adiados e ignorados (${snoozed.length})</summary>${todoList(snoozed)}</details>` : '';
+
+  // Pessoas e envios que esperam uma decisão vêm antes dos avisos do sistema.
+  const linha = (nivel, ico, titulo, texto, href, botao) => `<li><span class="sign ${nivel}">${icon(ico)}</span><div><b>${titulo}</b>${texto}</div><div class="todo-fim"><a class="btn small" href="${href}">${botao}</a></div></li>`;
+  const gente = [];
+  const esperam = (caixa?.conversas || []).filter((m) => m.espera);
+  if (esperam.length) gente.push(linha('critical', 'messages', esperam.length === 1 ? '1 pessoa esperando resposta' : `${esperam.length} pessoas esperando resposta`, esc(esperam.slice(0, 3).map((m) => m.nome || m.telefone || 'Sem nome').join(', ')), '/mensagens', 'Responder'));
+  const caidos = (caixa?.numeros || []).filter((n) => !n.ligado && !n.protegido);
+  if (caidos.length) gente.push(linha('warning', 'megaphone', 'WhatsApp desligado', esc(caidos.map((n) => n.nome).join(', ')), '/campanhas/#hoje', 'Conectar'));
+  const naoSaiu = (c?.agenda || []).filter((a) => a.status === 'failed');
+  if (naoSaiu.length) gente.push(linha('warning', 'triangle-alert', naoSaiu.length === 1 ? '1 envio de hoje não saiu' : `${naoSaiu.length} envios de hoje não saíram`, esc(naoSaiu[0].title), '/campanhas/#agendamentos', 'Ver'));
+  if (p.pending) gente.push(linha('', 'user-round-check', p.pending === 1 ? '1 cadastro esperando aprovação' : `${num(p.pending)} cadastros esperando aprovação`, 'Nos apps ligados ao painel', `${base}/usuarios?status=pending`, 'Aprovar'));
+  const decidir = gente.length ? `<ul class="todo">${gente.join('')}</ul>` : '';
 
   // Blocos menores: cada um leva à sua área.
   const block = (title, href, label, body) => `<section class="card block"><div class="row"><h2>${title}</h2><a href="${href}">${label}</a></div>${body}</section>`;
@@ -134,18 +149,26 @@ ${n?.at ? `<dl class="mini"><div><dt>Ativos</dt><dd>${num(n.mau)}</dd></div><div
 <div><table>${cs.map((i) => `<tr><td>${esc(i.Names)}</td><td class="muted">${esc(i.Status)}</td></tr>`).join('')}</table></div></details>` : '';
   }).join('');
 
-  return page(`${group === 'clientes' ? 'Clientes' : 'Início'}, Fuse Control`, `${header('/', group)}
-<div class="hero"><div class="hero-say"><h1>${hello}. ${openAlerts.length ? `${plural(openAlerts.length, 'coisa precisa', 'coisas precisam')} de você` : 'Está tudo funcionando'}</h1>
+  const pend = `<section id="pendencias"><div class="sec-head"><h2>Precisa de você</h2><span>${openAlerts.length + gente.length || ''}</span></div>${decidir}${openAlerts.length || !gente.length ? todo : ''}${adiados}${closed}</section>`;
+  const cheio = `<section class="bento">${signupChart(p, base)}<div class="kpis">${kpis(state, x, online)}</div></section>
+<div class="cols">${pend}
+<section id="servidores"><div class="sec-head"><h2>Servidores</h2></div><div class="card servers">${vpsList.map((v) => serverBlock(v, state)).join('')}</div></section></div>
+${blocks.length ? `<div class="blocks">${blocks.join('')}</div>` : ''}
+<section id="apps"><div class="sec-head"><h2>${group === 'clientes' ? 'Aplicações de clientes' : 'Suas startups'}</h2><span>${connector.appsWithConnector(apps).length} de ${apps.length} mandam números para o painel</span></div><div class="apps">${tiles}</div></section>
+${uncatalogued ? `<section style="display:grid;gap:10px">${uncatalogued}</section>` : ''}`;
+  const atalho = (href, ico, titulo) => `<a class="atalho" href="${href}">${icon(ico)}${titulo}</a>`;
+  const curto = `${pend}
+${group === 'clientes' ? '' : `<nav class="atalhos" aria-label="Atalhos">${atalho('/vscode', 'terminal', 'Programar')}${atalho('/campanhas/#agendamentos', 'calendar-clock', 'Agenda de envios')}${atalho('/campanhas/#campanhas', 'megaphone', 'Campanhas')}${atalho('/startups', 'layout-grid', 'Startups')}</nav>`}
+<section class="kpis curto">${kpis(state, x, online)}</section>
+<p><a class="btn ghost largo" href="${base}/resumo">${icon('chart-no-axes-column')}Ver todos os números, servidores e apps</a></p>`;
+
+  return page(`${group === 'clientes' ? 'Clientes' : 'Início'}, Fuse Control`, `${header(completo ? '/resumo' : '/', group)}
+<div class="hero${completo ? '' : ' hero-curto'}"><div class="hero-say"><h1>${hello}. ${openAlerts.length + gente.length ? `${plural(openAlerts.length + gente.length, 'coisa precisa', 'coisas precisam')} de você` : 'Está tudo funcionando'}</h1>
 <p>${urgent ? `${plural(urgent, 'é urgente', 'são urgentes')}. ` : ''}${online === apps.length ? `Todas as ${apps.length} ${noun} estão no ar.` : `${online} de ${apps.length} ${noun} no ar.`}</p>
 <form class="ask-bar" method="post" action="/assistente"><label class="vh" for="q">Perguntar ao assistente</label>${icon('sparkles')}<input id="q" name="q" maxlength="1500" autocomplete="off" placeholder="${hasKey() ? 'Pergunte ao assistente' : 'Ligue o assistente para perguntar'}" required><button>${icon('arrow-up')}<span class="vh">Perguntar</span></button></form></div>
 <div class="hero-brief"><h2>O que está acontecendo</h2>${brief}</div></div>
 <main>
-<section class="bento">${signupChart(p, base)}<div class="kpis">${kpis(state, x, online)}</div></section>
-<div class="cols"><section id="pendencias"><div class="sec-head"><h2>Precisa de você</h2><span>${openAlerts.length || ''}</span></div>${todo}${closed}</section>
-<section id="servidores"><div class="sec-head"><h2>Servidores</h2></div><div class="card servers">${vpsList.map((v) => serverBlock(v, state)).join('')}</div></section></div>
-${blocks.length ? `<div class="blocks">${blocks.join('')}</div>` : ''}
-<section id="apps"><div class="sec-head"><h2>${group === 'clientes' ? 'Aplicações de clientes' : 'Suas startups'}</h2><span>${connector.appsWithConnector(apps).length} de ${apps.length} mandam números para o painel</span></div><div class="apps">${tiles}</div></section>
-${uncatalogued ? `<section style="display:grid;gap:10px">${uncatalogued}</section>` : ''}
+${completo ? cheio : curto}
 </main>`, { refresh: true });
 }
 

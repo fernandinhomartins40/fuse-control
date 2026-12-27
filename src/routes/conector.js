@@ -205,6 +205,7 @@ ${linkStatus(group)}
       where.push(groupF === 'clientes' ? isClient : `NOT ${isClient}`);
       args.push(...ids);
     }
+    if (!actF) where.push("action != 'ponte.conectar'"); // ligações do computador: só aparecem se pedidas no filtro
     const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const total = db.prepare(`SELECT COUNT(*) n FROM audit ${w}`).get(...args).n;
     const rows = db.prepare(`SELECT * FROM audit ${w} ORDER BY id DESC LIMIT ? OFFSET ?`).all(...args, PER, (pageNo - 1) * PER);

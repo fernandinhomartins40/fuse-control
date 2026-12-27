@@ -104,6 +104,24 @@ function syncAlerts(db, problems, now) {
   return opened;
 }
 
+// Separa as pendências abertas das que o dono adiou ou ignorou. As que já fecharam perdem o adiamento.
+function splitSnoozed(db, open, now) {
+  db.prepare('DELETE FROM alertas_adiados WHERE ate <= ? OR key NOT IN (SELECT key FROM alerts WHERE closed_at IS NULL)').run(now);
+  const adiados = new Map(db.prepare('SELECT * FROM alertas_adiados').all().map((a) => [a.key, a]));
+  const quieto = (a) => { const s = adiados.get(a.key); return s && !(a.level === 'critical' && s.level !== 'critical') ? s : null; };
+  return { openAlerts: open.filter((a) => !quieto(a)), snoozedAlerts: open.filter(quieto).map((a) => ({ ...a, adiado: true, ate: quieto(a).ate })) };
+}
+// dias: número, 'sempre' (até resolver) ou 'volta'.
+function snooze(db, key, dias, now) {
+  const a = db.prepare('SELECT * FROM alerts WHERE key = ? AND closed_at IS NULL').get(key);
+  if (!a) return false;
+  if (dias === 'volta') return db.prepare('DELETE FROM alertas_adiados WHERE key = ?').run(key).changes > 0;
+  const n = Number(dias);
+  if (dias !== 'sempre' && !(n >= 1 && n <= 60)) return false;
+  db.prepare('INSERT INTO alertas_adiados (key, ate, level) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET ate = excluded.ate, level = excluded.level').run(key, dias === 'sempre' ? null : now + n * DAY, a.level);
+  return true;
+}
+
 function certExpiry(host) {
   return new Promise((resolve) => {
     const sock = tls.connect({ host, port: 443, servername: host, timeout: 10_000 }, () => {
@@ -180,4 +198,4 @@ async function checkDeploys(db, apps, token, owner) {
   }
 }
 
-module.exports = { computeProblems, syncAlerts, checkAllDomains, checkRegistrations, checkDeploys, containersOf, isCatalogued, registrable, MIN, DAY };
+module.exports = { computeProblems, syncAlerts, splitSnoozed, snooze, checkAllDomains, checkRegistrations, checkDeploys, containersOf, isCatalogued, registrable, MIN, DAY };

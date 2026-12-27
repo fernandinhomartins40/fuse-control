@@ -16,8 +16,8 @@ const avisar = (a) => { Promise.resolve().then(() => mandar(a)).catch((err) => c
 // Acontecimentos do motor: só o que pede atenção (o resto fica na lista de eventos).
 function doEvento(level, message) {
   const m = String(message);
-  if (/^Atendimento: .*precisa de você/.test(m)) return avisar({ tipo: 'cliente', titulo: 'Cliente precisa de você', texto: m.replace(/^Atendimento: /, ''), url: '/campanhas/#atendimento', chave: `ev:${m}` });
-  if (/^Atendimento: novo lead/.test(m)) return avisar({ tipo: 'cliente', titulo: 'Novo interessado', texto: m.replace(/^Atendimento: novo lead /, ''), url: '/campanhas/#atendimento', chave: `ev:${m}` });
+  if (/^Atendimento: .*precisa de você/.test(m)) return avisar({ tipo: 'cliente', titulo: 'Cliente precisa de você', texto: m.replace(/^Atendimento: /, ''), url: '/mensagens', chave: `ev:${m}` });
+  if (/^Atendimento: novo lead/.test(m)) return avisar({ tipo: 'cliente', titulo: 'Novo interessado', texto: m.replace(/^Atendimento: novo lead /, ''), url: '/mensagens', chave: `ev:${m}` });
   if (level === 'warn' ? /Tento de novo|pediu para sair/.test(m) : level !== 'error') return;
   avisar({ tipo: 'campanha', titulo: level === 'error' ? 'Algo não saiu' : 'Atenção nas campanhas', texto: m, url: '/campanhas/#inicio', chave: `ev:${level}:${m.replace(/"[^"]*"|\d+/g, '').slice(0, 40)}`, janela: 60 * MIN });
 }
@@ -31,7 +31,7 @@ function daMensagem(client, m) {
   const slot = numeros.SLOTS.find((s) => String(numeros.key(userId, s)) === String(client)) || '1';
   if (numeros.isProtected(userId, numeros.client(userId, slot))) return; // telefone pessoal, que só cuida dos grupos
   if (require('./atendimento').isAttendanceKey(userId, client)) return; // ali a IA responde e chama quando precisa
-  avisar({ tipo: 'cliente', titulo: `${m.name || `+${m.chat.split('@')[0]}`} escreveu`, texto: String(m.body || TIPO[m.type] || 'Mensagem').slice(0, 180), url: `/campanhas/#conversas/${slot}~${encodeURIComponent(m.chat)}`, chave: `msg:${client}:${m.chat}`, janela: 20 * MIN });
+  avisar({ tipo: 'cliente', titulo: `${m.name || `+${m.chat.split('@')[0]}`} escreveu`, texto: String(m.body || TIPO[m.type] || 'Mensagem').slice(0, 180), url: `/mensagens#${encodeURIComponent(`wa~${slot}~${m.chat}`)}`, chave: `msg:${client}:${m.chat}`, janela: 20 * MIN });
 }
 
 function daVenda({ origem, valor }) {

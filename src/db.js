@@ -124,6 +124,12 @@ db.exec(`
     reason TEXT,
     detail TEXT
   );
+  -- pendências que o dono adiou (ate) ou mandou ignorar até resolver (ate nulo); piorou de nível, volta a aparecer
+  CREATE TABLE IF NOT EXISTS alertas_adiados (
+    key TEXT PRIMARY KEY,
+    ate INTEGER,
+    level TEXT NOT NULL
+  );
   CREATE INDEX IF NOT EXISTS alerts_open ON alerts (closed_at, key);
   -- área financeiro/esteira
   CREATE TABLE IF NOT EXISTS costs (

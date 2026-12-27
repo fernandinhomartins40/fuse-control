@@ -37,24 +37,25 @@ ${poll ? `<meta http-equiv="refresh" content="${poll}">` : ''}${refresh ? `<scri
 // Menu do painel: poucas áreas (trilho lateral, ou barra embaixo no celular) e as páginas de cada uma no topo.
 // Uma página nova entra em `pages` da sua área: [endereço, nome]. Com 'mais' no fim, só aparece no "Mais" do celular, fora da faixa de páginas.
 const AREAS = [
-  { id: 'inicio', label: 'Início', icon: 'house', pages: [['/', 'Início'], ['/avisos', 'Avisos', 'mais']] },
+  { id: 'inicio', label: 'Início', icon: 'house', pages: [['/', 'Início'], ['/resumo', 'Números e servidores', 'mais'], ['/avisos', 'Avisos', 'mais']] },
+  { id: 'mensagens', label: 'Mensagens', icon: 'messages', pages: [['/mensagens', 'Mensagens']] },
   { id: 'negocio', label: 'Negócio', icon: 'chart-no-axes-column', pages: [['/usuarios', 'Usuários'], ['/metricas', 'Métricas'], ['/financeiro', 'Financeiro']] },
   { id: 'campanhas', label: 'Campanhas', icon: 'megaphone', pages: [['/campanhas/', 'Campanhas']] },
   { id: 'fusai', label: 'Fusai', icon: 'bot', pages: [['/fusai', 'IAs e créditos'], ['/fusai/modelos', 'Modelos e preços'], ['/fusai/clientes', 'Clientes'], ['/fusai/pagamentos', 'Pagamentos'], ['/fusai/uso', 'Uso'], ['/fusai/ajustes', 'Pacotes e ajustes'], ['/startups/fusai', 'Usuários e sistema']] },
   { id: 'velomail', label: 'VeloMail', icon: 'mail', pages: [['/velomail', 'Visão geral'], ['/velomail/contas', 'Contas'], ['/velomail/planos', 'Planos'], ['/velomail/usuarios', 'Usuários'], ['/velomail/entregabilidade', 'Entregabilidade'], ['/velomail/auditoria', 'Auditoria'], ['/velomail/startups', 'Minhas startups']] },
   { id: 'startups', label: 'Startups', icon: 'layout-grid', pages: [['/startups', 'Todas as startups']] },
   { id: 'estrutura', label: 'Estrutura', icon: 'server', pages: [['/dominios', 'Domínios'], ['/esteira', 'Esteira'], ['/auditoria', 'Auditoria'], ['/chaves', 'Chaves']] },
-  { id: 'projetos', label: 'Projetos', icon: 'folder-git-2', pages: [['/projetos', 'Projetos'], ['/vscode', 'VS Code', 'mais'], ['/remoto', 'Computador (plano B)', 'mais']] },
+  { id: 'projetos', label: 'Programar', icon: 'terminal', pages: [['/vscode', 'Claude e Codex', 'mais'], ['/projetos', 'Painel de projetos', 'mais'], ['/remoto', 'Tela do computador', 'mais']] },
   { id: 'assistente', label: 'Fuseco', icon: 'sparkles', pages: [['/assistente', 'Fuseco']] },
 ];
-const STARTUPS_ONLY = ['/startups', '/campanhas/', '/fusai', '/velomail', '/chaves', '/remoto', '/vscode', '/projetos']; // o resto existe nos dois painéis
+const STARTUPS_ONLY = ['/startups', '/mensagens', '/campanhas/', '/fusai', '/velomail', '/chaves', '/remoto', '/vscode', '/projetos']; // o resto existe nos dois painéis
 const BRAND = '<img src="/static/emblema.webp" alt="" width="26" height="32">Fuse Control';
 
 // `inside`: páginas do super-admin de uma startup ({ active, pages }), no lugar das páginas da área.
 function header(active = '/', group = 'startups', inside = null) {
   const base = prefix(group);
   // Auditoria é uma tela só, com filtro de grupo; o assistente enxerga os dois painéis.
-  const link = (href) => (['/campanhas/', '/assistente', '/remoto', '/vscode', '/projetos', '/avisos'].includes(href) ? href : href === '/auditoria' ? `/auditoria?grupo=${group}` : href === '/' ? base || '/' : base + href);
+  const link = (href) => (['/campanhas/', '/assistente', '/remoto', '/vscode', '/projetos', '/avisos', '/mensagens'].includes(href) ? href : href === '/auditoria' ? `/auditoria?grupo=${group}` : href === '/' ? base || '/' : base + href);
   const visible = ([href]) => group === 'startups' || !STARTUPS_ONLY.some((p) => href.startsWith(p));
   const areas = AREAS.map((a) => ({ ...a, pages: a.pages.filter(visible) })).filter((a) => a.pages.length);
   const here = areas.find((a) => a.pages.some(([href]) => href === active)) || areas[0];
@@ -67,13 +68,13 @@ function header(active = '/', group = 'startups', inside = null) {
   const sino = `<a class="sino" href="/avisos" aria-label="${novos ? `Avisos: ${plural(novos, 'novo', 'novos')}` : 'Avisos'}">${icon('bell')}${novos ? `<b>${novos > 99 ? '99+' : novos}</b>` : ''}</a>`;
   // Celular: barra de app com 5 itens (Fuseco no meio, em destaque) e "Mais" com todas as áreas.
   const tab = (href, ico, label, on, cls = '') => `<a class="tab ${cls}" href="${href}"${on ? ' aria-current="page"' : ''}><i>${icon(ico)}</i><span>${label}</span></a>`;
-  const inTabs = ['inicio', 'campanhas', 'assistente', 'projetos'].includes(here.id);
+  const inTabs = ['inicio', 'mensagens', 'assistente', 'projetos'].includes(here.id);
   const more = `<details class="tab more"${inTabs ? '' : ' data-on'}><summary><i>${icon('menu')}</i><span>Mais</span></summary>
 <div class="sheet" role="dialog" aria-label="Todas as áreas"><span class="grip" aria-hidden="true"></span>
 <nav class="switch" aria-label="Painel">${panel('startups', '/', 'Startups')}${panel('clientes', '/clientes', 'Clientes')}</nav>
-${areas.filter((x) => !['inicio', 'assistente'].includes(x.id)).map((x) => `<section class="sheet-area ${x.id}"><h2><a href="${link(x.pages[0][0])}"${x === here ? ' aria-current="true"' : ''}><i>${icon(x.icon)}</i>${x.label}${icon('chevron-right')}</a></h2><div>${x.pages.map(([href, label]) => `<a href="${link(href)}"${href === active ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</div></section>`).join('')}
+${areas.filter((x) => !['inicio', 'assistente', 'mensagens'].includes(x.id)).map((x) => `<section class="sheet-area ${x.id}"><h2><a href="${link(x.pages[0][0])}"${x === here ? ' aria-current="true"' : ''}><i>${icon(x.icon)}</i>${x.label}${icon('chevron-right')}</a></h2><div>${x.pages.map(([href, label]) => `<a href="${link(href)}"${href === active ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</div></section>`).join('')}
 <form method="post" action="/logout"><button class="ghost">${icon('log-out')}Sair</button></form></div></details>`;
-  const tabbar = `<nav class="tabbar" aria-label="Menu">${tab(base || '/', 'house', 'Início', here.id === 'inicio')}${tab('/campanhas/', 'megaphone', 'Campanhas', here.id === 'campanhas')}${tab('/assistente', 'sparkles', 'Fuseco', here.id === 'assistente', 'star')}${tab('/projetos', 'folder-git-2', 'Projetos', here.id === 'projetos')}${more}</nav>`;
+  const tabbar = `<nav class="tabbar" aria-label="Menu">${tab(base || '/', 'house', 'Início', here.id === 'inicio')}${tab('/mensagens', 'messages', 'Mensagens', here.id === 'mensagens')}${tab('/assistente', 'sparkles', 'Fuseco', here.id === 'assistente', 'star')}${tab('/vscode', 'terminal', 'Programar', here.id === 'projetos')}${more}</nav>`;
   return `<header class="shell"><div class="rail"><a class="mark" href="${base || '/'}" aria-label="Fuse Control"><img src="/static/emblema.webp" alt="" width="30" height="37"></a>${sino}<nav aria-label="Áreas">${rail}</nav>${out}</div>
 <div class="topbar"><div class="toprow"><a class="brand" href="${base || '/'}">${BRAND}</a><nav class="switch" aria-label="Painel">${panel('startups', '/', 'Startups')}${panel('clientes', '/clientes', 'Clientes')}</nav>${sino}${out}</div>${sub}</div>${tabbar}</header>`;
 }
@@ -146,8 +147,10 @@ function alertItem(a, state) {
   const action = kind === 'reg' ? button('https://hpanel.hostinger.com/domains', /não está registrado/.test(a.msg) ? 'Registrar domínio' : 'Renovar domínio')
     : kind === 'site' ? button(`https://${value}`, 'Abrir site')
       : kind === 'ai' ? '<a class="btn ghost small" href="/fusai">Ver créditos</a>' : kind === 'deploy' && state.deploys[value] ? button(state.deploys[value].url, 'Ver no GitHub') : '';
+  const op = (dias, rotulo) => `<button class="ghost small" name="dias" value="${dias}">${rotulo}</button>`;
+  const adiar = `<details class="adiar"><summary aria-label="Adiar ou ignorar">${icon('ellipsis')}</summary><form method="post" action="/pendencias"><input type="hidden" name="chave" value="${esc(a.key)}">${a.adiado ? op('volta', 'Mostrar de novo') : `${op(1, 'Adiar 1 dia')}${op(7, 'Adiar 7 dias')}${op('sempre', 'Ignorar até resolver')}`}</form></details>`;
   return `<li><span class="sign ${a.level}">${icon(ALERT_ICON[kind] || 'triangle-alert')}</span>
-<div><b>${app ? `<a class="name" href="/apps/${esc(app.id)}">${esc(app.name)}</a>` : kind === 'reg' ? `<a class="name" href="/dominios">${esc(value)}</a>` : 'Servidores'}</b>${esc(text)} <small>(visto há ${ago(Math.max(0, state.now - a.opened_at))})</small></div>${action}</li>`;
+<div><b>${app ? `<a class="name" href="/apps/${esc(app.id)}">${esc(app.name)}</a>` : kind === 'reg' ? `<a class="name" href="/dominios">${esc(value)}</a>` : 'Servidores'}</b>${esc(text)} <small>visto há ${ago(Math.max(0, state.now - a.opened_at))}${a.adiado ? `, ${a.ate ? `volta em ${fmtDate(a.ate)}` : 'ignorado'}` : ''}</small></div><div class="todo-fim">${action}${adiar}</div></li>`;
 }
 
 const meter = (label, value, pct, level) => `<div class="meter"><div><span>${label}</span><span>${value}</span></div><i><b class="${level}" style="width:${Math.min(100, pct)}%"></b></i></div>`;

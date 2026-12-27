@@ -5,15 +5,16 @@ const pulse = require('../pulse');
 const { rich, observations } = require('../dashboard');
 const { buildTools } = require('./mcp');
 
-const YES = /^\s*(pode|sim|confirm[oa]|manda( ver)?|execut[ae]|faz(er)?|fa[çc]a|ok)\b/i;
+// Só um "sim" sozinho confirma: "pode me dizer quanto vendi?" é pergunta.
+const YES = /^\s*(pode( (sim|fazer|mandar|enviar|ir))?|sim|confirm[oa]|manda( ver)?|execut[ae]|fa[çc]a|faz|ok|isso)([,\s]+(sim|pode|isso|por favor|fuseco))*[.!\s]*$/i;
 const plain = (t) => t.replace(/\*\*/g, '').replace(/^\s*[-*•]\s+/gm, '').trim();
 
-const IDEAS = ['O que devo resolver primeiro hoje?', 'Qual startup está crescendo mais?', 'Onde estou gastando mais do que ganho?', 'Como foi a semana?'];
+const IDEAS = ['O que devo resolver primeiro hoje?', 'Quem está esperando resposta?', 'Como estão as campanhas?', 'Tem cadastro para aprovar?', 'Como foi a semana?'];
 
 module.exports = (app, ctx) => {
   const { db, views, requireLogin, form, loadState, audit } = ctx;
   const { esc, icon, ago } = views;
-  const tools = buildTools({ ...ctx, actor: 'Fuseco (você confirmou)' });
+  const tools = { ...buildTools({ ...ctx, actor: 'Fuseco (você confirmou)' }), ...require('../acoes')(ctx).todas };
 
   app.get('/assistente', requireLogin, (req, res) => {
     const state = loadState();
@@ -23,7 +24,7 @@ module.exports = (app, ctx) => {
     const last = assistant.lastAnalysis(db);
     const seen = assistant.observe(state, pulse.read(db, state.apps, state.now));
     const prop = assistant.pending(db);
-    const proposal = prop && !waiting ? `<div class="card proposal" role="status"><p><b>Posso fazer?</b> ${esc(assistant.describe(prop))}.</p><div class="chips"><form method="post" action="/assistente/confirmar"><button class="small">Pode fazer</button></form><form method="post" action="/assistente/cancelar"><button class="small ghost">Não</button></form></div></div>` : '';
+    const proposal = prop && !waiting ? `<div class="card proposal" role="status"><p><b>Posso fazer?</b> ${esc(assistant.describe(prop))}</p><div class="chips"><form method="post" action="/assistente/confirmar"><input type="hidden" name="id" value="${prop.id}"><button class="small">Pode fazer</button></form><form method="post" action="/assistente/cancelar"><button class="small ghost">Não</button></form></div></div>` : '';
     const ask = `<form class="ask-bar" method="post" action="/assistente"><label class="vh" for="q">Sua pergunta</label><input id="q" name="q" maxlength="1500" autocomplete="off" placeholder="Pergunte sobre suas startups" required${waiting ? ' disabled' : ' autofocus'}><button${waiting ? ' disabled' : ''}>${icon('arrow-up')}<span class="vh">Enviar</span></button></form>`;
     const talk = msgs.map((m) => (m.role === 'user' ? `<div class="msg me">${esc(m.text)}</div>` : m.role === 'erro' ? `<div class="msg err" role="alert">${esc(m.text)}</div>` : `<div class="msg ai">${rich(m.text)}</div>`)).join('');
     const body = !on ? `<div class="card empty"><span class="sign">${icon('sparkles')}</span><h3>Falta ligar a conversa</h3><p>Os avisos ao lado já funcionam sozinhos. Para conversar, o Fuseco usa a IA da sua própria Fusai (DeepSeek e outras, a mais barata que dá conta): basta colar uma chave.</p><a class="btn" href="/chaves#FUSAI_API_KEY">Ligar o Fuseco</a></div>`
@@ -46,8 +47,8 @@ ${last ? `<div>${rich(last.text)}<p class="muted" style="margin-top:8px">Anális
     res.redirect(303, '/assistente');
   });
 
-  app.post('/assistente/confirmar', requireLogin, async (req, res) => {
-    await assistant.confirm(db, tools);
+  app.post('/assistente/confirmar', requireLogin, form, async (req, res) => {
+    await assistant.confirm(db, tools, req.body.id);
     res.redirect(303, '/assistente');
   });
   app.post('/assistente/cancelar', requireLogin, (req, res) => {

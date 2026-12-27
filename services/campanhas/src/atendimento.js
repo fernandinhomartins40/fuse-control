@@ -350,7 +350,15 @@ async function simulate(userId, text, { productId } = {}) {
   return ask(cfg, [{ role: 'system', content: SYSTEM(k, cfg, { product_id: productId || null }) }, { role: 'user', content: String(text).slice(0, 2000) }]);
 }
 
+// Sugestão para o dono revisar e mandar (não envia nada). `pedido`: o que ele quer dizer, em poucas palavras.
+async function sugerir(userId, mensagens, pedido = '') {
+  const cfg = config(userId);
+  if (!cfg.key) throw new Error('Falta a chave da IA (Fusai) nos ajustes do atendimento');
+  const extra = `\n\nAgora quem responde é o dono da empresa: escreva "resposta" como ele falaria, pronta para enviar, sem dizer que vai chamar a equipe e sem se apresentar como virtual.${pedido ? ` Ele quer dizer isto: ${pedido}` : ''} Se faltar uma informação na base, deixe um espaço entre colchetes, como [prazo], para ele completar.`;
+  return ask(cfg, [{ role: 'system', content: SYSTEM(knowledge(userId, cfg), cfg, { product_id: null }) + extra }, ...mensagens]);
+}
+
 module.exports = {
-  config: publicConfig, saveConfig, isAttendanceKey, attendanceSlot, products, product, findProduct, saveProduct, removeProduct, productView,
+  config: publicConfig, sugerir, saveConfig, isAttendanceKey, attendanceSlot, products, product, findProduct, saveProduct, removeProduct, productView,
   listConvs, convById, history, setStatus, stats, onIncoming, onOutgoing, humanReply, simulate, inHours, PRODUCT_FIELDS,
 };

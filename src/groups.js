@@ -32,6 +32,7 @@ function alertsFor(alerts, apps, group) {
 const stateFor = (state, group) => ({
   ...state, group, apps: inGroup(state.apps, group),
   openAlerts: alertsFor(state.openAlerts, state.apps, group),
+  snoozedAlerts: alertsFor(state.snoozedAlerts || [], state.apps, group),
   closedAlerts: alertsFor(state.closedAlerts, state.apps, group).slice(0, 20),
 });
 

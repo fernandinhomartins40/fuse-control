@@ -69,3 +69,22 @@ test('nome registrável e alertas de registro', () => {
   assert.deepStrictEqual(computeProblems(s({ registered: 1, expires: now + 90 * DAY })), []);
   assert.match(computeProblems(s({ registered: 0, expires: null }))[0].msg, /não está registrado/);
 });
+
+test('adiar esconde até o prazo, ignorar até resolver, e piorar traz de volta', () => {
+  const Database = require('better-sqlite3');
+  const { splitSnoozed, snooze } = require('../src/monitor');
+  const db = new Database(':memory:');
+  db.exec('CREATE TABLE alerts (key TEXT, level TEXT, msg TEXT, opened_at INTEGER, closed_at INTEGER); CREATE TABLE alertas_adiados (key TEXT PRIMARY KEY, ate INTEGER, level TEXT NOT NULL)');
+  const abrir = (k, l) => db.prepare('INSERT INTO alerts VALUES (?, ?, ?, ?, NULL)').run(k, l, k, now);
+  abrir('disk:A', 'warning'); abrir('reg:x.com', 'critical'); abrir('site:y', 'critical');
+  const ver = (t) => { const s = splitSnoozed(db, db.prepare('SELECT * FROM alerts WHERE closed_at IS NULL').all(), t); return [s.openAlerts.map((a) => a.key), s.snoozedAlerts.map((a) => a.key)]; };
+  assert.strictEqual(snooze(db, 'nada', '1', now), false);
+  assert.strictEqual(snooze(db, 'site:y', '-3', now), false);
+  snooze(db, 'disk:A', '1', now); snooze(db, 'reg:x.com', 'sempre', now);
+  assert.deepStrictEqual(ver(now), [['site:y'], ['disk:A', 'reg:x.com']]);
+  db.prepare("UPDATE alerts SET level = 'critical' WHERE key = 'disk:A'").run();
+  assert.deepStrictEqual(ver(now)[0], ['disk:A', 'site:y']);
+  assert.deepStrictEqual(ver(now + 90 * DAY)[1], ['reg:x.com']);
+  db.prepare("UPDATE alerts SET closed_at = 1 WHERE key = 'reg:x.com'").run(); ver(now);
+  assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM alertas_adiados').get().n, 0);
+});

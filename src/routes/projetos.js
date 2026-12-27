@@ -16,7 +16,7 @@ const DROP_RES = new Set(['set-cookie', 'connection', 'keep-alive', 'transfer-en
 // O codefuse tem script e estilo próprios; aqui vale uma política só para ele, que pode abrir dentro do painel.
 const CSP = "frame-ancestors 'self'; form-action 'self'; base-uri 'self'; object-src 'none'";
 
-const state = { pc: null, lastAt: 0, pending: new Map(), canais: new Map(), seq: 0, audited: 0 };
+const state = { pc: null, lastAt: 0, pending: new Map(), canais: new Map(), seq: 0, audited: 0, ligouEm: 0 };
 
 function tokenOk(req) {
   const key = process.env.PONTE_TOKEN || '';
@@ -44,7 +44,8 @@ module.exports = (app, ctx) => {
     state.pc = ws;
     state.lastAt = Date.now();
     ws.on('error', () => {}); // ex.: mensagem acima do limite; o 'close' em seguida limpa tudo
-    audit({ action: 'ponte.conectar', detail: { ip: req.headers['x-real-ip'] || req.socket.remoteAddress } });
+    // Uma rede instável religa o tempo todo: uma linha a cada 6 horas basta.
+    if (Date.now() - state.ligouEm > 6 * 3600_000) state.ligouEm = Date.now(), audit({ action: 'ponte.conectar', detail: { ip: req.headers['x-real-ip'] || req.socket.remoteAddress } });
     ws.on('message', (raw) => {
       if (state.pc !== ws) return;
       state.lastAt = Date.now();

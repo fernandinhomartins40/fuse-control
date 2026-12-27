@@ -733,6 +733,18 @@ app.get('/api/conversas/arquivo/:id', (req, res) => {
   res.type(f.mime).sendFile(path.resolve(f.path));
 });
 
+// ---- Caixa única (tela /mensagens do painel): WhatsApp, Instagram Direct e Messenger ----
+const caixa = require('./caixa');
+app.get('/api/caixa', wrap(async (req, res) => {
+  if (req.query.atualizar) await caixa.sincronizar(req.user.id, { forcar: true });
+  else caixa.sincronizar(req.user.id).catch((err) => console.error('[caixa]', err.message));
+  res.json(caixa.lista(req.user.id));
+}));
+app.get('/api/caixa/conversa', wrap(async (req, res) => res.json(await caixa.abrir(req.user.id, String(req.query.id || '')))));
+app.post('/api/caixa/sugerir', wrap(async (req, res) => res.json(await caixa.sugerir(req.user.id, String(req.body?.id || ''), req.body?.pedido))));
+app.post('/api/caixa/responder', wrap(async (req, res) => res.json(await caixa.responderDireto(req.user.id, String(req.body?.id || ''), req.body?.texto))));
+app.post('/api/caixa/resolver', wrap(async (req, res) => res.json(caixa.resolver(req.user.id, String(req.body?.id || ''), req.body?.desfazer !== true))));
+
 // ---- Envios programados por data (um a um, em lote por arquivo, pela API ou pelo MCP) ----
 const groupsIfReady = async (userId) => {
   const c = wa.get(userId);
@@ -925,6 +937,7 @@ app.get('/api/history', (req, res) => res.json({ history: db.history(req.user.id
 // Rodando direto (node src/server.js) sobe tudo; importado pelos testes, só entrega o app, sem ciclos nem porta.
 if (require.main === module) {
   outreach.start();
+  caixa.iniciar();
   engine.start();
 
   app.listen(PORT, () => {

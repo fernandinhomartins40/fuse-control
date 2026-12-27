@@ -164,7 +164,7 @@ function loadState() {
     domains: domains.all(db, apps),
     ai: ai.problems(db),
     backup: avisos.ultimoBackup(db),
-    openAlerts: db.prepare("SELECT * FROM alerts WHERE closed_at IS NULL ORDER BY level = 'critical' DESC, opened_at").all(),
+    ...monitor.splitSnoozed(db, db.prepare("SELECT * FROM alerts WHERE closed_at IS NULL ORDER BY level = 'critical' DESC, opened_at").all(), Date.now()),
     closedAlerts: db.prepare('SELECT * FROM alerts WHERE closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT 200').all(),
   };
 }
@@ -194,11 +194,20 @@ require('./super')(app, ctx);
 require('./routes/remoto')(app, ctx);
 require('./routes/vscode')(app, ctx);
 require('./routes/campanhas')(app, ctx);
+require('./routes/mensagens')(app, ctx);
 require('./routes/assistente')(app, ctx);
 require('./routes/mcp')(app, ctx);
 const projetosUpgrade = require('./routes/projetos')(app, ctx);
 
-app.get(groups.both('/'), requireLogin, async (req, res) => {
+app.post('/pendencias', requireLogin, form, (req, res) => {
+  const { chave, dias } = req.body;
+  if (monitor.snooze(db, String(chave || ''), String(dias || ''), Date.now())) ctx.audit({ action: 'pendencia.adiar', target: String(chave), detail: String(dias) });
+  const volta = (() => { try { return new URL(req.get('referer')).pathname; } catch { return '/'; } })();
+  res.redirect(303, `${/^\/(?!\/)/.test(volta) ? volta : '/'}#pendencias`);
+});
+// Início (curto: o que pede decisão) e /resumo (todos os números, servidores e apps).
+app.get([...groups.both('/'), ...groups.both('/resumo')], requireLogin, async (req, res) => {
+  const completo = /\/resumo\/?$/.test(req.path);
   const group = groups.groupOfReq(req);
   const all = loadState();
   const state = groups.stateFor(all, group);
@@ -208,8 +217,10 @@ app.get(groups.both('/'), requireLogin, async (req, res) => {
     credits: ai.all(db, state.now),
     costs: state.apps.reduce((s, a) => s + perApp[a.id], 0) + (group === 'startups' ? general : 0),
     analysis: assistant.analysisItems(db, state.now),
-    audit: group === 'startups' ? db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 5').all() : [],
+    audit: group === 'startups' ? db.prepare("SELECT * FROM audit WHERE action != 'ponte.conectar' ORDER BY id DESC LIMIT 5").all() : [],
     campaigns: group === 'startups' ? await pulse.campaigns() : null,
+    caixa: group === 'startups' && !completo ? await pulse.inbox() : null,
+    completo,
   }));
 });
 app.get('/apps/:id', requireLogin, (req, res) => {

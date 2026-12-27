@@ -78,4 +78,15 @@ async function campaigns(env = process.env) {
   return data;
 }
 
-module.exports = { collect, read, campaigns, dayOf, DAYS };
+// Quem espera resposta no WhatsApp, Instagram e Messenger (caixa única do serviço Campanhas).
+let inboxCache = { at: 0, data: null };
+async function inbox(env = process.env) {
+  if (!env.CAMPANHAS_URL || !env.CAMPANHAS_SSO_SECRET) return null;
+  if (Date.now() - inboxCache.at < 20_000) return inboxCache.data;
+  const data = await fetch(new URL('/api/caixa', env.CAMPANHAS_URL), { headers: { 'X-Fuse-Auth': sso.sign(env.CAMPANHAS_SSO_SECRET) }, signal: AbortSignal.timeout(2500) })
+    .then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  inboxCache = { at: Date.now(), data };
+  return data;
+}
+
+module.exports = { inbox, collect, read, campaigns, dayOf, DAYS };

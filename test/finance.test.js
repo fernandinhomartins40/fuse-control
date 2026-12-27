@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { monthly, revenueOf, vpsShares, allocateCosts } = require('../src/finance');
+const { monthly, revenueOf, oneTime, vpsShares, allocateCosts } = require('../src/finance');
 const { parseCents } = require('../src/routes/financeiro');
 const { seedRows, STAGES, DEV, EMPTY } = require('../src/pipeline-seed');
 const catalog = require('../apps.json');
@@ -28,6 +28,13 @@ test('receita recorrente: só ativos somam; anual vira /12', () => {
   ]);
   assert.deepStrictEqual(r, { mrr_cents: 4990 + 3990, active: 2, past_due: 1, trialing: 1 });
   assert.deepStrictEqual(revenueOf(undefined), { mrr_cents: 0, active: 0, past_due: 0, trialing: 0 });
+});
+
+test('venda avulsa não conta de novo o que já é mensalidade', () => {
+  assert.strictEqual(oneTime(324900, 0), 324900);
+  assert.strictEqual(oneTime(324900, undefined), 324900);
+  assert.strictEqual(oneTime(108830, 108830), 0);
+  assert.strictEqual(oneTime(undefined, 0), 0);
 });
 
 test('rateio da VPS por contêineres e fallback igualitário', () => {

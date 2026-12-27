@@ -47,7 +47,7 @@ function kpis(state, x, online) {
   const base = prefix(state.group);
   const or = (v) => (p.ready ? v : '—');
   const list = [
-    tile('green', `${base}/financeiro`, 'wallet', 'Receita mensal', or(reais(p.mrr)), p.ready ? `${plural(p.subscribers, 'assinante', 'assinantes')}${p.pastDue ? `, ${num(p.pastDue)} em atraso` : ''}` : 'lendo os apps'),
+    tile('green', `${base}/financeiro`, 'wallet', 'Receita do mês', or(reais(p.mrr + p.oneTime)), p.ready ? `${p.oneTime ? `${reais(p.mrr)} de mensalidade` : plural(p.subscribers, 'assinante', 'assinantes')}${p.pastDue ? `, ${num(p.pastDue)} em atraso` : ''}` : 'lendo os apps'),
     tile('blue', `${base}/metricas`, 'users', 'Ativos no mês', or(num(p.mau)), p.ready ? `${num(p.dau)} hoje` : 'lendo os apps'),
     tile('violet', `${base}/metricas`, 'circle-check', 'Pagantes', or(num(p.paying)), p.ready ? `de ${num(p.users)} pessoas cadastradas` : 'lendo os apps'),
   ];
@@ -110,8 +110,8 @@ function overviewPage(state, x) {
   const kv = (k, v, cls = '') => `<p class="kv"><span>${k}</span><b class="${cls}">${v}</b></p>`;
   const blocks = [];
   if (p.ready) {
-    const margin = p.mrr - costs;
-    blocks.push(block('Dinheiro do mês', `${base}/financeiro`, 'Ver financeiro', `<div>${kv('Receita mensal', brl(p.mrr))}${kv('Custos', costs ? brl(costs) : '<a href="' + base + '/financeiro">cadastrar</a>')}${kv('Sobra', brl(margin), margin < 0 ? 'critical' : 'ok')}${kv('Recebido em 30 dias', brl(p.rev30))}</div>`));
+    const margin = p.mrr + p.oneTime - costs;
+    blocks.push(block('Dinheiro do mês', `${base}/financeiro`, 'Ver financeiro', `<div>${kv('Mensalidades', brl(p.mrr))}${kv('Vendas avulsas em 30 dias', brl(p.oneTime))}${kv('Custos', costs ? brl(costs) : '<a href="' + base + '/financeiro">cadastrar</a>')}${kv('Sobra', brl(margin), margin < 0 ? 'critical' : 'ok')}</div>`));
     const top = Object.values(p.byApp).filter((i) => i.at).sort((a, b) => b.week - a.week).slice(0, 5);
     const maxTop = Math.max(1, ...top.map((i) => i.week));
     blocks.push(block('Quem mais cresceu', `${base}/metricas`, 'Ver métricas', `<ol class="rank">${top.map((i) => `<li>${appLogo(i.app, state.icons, 'sm')}<div><span><a href="/apps/${esc(i.app.id)}">${esc(i.app.name)}</a><b>${num(i.week)}</b></span><i class="bar" style="width:${(i.week / maxTop) * 100}%"></i></div></li>`).join('')}</ol><p class="muted">Cadastros nos últimos 7 dias.</p>`));

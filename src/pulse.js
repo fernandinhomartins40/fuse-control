@@ -58,11 +58,11 @@ function read(db, apps, now = Date.now()) {
   }
   const sum = (list) => list.reduce((s, n) => s + (n || 0), 0);
   const list = Object.values(byApp).filter((p) => p.at);
-  for (const p of Object.values(byApp)) { p.week = sum(p.series.slice(-7)); p.before = sum(p.series.slice(0, 7)); }
+  for (const p of Object.values(byApp)) { p.week = sum(p.series.slice(-7)); p.before = sum(p.series.slice(0, 7)); p.oneTime = finance.oneTime(p.rev30, p.billing?.mrr_cents); }
   const t = (k) => sum(list.map((p) => p[k]));
   return {
     byApp, days, linked: linked.length, ready: list.length, at: list.length ? Math.max(...list.map((p) => p.at)) : 0,
-    week: t('week'), before: t('before'), mau: t('mau'), dau: t('dau'), paying: t('paying'), pending: t('pending'), users: t('users'), rev30: t('rev30'),
+    week: t('week'), before: t('before'), mau: t('mau'), dau: t('dau'), paying: t('paying'), pending: t('pending'), users: t('users'), rev30: t('rev30'), oneTime: t('oneTime'),
     mrr: sum(list.map((p) => p.billing?.mrr_cents)), pastDue: sum(list.map((p) => p.billing?.past_due)), subscribers: sum(list.map((p) => p.billing?.active)),
   };
 }

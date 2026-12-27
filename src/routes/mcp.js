@@ -107,7 +107,7 @@ function buildTools(ctx) {
       },
     },
     financeiro: {
-      description: 'Receita recorrente mensal, custo mensal (com rateio das VPS) e margem por app, em reais.',
+      description: 'Mensalidades, vendas avulsas dos últimos 30 dias, custo mensal (com rateio das VPS) e margem por app, em reais.',
       inputSchema: obj({ grupo: GRUPO }),
       run: async ({ grupo }) => {
         const list = pick(grupo);
@@ -115,11 +115,14 @@ function buildTools(ctx) {
         const { perApp, general } = finance.allocateCosts(db.prepare('SELECT * FROM costs').all(), apps, s.reports);
         const revenue = Object.fromEntries((await settle(connected(grupo), async (a) =>
           finance.revenueOf((await connector.call(a, 'GET', '/billing/subscriptions')).subscriptions))).map((r) => [r.app, r]));
+        const numeros = require('../pulse').read(db, list).byApp;
         const rows = list.map((a) => {
           const r = revenue[a.id];
           const mrr = r && !r.erro ? r.mrr_cents : null;
-          return { app: a.id, receita_mensal: mrr === null ? null : mrr / 100, custo_mensal: perApp[a.id] / 100,
-            margem: mrr === null ? null : (mrr - perApp[a.id]) / 100, ...(r?.erro ? { erro_receita: r.erro } : {}) };
+          const avulso = finance.oneTime(numeros[a.id]?.rev30, mrr);
+          const entra = mrr === null && !avulso ? null : (mrr || 0) + avulso;
+          return { app: a.id, receita_mensal: mrr === null ? null : mrr / 100, vendas_avulsas_30_dias: avulso / 100, custo_mensal: perApp[a.id] / 100,
+            margem: entra === null ? null : (entra - perApp[a.id]) / 100, ...(r?.erro ? { erro_receita: r.erro } : {}) };
         });
         return { moeda: 'BRL', custo_geral_mensal: grupo === 'clientes' ? 0 : general / 100, apps: rows };
       },

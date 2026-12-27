@@ -1,6 +1,7 @@
 const connector = require('../connector');
 const { groupOf, inGroup, prefix, both, groupOfReq } = require('../groups');
-const { monthly, revenueOf, allocateCosts, brl } = require('../finance');
+const { monthly, revenueOf, oneTime, allocateCosts, brl } = require('../finance');
+const pulse = require('../pulse');
 
 const PERIODS = ['mensal', 'anual'];
 const CATEGORIES = ['vps', 'domínio', 'api', 'outro'];
@@ -63,18 +64,23 @@ module.exports = (app, ctx) => {
     const { reports } = ctx.loadState();
     const { perApp, general: allGeneral } = allocateCosts(costs, apps, reports); // rateio sobre todos os apps da VPS
     const general = group === 'startups' ? allGeneral : 0;
-    const totalRevenue = Object.values(revenue).reduce((s, r) => s + (r.mrr_cents || 0), 0);
+    const numbers = pulse.read(db, groupApps).byApp;
+    const avulso = (a) => oneTime(numbers[a.id]?.rev30, revenue[a.id]?.mrr_cents);
+    const totalMrr = Object.values(revenue).reduce((s, r) => s + (r.mrr_cents || 0), 0);
+    const totalAvulso = groupApps.reduce((s, a) => s + avulso(a), 0);
+    const totalRevenue = totalMrr + totalAvulso;
     const totalCost = groupApps.reduce((s, a) => s + perApp[a.id], 0) + general;
     const h = group === 'startups' ? await hostinger(process.env.HOSTINGER_API_TOKEN) : null;
 
     const icons = ctx.loadState().icons;
     const rows = groupApps.map((a) => {
       const r = revenue[a.id];
-      const rev = r && !r.error ? r.mrr_cents : 0;
+      const extra = avulso(a), paying = numbers[a.id]?.paying || 0;
+      const rev = (r && !r.error ? r.mrr_cents : 0) + extra;
       const margin = rev - perApp[a.id];
-      const revCell = !r ? '<span class="muted">não ligado</span>' : r.error ? `<span class="warning">${esc(r.error)}</span>` : brl(r.mrr_cents);
+      const revCell = extra ? `${brl(extra)} <small class="muted">em vendas avulsas</small>` : !r ? '<span class="muted">não ligado</span>' : r.error ? `<span class="warning">${esc(r.error)}</span>` : brl(r.mrr_cents);
       return { a, rev, margin, html: `<tr><td><span class="id">${appLogo(a, icons, 'sm')}<a href="/apps/${esc(a.id)}">${esc(a.name)}</a></span></td><td class="n" data-l="Receita">${revCell}</td>
-<td data-l="Assinantes">${r && !r.error ? `${plural(r.active, 'ativo', 'ativos')}${r.past_due ? `, <span class="critical">${plural(r.past_due, 'inadimplente', 'inadimplentes')}</span>` : ''}${r.trialing ? `, ${r.trialing} em teste` : ''}` : '—'}</td>
+<td data-l="Assinantes">${r && !r.error ? `${plural(r.active, 'ativo', 'ativos')}${r.past_due ? `, <span class="critical">${plural(r.past_due, 'inadimplente', 'inadimplentes')}</span>` : ''}${r.trialing ? `, ${r.trialing} em teste` : ''}` : '—'}${paying && !(r?.active) ? ` <small class="muted">${plural(paying, 'pagante', 'pagantes')}${extra ? '' : ', valor não informado pelo app'}</small>` : ''}</td>
 <td class="n" data-l="Custo">${brl(perApp[a.id])}</td><td class="n ${margin < 0 ? 'critical' : margin > 0 ? 'ok' : ''}" data-l="Margem">${brl(margin)}</td></tr>` };
     }).sort((x, y) => y.rev - x.rev || x.margin - y.margin || x.a.name.localeCompare(y.a.name)).map((x) => x.html).join('');
 
@@ -88,6 +94,14 @@ ${field('Valor (R$)', `<input name="amount" value="${esc(c.amount)}" inputmode="
 
     const newCost = (pre = {}) => `<form class="fields" method="post" action="${base}/custos">${costFields({ app_id: groupApps[0]?.id, description: '', amount: '', period: 'mensal', category: 'outro', ...(group === 'startups' ? { app_id: 'geral' } : {}), ...pre })}
 <button>${icon('plus')}Adicionar</button></form>`;
+
+    // Os gastos que quase sempre existem: só falta digitar o valor. Some da lista quando já houver um parecido.
+    const comuns = group !== 'startups' ? [] : [
+      ['Servidor A', 'vps:A', 'vps', (c) => c.app_id === 'vps:A'], ['Servidor B', 'vps:B', 'vps', (c) => c.app_id === 'vps:B'],
+      ['Domínios', 'geral', 'domínio', (c) => c.category === 'domínio'], ['Inteligência artificial', 'geral', 'api', (c) => c.category === 'api'],
+    ].filter(([, , , tem]) => !costs.some(tem));
+    const atalhos = comuns.length ? `<div class="card"><h3>Só falta o valor</h3><p class="muted">Digite quanto paga e salve. Dá também para falar com o Fuseco: "o servidor A custa 100 reais por mês".</p>${comuns.map(([nome, id, cat]) => `<form class="fields" method="post" action="${base}/custos"><input type="hidden" name="app_id" value="${id}"><input type="hidden" name="category" value="${cat}"><input type="hidden" name="description" value="${nome}">
+${field(`${nome} (R$)`, '<input name="amount" inputmode="decimal" placeholder="49,90" required>')}${field('Cobrança', `<select name="period">${opts(PERIODS, 'mensal')}</select>`)}<button>Salvar</button></form>`).join('')}</div>` : '';
 
     let hostingerHtml;
     if (!h) hostingerHtml = `<div class="card calm"><span class="sign">${icon('plug')}</span><div><h3>Hostinger não ligada</h3><p class="muted">Com a chave de API da Hostinger, as VPS e os vencimentos de domínio entram aqui sozinhos. </p><a class="btn small" href="/chaves#HOSTINGER_API_TOKEN">Colar a chave</a></div></div>`;
@@ -109,13 +123,13 @@ ${newCost({ app_id: 'vps:A', description: `Hostinger ${s.name}`, amount: reais(s
     const margin = totalRevenue - totalCost;
     res.send(views.page('Financeiro, Fuse Control', `${views.header('/financeiro', group)}<main>
 <div class="head"><div><h1>Financeiro</h1><p>Quanto entra, quanto custa e o que sobra por mês.</p></div></div>
-<div class="stats"><div class="card"><span>Receita mensal</span><b>${brl(totalRevenue)}</b></div><div class="card"><span>Custo mensal</span><b>${brl(totalCost)}</b></div>
+<div class="stats"><div class="card"><span>Mensalidades</span><b>${brl(totalMrr)}</b></div><div class="card"><span>Vendas avulsas em 30 dias</span><b>${brl(totalAvulso)}</b></div><div class="card"><span>Custo mensal</span><b>${brl(totalCost)}</b></div>
 <div class="card"><span>Margem mensal</span><b class="${margin < 0 ? 'critical' : margin > 0 ? 'ok' : ''}">${brl(margin)}</b></div></div>
 <section><div class="sec-head"><h2>Custos</h2><span>${general ? `${brl(general)} por mês em custos gerais` : ''}</span></div>
 <div style="display:grid;gap:10px">${costRows || `<p class="muted">Nenhum custo cadastrado. Comece pelas VPS${group === 'clientes' ? ', no painel Startups' : ''}.</p>`}
-<div class="card"><h3>Novo custo</h3>${newCost()}<p class="muted">O custo de uma VPS é dividido entre os apps que rodam nela, conforme os contêineres de cada um.</p></div></div></section>
+${atalhos}<div class="card"><h3>Outro custo</h3>${newCost()}<p class="muted">O custo de uma VPS é dividido entre os apps que rodam nela, conforme os contêineres de cada um.</p></div></div></section>
 <section><div class="sec-head"><h2>Por app</h2><span>${connected.length} de ${groupApps.length} enviam receita</span></div>
-<div class="table"><table class="stack"><tr><th>App</th><th class="n">Receita mensal</th><th>Assinantes</th><th class="n">Custo mensal</th><th class="n">Margem</th></tr>${rows}</table></div></section>
+<div class="table"><table class="stack"><tr><th>App</th><th class="n">Receita do mês</th><th>Assinantes</th><th class="n">Custo mensal</th><th class="n">Margem</th></tr>${rows}</table></div></section>
 ${group === 'startups' ? `<section><div class="sec-head"><h2>Hostinger</h2></div>${hostingerHtml}</section>` : ''}
 </main>`));
   });
@@ -150,3 +164,4 @@ ${group === 'startups' ? `<section><div class="sec-head"><h2>Hostinger</h2></div
 };
 
 module.exports.parseCents = parseCents;
+Object.assign(module.exports, { PERIODS, CATEGORIES });

@@ -13,6 +13,10 @@ function revenueOf(subscriptions) {
   return r;
 }
 
+// Venda avulsa: o que entrou em 30 dias num app sem mensalidade. Em app com mensalidade ativa o recebido já inclui as mensalidades,
+// então somar os dois contaria o mesmo dinheiro duas vezes.
+const oneTime = (rev30, mrr) => (mrr > 0 ? 0 : Number(rev30) || 0);
+
 // Peso de cada app numa VPS = nº de contêineres dele no último relatório do agente.
 // Sem relatório, divide igualmente entre os apps catalogados naquela VPS.
 function vpsShares(apps, vps, report) {
@@ -41,4 +45,4 @@ function allocateCosts(costs, apps, reports) {
 
 const brl = (cents) => (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
-module.exports = { monthly, revenueOf, vpsShares, allocateCosts, brl };
+module.exports = { monthly, revenueOf, oneTime, vpsShares, allocateCosts, brl };

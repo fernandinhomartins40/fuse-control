@@ -72,3 +72,20 @@ test('só um sim sozinho confirma; e as ações novas não existem no MCP', () =
   const mcp = require('../src/routes/mcp').buildTools({ apps: [], audit() {}, loadState() {} });
   for (const n of ['responder_cliente', 'mudar_campanha', 'tarefa_claude', 'aprovar_cadastro', 'mensagens_esperando']) assert.ok(!(n in mcp));
 });
+
+test('Fuseco: lança custo e anota a próxima ação da esteira, com o valor conferido', async () => {
+  const db = new Database(':memory:');
+  db.exec('CREATE TABLE costs (id INTEGER PRIMARY KEY, app_id TEXT, description TEXT, amount_cents INTEGER, period TEXT, category TEXT); CREATE TABLE pipeline (id INTEGER PRIMARY KEY, repo TEXT, nome TEXT, proxima_acao TEXT, atualizado_em INTEGER)');
+  db.prepare("INSERT INTO pipeline (repo, nome) VALUES ('gymflow', 'Gymflow')").run();
+  const { pedir } = require('../src/acoes')({ db, apps: [{ id: 'x', name: 'X' }], audit: () => {} }, { env: {}, pc: { online: () => false } });
+  const c = await pedir.cadastrar_custo.preparar({ de: 'vps:A', descricao: 'Hostinger', valor_reais: 99.9, cobranca: 'mensal', categoria: 'vps' });
+  assert.match(c.resumo, /"Hostinger" \(servidor A\) de R\$\s99,90 por mês/);
+  assert.strictEqual(db.prepare('SELECT count(*) n FROM costs').get().n, 0, 'preparar não grava');
+  await pedir.cadastrar_custo.run(c.args);
+  assert.strictEqual(db.prepare('SELECT amount_cents a FROM costs').get().a, 9990);
+  for (const ruim of [{ de: 'nada' }, { valor_reais: -1 }, { cobranca: 'semanal' }]) await assert.rejects(pedir.cadastrar_custo.preparar({ de: 'x', descricao: 'a', valor_reais: 1, cobranca: 'mensal', ...ruim }));
+  const a = await pedir.anotar_proxima_acao.preparar({ projeto: 'gymflow', acao: 'publicar' });
+  await pedir.anotar_proxima_acao.run(a.args);
+  assert.strictEqual(db.prepare('SELECT proxima_acao p FROM pipeline').get().p, 'publicar');
+  await assert.rejects(pedir.anotar_proxima_acao.preparar({ projeto: 'outro', acao: 'x' }), /não encontrado/);
+});

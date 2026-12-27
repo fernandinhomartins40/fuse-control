@@ -33,11 +33,17 @@ module.exports = (app, ctx) => {
       }).join('');
       return `<section class="lane" data-etapa="${st}"><h2>${st[0].toUpperCase() + st.slice(1)}<span>${items.length}</span></h2>${cards || '<p class="muted">Nenhum projeto</p>'}</section>`;
     }).join('');
+    // Um projeto por vez, sem próxima ação: responder leva segundos e a lista vai acabando. Produção e ideias ficam de fora.
+    const semAcao = rows.filter((r) => ['desenvolvimento', 'beta'].includes(r.etapa) && !r.proxima_acao).sort((a, b) => (a.atualizado_em || 0) - (b.atualizado_em || 0));
+    const vez = semAcao[0];
+    const decidir = vez ? `<section class="card" style="margin-bottom:18px;max-width:560px"><h2>O que falta em ${esc(vez.nome)}?</h2><p class="muted">${semAcao.length === 1 ? 'É o último projeto' : `${semAcao.length} projetos`} em andamento sem próxima ação.</p>
+<form method="post" action="${prefix(group)}/esteira/${vez.id}"><input type="hidden" name="notas" value="${esc(vez.notas)}"><label for="vez">Próxima ação</label><input id="vez" name="proxima_acao" maxlength="200" placeholder="Ex.: publicar a tela de login">
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button name="etapa" value="${esc(vez.etapa)}">Salvar</button><button class="ghost" name="etapa" value="pausado">Pausar projeto</button><button class="ghost" name="etapa" value="arquivado">Arquivar</button></div></form></section>` : '';
     const ghBtn = group === 'clientes' || !process.env.GH_TOKEN ? ''
       : `<form method="post" action="/esteira/importar-github"><button class="ghost">${icon('folder-git-2')}Importar do GitHub</button></form>`;
     res.send(views.page('Esteira, Fuse Control', `${views.header('/esteira', group)}<main style="max-width:none">
 <div class="head"><div><h1>Esteira</h1><p>Seus ${rows.length} projetos, da ideia à produção. Arraste um projeto para outra etapa (no celular, segure o dedo nele antes). Abra o projeto para anotar a próxima ação.</p></div>${ghBtn}</div>
-<div class="board">${cols}</div></main>`, { scripts: ['/static/esteira.js'] }));
+${decidir}<div class="board">${cols}</div></main>`, { scripts: ['/static/esteira.js'] }));
   });
 
   app.post('/esteira/importar-github', requireLogin, async (req, res) => {

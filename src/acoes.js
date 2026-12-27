@@ -3,13 +3,15 @@
 // Cada ação tem preparar(): confere tudo e monta, com os dados reais (não com o que a IA disse), a frase que o dono vai ler.
 const sso = require('./sso');
 const connector = require('./connector');
+const { brl } = require('./finance');
+const { PERIODS, CATEGORIES } = require('./routes/financeiro');
 
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const texto = { type: 'string' };
 const CANAL = { wa: 'WhatsApp', ig: 'Instagram', fb: 'Messenger' };
 
 module.exports = function acoes(ctx, { env = process.env, pc = require('./routes/vscode') } = {}) {
-  const { apps, audit } = ctx;
+  const { db, apps, audit } = ctx;
   const actor = 'Fuseco (você confirmou)';
 
   async function campanhas(caminho, corpo, metodo) {
@@ -118,6 +120,41 @@ module.exports = function acoes(ctx, { env = process.env, pc = require('./routes
         if (c.canal === 'wa') await campanhas(`campaigns/${c.id}`, { status }, 'PUT'); else await campanhas(`outreach/campaigns/${c.id}/status`, { status });
         audit({ actor, action: `campanha.${para}`, target: c.nome });
         return { feito: `Campanha "${c.nome}" ${para === 'pausar' ? 'pausada' : 'retomada'}.` };
+      },
+    },
+    cadastrar_custo: {
+      description: 'Lança um custo no financeiro. de: "geral", "vps:A", "vps:B" ou o id do app.',
+      inputSchema: obj({ de: texto, descricao: texto, valor_reais: { type: 'number' }, cobranca: { type: 'string', enum: PERIODS }, categoria: { type: 'string', enum: CATEGORIES } }, ['de', 'descricao', 'valor_reais', 'cobranca']),
+      preparar: async ({ de, descricao, valor_reais, cobranca, categoria = 'outro' }) => {
+        const nome = { geral: 'geral', 'vps:A': 'servidor A', 'vps:B': 'servidor B' }[de] || apps.find((a) => a.id === de)?.name;
+        if (!nome) throw new Error('app não encontrado');
+        const cents = Math.round(Number(valor_reais) * 100), desc = String(descricao || '').trim().slice(0, 200);
+        if (!(cents > 0 && cents < 1e10)) throw new Error('valor inválido');
+        if (!desc || !PERIODS.includes(cobranca) || !CATEGORIES.includes(categoria)) throw new Error('faltou a descrição, a cobrança ou a categoria');
+        return { args: { app_id: de, description: desc, amount_cents: cents, period: cobranca, category: categoria }, resumo: `Lançar o custo "${desc}" (${nome}) de ${brl(cents)} ${cobranca === 'anual' ? 'por ano' : 'por mês'}` };
+      },
+      run: async (c) => {
+        const id = db.prepare('INSERT INTO costs (app_id, description, amount_cents, period, category) VALUES (@app_id, @description, @amount_cents, @period, @category)').run(c).lastInsertRowid;
+        audit({ actor, action: 'custo.criar', appId: c.app_id, target: String(id), detail: c });
+        return { feito: `Custo "${c.description}" lançado.` };
+      },
+    },
+    anotar_proxima_acao: {
+      description: 'Anota a próxima ação de um projeto da esteira (nome como aparece na esteira).',
+      inputSchema: obj({ projeto: texto, acao: texto }, ['projeto', 'acao']),
+      preparar: async ({ projeto, acao }) => {
+        const alvo = String(projeto || '').trim().toLowerCase(), nota = String(acao || '').trim().slice(0, 200);
+        const r = db.prepare('SELECT id, nome, repo FROM pipeline').all().find((x) => [x.nome, x.repo].some((n) => n.toLowerCase() === alvo));
+        if (!r) throw new Error('projeto não encontrado na esteira');
+        if (!nota) throw new Error('faltou dizer a próxima ação');
+        return { args: { id: r.id, acao: nota }, resumo: `Anotar em ${r.nome} a próxima ação: "${nota}"` };
+      },
+      run: async ({ id, acao }) => {
+        const antes = db.prepare('SELECT * FROM pipeline WHERE id = ?').get(id);
+        if (!antes) throw new Error('projeto não encontrado');
+        db.prepare('UPDATE pipeline SET proxima_acao = ?, atualizado_em = ? WHERE id = ?').run(acao, Date.now(), id);
+        audit({ actor, action: 'esteira.atualizar', target: antes.repo, detail: { antes: antes.proxima_acao, depois: acao } });
+        return { feito: `Anotado em ${antes.nome}.` };
       },
     },
     aprovar_cadastro: {

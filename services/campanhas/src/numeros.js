@@ -16,6 +16,8 @@ const client = (userId, slot) => wa.get(key(userId, slot));
 const protectedPhone = (userId) => db.getSetting(userId, 'wa_protegido') || null;
 // Sem saber ainda qual telefone está ali, trata como protegido.
 const isProtected = (userId, c) => { const p = protectedPhone(userId); return !!p && (!c.me || c.me === p); };
+// O protegido pode ajudar nas campanhas (mensagem para pessoas) sem nunca falar nos grupos.
+const protectedSends = (userId) => db.getSetting(userId, 'wa_protegido_campanhas') === '1';
 const groupsOnly = (userId) => db.getSetting(userId, 'wa_so_grupos') === '1';
 // Número fixo de cada grupo: { id do grupo: telefone }. Guarda o telefone, não a posição.
 const fixedGroups = (userId) => JSON.parse(db.getSetting(userId, 'wa_grupo_numero') || '{}');
@@ -27,9 +29,9 @@ function fixGroups(userId, slot, grupos) {
   db.setSetting(userId, 'wa_grupo_numero', JSON.stringify({ ...fixedGroups(userId), ...Object.fromEntries(grupos.map((g) => [g, c.me])) }));
 }
 // Última barreira, chamada pelo próprio WhatsApp antes de qualquer envio. Devolve o motivo ou null.
-function blockedReason(c, { person = false } = {}) {
+function blockedReason(c, { person = false, status = false } = {}) {
   const userId = ownerOf(c.key);
-  if (isProtected(userId, c)) return 'Este WhatsApp está protegido: fica só como administrador dos grupos e não envia mensagens';
+  if (isProtected(userId, c) && !(person && !status && c.me && protectedSends(userId))) return 'Este WhatsApp está protegido: fica só como administrador dos grupos e não envia mensagens';
   if (person && groupsOnly(userId)) return 'O envio para pessoas está desligado: por enquanto só saem mensagens em grupos';
   return null;
 }
@@ -37,13 +39,13 @@ function blockedReason(c, { person = false } = {}) {
 // Ligados e mantidos abertos, inclusive o protegido. O número do atendimento (se ligado) fica de fora.
 const active = (userId) => ['1', ...EXTRAS, 'v'].filter((s) => isOn(userId, s) && (s !== 'v' || checkerSends(userId)) && s !== require('./atendimento').attendanceSlot(userId))
   .map((slot) => ({ slot, label: LABEL[slot], client: client(userId, slot) }));
-// Os que podem enviar (conectados ou não).
-const senders = (userId) => active(userId).filter((n) => !(n.client.me && isProtected(userId, n.client)));
+// Os que podem enviar campanhas (conectados ou não). Nos grupos, o protegido fica sempre de fora (senderFor).
+const senders = (userId) => active(userId).filter((n) => !(n.client.me && isProtected(userId, n.client)) || protectedSends(userId));
 // Só os conectados; o mesmo número lido em dois lugares conta uma vez.
 function ready(userId) {
   const seen = new Set();
   return senders(userId).filter((n) => {
-    if (n.client.state !== 'ready' || isProtected(userId, n.client) || (n.client.me && seen.has(n.client.me))) return false;
+    if (n.client.state !== 'ready' || (isProtected(userId, n.client) && !(n.client.me && protectedSends(userId))) || (n.client.me && seen.has(n.client.me))) return false;
     seen.add(n.client.me);
     return true;
   });
@@ -57,6 +59,10 @@ async function act(userId, slot, acao) {
   if (acao === 'proteger') {
     if (!c.me) throw new Error(`${LABEL[slot]} precisa estar conectado para ser protegido`);
     return db.setSetting(userId, 'wa_protegido', c.me);
+  }
+  if (['protegido_envia', 'protegido_nao_envia'].includes(acao)) {
+    if (!isProtected(userId, c)) throw new Error(`${LABEL[slot]} não está protegido`);
+    return db.setSetting(userId, 'wa_protegido_campanhas', acao === 'protegido_envia' ? '1' : '0');
   }
   if (acao === 'desproteger') return db.setSetting(userId, 'wa_protegido', '');
   if (['trocar', 'remover'].includes(acao) && c.me && isProtected(userId, c)) throw new Error(`${LABEL[slot]} está protegido: use "desproteger" antes de desconectar`);
@@ -74,4 +80,4 @@ async function act(userId, slot, acao) {
   throw new Error('Ação inválida');
 }
 
-module.exports = { EXTRAS, LABEL, SLOTS, key, ownerOf, isOn, checkerSends, client, active, senders, ready, isProtected, groupsOnly, fixedGroups, fixGroups, blockedReason, act };
+module.exports = { EXTRAS, LABEL, SLOTS, key, ownerOf, isOn, checkerSends, client, active, senders, ready, isProtected, protectedSends, groupsOnly, fixedGroups, fixGroups, blockedReason, act };

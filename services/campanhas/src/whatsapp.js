@@ -483,7 +483,7 @@ class WhatsAppClient {
   // Status do WhatsApp: vê quem está na agenda do celular (contatos salvos). Texto sozinho ou uma mídia por vez.
   async postStatus({ text = '', files = [] }) {
     if (this.state !== 'ready') throw precheckError('WhatsApp não está conectado');
-    guard(this, { person: true });
+    guard(this, { person: true, status: true });
     const recipients = db.raw.prepare('SELECT phone FROM wa_book WHERE client = ? AND saved = 1').all(this.key).map((r) => `${r.phone}@s.whatsapp.net`);
     if (!recipients.length) throw precheckError('Ainda não sei quem são os contatos salvos deste WhatsApp (abra a agenda no celular ou espere sincronizar)');
     if (this.me) recipients.push(`${this.me}@s.whatsapp.net`);

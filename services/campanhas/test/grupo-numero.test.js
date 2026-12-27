@@ -110,6 +110,38 @@ test('número protegido não envia: o grupo sai por outro que participa, e pesso
   wa.get = antigo;
 });
 
+test('protegido que ajuda nas campanhas: manda para pessoas com teto por dia, nunca em grupo nem no status', async () => {
+  const engine = require('../src/engine');
+  const ritmo = require('../src/ritmo');
+  const numeros = require('../src/numeros');
+  const antigo = wa.get;
+  const conversas = { [String(user.id)]: ['5542911111111'] };
+  wa.get = (key) => ({
+    key: String(key), me: `55${key}`, state: ['4', 'v'].some((x) => String(numeros.key(user.id, x)) === String(key)) || String(key) === String(user.id) ? 'ready' : 'stopped',
+    async chatsWith(l) { return l.filter((p) => (conversas[key] || []).includes(p)); }, async listGroups() { return [{ id: '7@g.us', name: '7' }]; }, getStatus() { return { state: this.state, me: this.me }; },
+  });
+  const um = `55${user.id}`;
+  const chaves = () => numeros.ready(user.id).map((n) => n.client.me);
+  assert.ok(!chaves().includes(um));
+  await mcp.callTool(user, 'gerenciar_whatsapps', { whatsapp: '1', acao: 'protegido_envia' });
+  assert.ok(chaves().includes(um));
+  engine.state(user.id).memberOf.clear();
+  for (const g of ['7@g.us', '8@g.us']) assert.notEqual((await engine.pickSender(user.id, g))?.client.me, um);
+  const c = Object.assign(new wa.WhatsAppClient(String(user.id)), { state: 'ready', me: um });
+  assert.equal(numeros.blockedReason(c, { person: true }), null);
+  assert.match(numeros.blockedReason(c, { person: false }), /protegido/);
+  await assert.rejects(c.postStatus({ text: 'a' }), /protegido/);
+  assert.equal(ritmo.numberLimit({ warmup: false, dailyLimit: 60 }, { level: 60, mature: true, max: ritmo.PROTECTED_MAX }), 15);
+  // quem já fala com ele vai por ele; com ele cheio, vai por outro em vez de esperar
+  const todos = numeros.ready(user.id).map((n) => ({ ...n, key: n.client.me }));
+  const pessoa = { contact_id: 0, phone: '5542911111111' };
+  assert.equal((await engine.numberFor(user.id, pessoa, todos)).key, um);
+  assert.notEqual((await engine.numberFor(user.id, pessoa, todos.filter((n) => n.key !== um))).key, um);
+  await mcp.callTool(user, 'gerenciar_whatsapps', { whatsapp: '1', acao: 'protegido_nao_envia' });
+  assert.ok(!chaves().includes(um));
+  wa.get = antigo;
+});
+
 test('a trava fica no próprio WhatsApp: nada sai do protegido nem para pessoas', async () => {
   const cliente = (key, me) => {
     const c = new wa.WhatsAppClient(key);

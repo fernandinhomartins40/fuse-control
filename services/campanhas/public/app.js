@@ -163,7 +163,7 @@ function renderProfile(id, s) {
 // ---- WhatsApps de envio (2 a 10) ----
 let numbersHtml = '';
 const HEALTH = { green: '🟢 Saudável', yellow: '🟡 Atenção', red: '🔴 Descansando' };
-const numberInfo = (n) => (n.protected ? 'Protegido: fica só como administrador dos grupos e não envia mensagens.' : [n.state === 'ready' && n.sends ? `${HEALTH[n.color]}. ${n.sentToday} de ${n.limit ?? 0} mensagens de campanha hoje.` : '',
+const numberInfo = (n) => (n.protected && !n.protectedSends ? 'Protegido: fica só como administrador dos grupos e não envia mensagens.' : [n.state === 'ready' && n.sends ? `${HEALTH[n.color]}. ${n.sentToday} de ${n.limit ?? 0} mensagens de campanha hoje.` : '',
   n.color === 'yellow' ? n.why : '',
   n.restUntil ? `Descansando até ${new Date(n.restUntil).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}. Depois volta com metade do limite.` : '',
   n.repeated ? 'Este número já está conectado em outro lugar daqui. Use um celular diferente.' : ''].filter(Boolean).join(' '));

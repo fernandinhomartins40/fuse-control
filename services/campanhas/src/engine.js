@@ -264,7 +264,7 @@ async function groupsCached(userId, st, client) {
 async function senderFor(userId, st, target) {
   const main = wa.get(userId);
   if (!numeros.isProtected(userId, main)) return { slot: '1', client: main };
-  const free = numeros.ready(userId);
+  const free = numeros.ready(userId).filter((n) => !numeros.isProtected(userId, n.client));
   if (!String(target || '').endsWith('@g.us')) return free[0] || null;
   const inside = [];
   for (const n of free) {
@@ -400,6 +400,8 @@ function syncNumbers(userId, cfg) {
       if (first) store.adoptHistory(userId, key);
     }
     nums[key].slot = n.slot;
+    if (numeros.isProtected(userId, n.client)) nums[key].max = ritmo.PROTECTED_MAX;
+    else delete nums[key].max;
   }
   for (const x of Object.values(nums)) if (x.slot && !senders.some((n) => n.slot === x.slot)) x.slot = null;
   if (JSON.stringify(nums) !== before) store.saveConfig(userId, cfg);
@@ -419,13 +421,16 @@ function freeNumbers(userId, cfg, now = new Date()) {
     }).sort((a, b) => a.order - b.order);
 }
 // Quem já fala com um dos WhatsApps continua com ele: se ele não puder agora, a pessoa espera (null).
+// O protegido tem teto baixo: com ele ocupado, ninguém espera, outro número manda.
 async function numberFor(userId, item, free) {
   const pool = numeros.ready(userId).map((n) => ({ ...n, key: keyOf(n) }));
+  const helper = (k) => pool.some((n) => n.key === k && numeros.isProtected(userId, n.client));
+  const others = () => free.find((n) => !helper(n.key)) || free[0];
   const last = store.lastNumberTo(userId, item.contact_id);
-  if (last && pool.some((n) => n.key === last)) return free.find((n) => n.key === last) || null;
+  if (last && pool.some((n) => n.key === last)) return free.find((n) => n.key === last) || (helper(last) ? others() : null);
   const talks = [];
   for (const n of pool) if ((await n.client.chatsWith([item.phone])).length) talks.push(n.key);
-  return talks.length ? free.find((n) => talks.includes(n.key)) || null : free[0];
+  return talks.length ? free.find((n) => talks.includes(n.key)) || (talks.every(helper) ? others() : null) : free[0];
 }
 
 // Quando um número barrado pode voltar: no próximo período do dia seguinte, ou em 3 dias se for a segunda vez.
@@ -693,7 +698,7 @@ function numberList(userId) {
     const key = client.me || slot;
     const until = cfg.nums?.[key]?.until;
     const h = ritmo.health(userId, cfg, key);
-    return { slot, label: numeros.LABEL[slot], enabled: numeros.isOn(userId, slot), sends: slot !== 'v' || numeros.checkerSends(userId), protected: !!client.me && numeros.isProtected(userId, client),
+    return { slot, label: numeros.LABEL[slot], enabled: numeros.isOn(userId, slot), sends: slot !== 'v' || numeros.checkerSends(userId), protected: !!client.me && numeros.isProtected(userId, client), protectedSends: numeros.protectedSends(userId),
       ...client.getStatus(), sentToday: sent[key] || 0, limit: share[key] ?? null, color: h.color, why: h.why, restUntil: until > Date.now() ? until : null };
   });
   // O mesmo celular lido em dois lugares não divide nada: a tela avisa.
@@ -892,4 +897,4 @@ function start() {
 
 // Para quem manda na hora (MCP): o número certo para este destino.
 const pickSender = (userId, target) => senderFor(userId, state(userId), target);
-module.exports = { pickSender, start, tick, diagnose, startSending, progress, dashboard, numberList, sendItemNow, runScheduleNow, runPostNow, skipScheduleToday, slot, windowPlan, nextOpening, gapAfterSend, isOptOut, state, dayKey };
+module.exports = { pickSender, numberFor, start, tick, diagnose, startSending, progress, dashboard, numberList, sendItemNow, runScheduleNow, runPostNow, skipScheduleToday, slot, windowPlan, nextOpening, gapAfterSend, isOptOut, state, dayKey };

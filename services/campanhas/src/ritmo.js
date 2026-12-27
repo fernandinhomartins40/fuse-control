@@ -35,8 +35,10 @@ const lastStrikeDay = (cfg) => { const t = Math.max(0, ...(cfg.strikes || [])); 
 const NEW_CHIP = 5;
 const inUse = (cfg) => Object.entries(cfg.nums || {}).filter(([, n]) => n.slot);
 const recentStrikes = (list) => (list || []).filter((t) => Date.now() - t < STRIKE_DAYS * 86400000);
+// O protegido que ajuda nas campanhas (n.max) nunca passa do seu teto por dia.
+const PROTECTED_MAX = 15;
 const numberLimit = (cfg, n, ahead = 0) =>
-  (!cfg.warmup && n.mature ? cfg.dailyLimit : Math.min(cfg.dailyLimit, n.level + ahead * cfg.warmupStep));
+  Math.min(n.max || Infinity, !cfg.warmup && n.mature ? cfg.dailyLimit : Math.min(cfg.dailyLimit, n.level + ahead * cfg.warmupStep));
 // Parte de cada WhatsApp no dia: { telefone: mensagens }.
 function shares(cfg, day) {
   const nums = inUse(cfg);
@@ -228,4 +230,4 @@ function configure(userId, a = {}) {
   return { ...overview(userId), ajustes_de_seguranca: ajustes.length ? ajustes : undefined };
 }
 
-module.exports = { NEW_CHIP, inUse, recentStrikes, numberLimit, shares, health, configure, limitFor, applyPlan, campaignOrder, overview, sendingDays, dayKey, MAX_DAY };
+module.exports = { NEW_CHIP, PROTECTED_MAX, inUse, recentStrikes, numberLimit, shares, health, configure, limitFor, applyPlan, campaignOrder, overview, sendingDays, dayKey, MAX_DAY };

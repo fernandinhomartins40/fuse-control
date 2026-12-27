@@ -1,0 +1,14 @@
+[Unit]
+Description=Fuse Control - backup do painel e do Campanhas
+After=docker.service network-online.target
+StartLimitIntervalSec=3h
+StartLimitBurst=4
+
+[Service]
+Type=oneshot
+ExecStart=/opt/fuse-agent/fuse-backup.sh
+Nice=10
+IOSchedulingClass=idle
+Restart=on-failure
+RestartSec=20min
+TimeoutStartSec=2h

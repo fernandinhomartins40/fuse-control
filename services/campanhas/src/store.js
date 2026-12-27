@@ -178,6 +178,7 @@ function saveConfig(userId, cfg) {
 // ---- Eventos (o que o motor fez e por quê) ----
 function event(userId, level, message) {
   q('INSERT INTO events (user_id, level, message) VALUES (?, ?, ?)').run(userId, level, message);
+  require('./avisos').doEvento(level, message);
   q('DELETE FROM events WHERE user_id = ? AND id <= (SELECT id FROM events WHERE user_id = ? ORDER BY id DESC LIMIT 1 OFFSET 300)').run(userId, userId);
 }
 const events = (userId, limit = 40) => q('SELECT * FROM events WHERE user_id = ? ORDER BY id DESC LIMIT ?').all(userId, limit);

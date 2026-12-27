@@ -16,6 +16,9 @@ const finance = require('./finance');
 const { overviewPage } = require('./dashboard');
 
 require('./secrets').load(db);
+const avisos = require('./avisos');
+avisos.preparar(db);
+views.avisosNovos = () => avisos.naoVistos(db);
 
 const PORT = Number(process.env.PORT || 3000);
 const AGENT_TOKEN = process.env.AGENT_TOKEN || '';
@@ -35,7 +38,7 @@ app.use((req, res, next) => {
     'X-Frame-Options': 'DENY',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'same-origin',
-    'Content-Security-Policy': "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; form-action 'self'; frame-ancestors 'none'",
+    'Content-Security-Policy': "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; manifest-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'",
   });
   next();
 });
@@ -160,6 +163,7 @@ function loadState() {
     isCatalogued: (name, vps) => monitor.isCatalogued(name, vps, apps),
     domains: domains.all(db, apps),
     ai: ai.problems(db),
+    backup: avisos.ultimoBackup(db),
     openAlerts: db.prepare("SELECT * FROM alerts WHERE closed_at IS NULL ORDER BY level = 'critical' DESC, opened_at").all(),
     closedAlerts: db.prepare('SELECT * FROM alerts WHERE closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT 200').all(),
   };
@@ -178,6 +182,7 @@ const confirmCode = (req, code) => {
 const sessionId = (req) => auth.sha256(parseCookies(req).fc_session || '');
 const ctx = { confirmCode, sessionId, db, apps, auth, monitor, views, requireLogin, loggedIn, form, loadState, owner: OWNER, audit: require('./audit')(db) };
 // ÁREAS (uma linha por área):
+require('./routes/avisos')(app, ctx);
 require('./routes/conector')(app, ctx);
 require('./routes/financeiro')(app, ctx);
 require('./routes/esteira')(app, ctx);
@@ -224,6 +229,7 @@ app.get('/icones/:id', requireLogin, (req, res) => {
 function evaluate() {
   const s = loadState();
   monitor.syncAlerts(db, monitor.computeProblems(s), s.now);
+  avisos.dosAlertas(db, s.now);
 }
 const every = (ms, fn) => {
   const run = () => Promise.resolve().then(fn).catch((e) => console.error('ciclo falhou:', e.message));

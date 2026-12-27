@@ -37,7 +37,7 @@ ${poll ? `<meta http-equiv="refresh" content="${poll}">` : ''}${refresh ? `<scri
 // Menu do painel: poucas áreas (trilho lateral, ou barra embaixo no celular) e as páginas de cada uma no topo.
 // Uma página nova entra em `pages` da sua área: [endereço, nome]. Com 'mais' no fim, só aparece no "Mais" do celular, fora da faixa de páginas.
 const AREAS = [
-  { id: 'inicio', label: 'Início', icon: 'house', pages: [['/', 'Início']] },
+  { id: 'inicio', label: 'Início', icon: 'house', pages: [['/', 'Início'], ['/avisos', 'Avisos', 'mais']] },
   { id: 'negocio', label: 'Negócio', icon: 'chart-no-axes-column', pages: [['/usuarios', 'Usuários'], ['/metricas', 'Métricas'], ['/financeiro', 'Financeiro']] },
   { id: 'campanhas', label: 'Campanhas', icon: 'megaphone', pages: [['/campanhas/', 'Campanhas']] },
   { id: 'fusai', label: 'Fusai', icon: 'bot', pages: [['/fusai', 'IAs e créditos'], ['/fusai/modelos', 'Modelos e preços'], ['/fusai/clientes', 'Clientes'], ['/fusai/pagamentos', 'Pagamentos'], ['/fusai/uso', 'Uso'], ['/fusai/ajustes', 'Pacotes e ajustes'], ['/startups/fusai', 'Usuários e sistema']] },
@@ -54,7 +54,7 @@ const BRAND = '<img src="/static/emblema.webp" alt="" width="26" height="32">Fus
 function header(active = '/', group = 'startups', inside = null) {
   const base = prefix(group);
   // Auditoria é uma tela só, com filtro de grupo; o assistente enxerga os dois painéis.
-  const link = (href) => (['/campanhas/', '/assistente', '/remoto', '/vscode', '/projetos'].includes(href) ? href : href === '/auditoria' ? `/auditoria?grupo=${group}` : href === '/' ? base || '/' : base + href);
+  const link = (href) => (['/campanhas/', '/assistente', '/remoto', '/vscode', '/projetos', '/avisos'].includes(href) ? href : href === '/auditoria' ? `/auditoria?grupo=${group}` : href === '/' ? base || '/' : base + href);
   const visible = ([href]) => group === 'startups' || !STARTUPS_ONLY.some((p) => href.startsWith(p));
   const areas = AREAS.map((a) => ({ ...a, pages: a.pages.filter(visible) })).filter((a) => a.pages.length);
   const here = areas.find((a) => a.pages.some(([href]) => href === active)) || areas[0];
@@ -63,6 +63,8 @@ function header(active = '/', group = 'startups', inside = null) {
   const sub = inside ? `<nav class="subnav ${here.id}" aria-label="${esc(inside.label)}">${inside.pages.map(([href, label]) => `<a href="${href}"${href === inside.active ? ' aria-current="page"' : ''}>${esc(label)}</a>`).join('')}</nav>` : top.length > 1 ? `<nav class="subnav ${here.id}" aria-label="${here.label}">${top.map(([href, label]) => `<a href="${link(href)}"${href === active ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>` : '';
   const panel = (g, href, label) => `<a href="${href}"${g === group ? ' aria-current="true"' : ''}>${label}</a>`;
   const out = `<form class="out" method="post" action="/logout"><button title="Sair">${icon('log-out')}<span>Sair</span></button></form>`;
+  const novos = module.exports.avisosNovos();
+  const sino = `<a class="sino" href="/avisos" aria-label="${novos ? `Avisos: ${plural(novos, 'novo', 'novos')}` : 'Avisos'}">${icon('bell')}${novos ? `<b>${novos > 99 ? '99+' : novos}</b>` : ''}</a>`;
   // Celular: barra de app com 5 itens (Fuseco no meio, em destaque) e "Mais" com todas as áreas.
   const tab = (href, ico, label, on, cls = '') => `<a class="tab ${cls}" href="${href}"${on ? ' aria-current="page"' : ''}><i>${icon(ico)}</i><span>${label}</span></a>`;
   const inTabs = ['inicio', 'campanhas', 'assistente', 'projetos'].includes(here.id);
@@ -72,8 +74,8 @@ function header(active = '/', group = 'startups', inside = null) {
 ${areas.filter((x) => !['inicio', 'assistente'].includes(x.id)).map((x) => `<section class="sheet-area ${x.id}"><h2><a href="${link(x.pages[0][0])}"${x === here ? ' aria-current="true"' : ''}><i>${icon(x.icon)}</i>${x.label}${icon('chevron-right')}</a></h2><div>${x.pages.map(([href, label]) => `<a href="${link(href)}"${href === active ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</div></section>`).join('')}
 <form method="post" action="/logout"><button class="ghost">${icon('log-out')}Sair</button></form></div></details>`;
   const tabbar = `<nav class="tabbar" aria-label="Menu">${tab(base || '/', 'house', 'Início', here.id === 'inicio')}${tab('/campanhas/', 'megaphone', 'Campanhas', here.id === 'campanhas')}${tab('/assistente', 'sparkles', 'Fuseco', here.id === 'assistente', 'star')}${tab('/projetos', 'folder-git-2', 'Projetos', here.id === 'projetos')}${more}</nav>`;
-  return `<header class="shell"><div class="rail"><a class="mark" href="${base || '/'}" aria-label="Fuse Control"><img src="/static/emblema.webp" alt="" width="30" height="37"></a><nav aria-label="Áreas">${rail}</nav>${out}</div>
-<div class="topbar"><div class="toprow"><a class="brand" href="${base || '/'}">${BRAND}</a><nav class="switch" aria-label="Painel">${panel('startups', '/', 'Startups')}${panel('clientes', '/clientes', 'Clientes')}</nav>${out}</div>${sub}</div>${tabbar}</header>`;
+  return `<header class="shell"><div class="rail"><a class="mark" href="${base || '/'}" aria-label="Fuse Control"><img src="/static/emblema.webp" alt="" width="30" height="37"></a>${sino}<nav aria-label="Áreas">${rail}</nav>${out}</div>
+<div class="topbar"><div class="toprow"><a class="brand" href="${base || '/'}">${BRAND}</a><nav class="switch" aria-label="Painel">${panel('startups', '/', 'Startups')}${panel('clientes', '/clientes', 'Clientes')}</nav>${sino}${out}</div>${sub}</div>${tabbar}</header>`;
 }
 
 // Ícone do app: o favicon do site, ou a inicial numa cor fixa dentro da faixa azul–violeta–rosa da marca.
@@ -201,4 +203,5 @@ ${ctrRows ? `<section><div class="sec-head"><h2>Serviços no servidor ${app.vps}
 </main>`, { refresh: true });
 }
 
-module.exports = { CSS_HREF, asset, loginPage, setupPage, pendingSetupPage, appHealth, alertItem, serverBlock, appPage, page, header, icon, appLogo, plural, esc, ago, fmtDate, gb };
+// avisosNovos: o servidor troca pela contagem do banco.
+module.exports = { avisosNovos: () => 0, CSS_HREF, asset, loginPage, setupPage, pendingSetupPage, appHealth, alertItem, serverBlock, appPage, page, header, icon, appLogo, plural, esc, ago, fmtDate, gb };

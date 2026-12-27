@@ -20,9 +20,13 @@ function registrable(host) {
 
 // Função pura: estado atual -> lista de problemas. Cada problema tem uma chave estável,
 // usada para abrir e fechar o alerta correspondente.
-function computeProblems({ reports, checks, deploys, registrations = {}, apps, vpsList, now, domains = [], ai = [] }) {
+function computeProblems({ reports, checks, deploys, registrations = {}, apps, vpsList, now, domains = [], ai = [], backup }) {
   const out = [...ai]; // os créditos das IAs já vêm avaliados (src/ai.js)
   const add = (key, level, msg) => out.push({ key, level, msg });
+
+  // Backup diário: `backup` é o último que deu certo (null = nenhum ainda; undefined = quem chama não acompanha).
+  if (backup === null) add('backup:B', 'warning', 'Backup: o primeiro ainda não terminou');
+  else if (backup && now - backup.at > 30 * 60 * MIN) add('backup:B', 'critical', `Backup atrasado: o último foi há ${Math.round((now - backup.at) / (60 * MIN))} horas`);
 
   for (const vps of vpsList) {
     const r = reports[vps];

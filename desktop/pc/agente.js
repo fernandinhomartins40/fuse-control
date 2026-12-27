@@ -17,6 +17,7 @@ process.on('unhandledRejection', (e) => log(`erro: ${e?.stack || e}`));
 const claude = require('./claude');
 const codex = require('./codex');
 const pc = require('./pc');
+const avisos = require('./avisos');
 const IA = (n) => { const m = { claude, codex }[n]; if (!m) throw new Error('IA desconhecida.'); return m; };
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -30,6 +31,7 @@ const METODOS = {
   conversas: ({ projeto, ia }) => IA(ia).listar(pc.pasta(projeto)),
   // Espera até 15 s por novidade: a resposta aparece no celular enquanto é escrita.
   async conversa({ ia, id, versao, limite }) {
+    avisos.olhando(id);
     const m = IA(ia), ate = Date.now() + 15_000;
     while (versao && await m.versao(id) === versao) { if (Date.now() > ate) return { igual: true }; await dormir(300); }
     return m.ler(id, Math.min(Math.max(Number(limite) || 60, 20), 1000));
@@ -60,6 +62,8 @@ async function ligar() {
       await dormir(500 * (i + 1));
     }
   };
+  avisos.vigiar((a) => fetch(`${PAINEL}/api/pc/aviso`, { method: 'POST', headers: { ...cab, 'Content-Type': 'application/json' }, body: JSON.stringify(a), signal: AbortSignal.timeout(15_000) }),
+    () => [...codex.conversas].map(([id, c]) => ({ id, pasta: c.pasta || '', estado: c.pedidos.size ? 'esperando' : c.trabalhando ? 'trabalhando' : 'parada' })));
   let falhas = 0;
   log('ligado');
   for (;;) {

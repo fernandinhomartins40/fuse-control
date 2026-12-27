@@ -1,0 +1,32 @@
+const { test, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'campanhas-avisos-'));
+const avisos = require('../src/avisos');
+const db = require('../src/db');
+after(() => { db.raw.close(); fs.rmSync(process.env.DATA_DIR, { recursive: true, force: true }); });
+
+test('só o que pede atenção vira aviso: erro, cliente e mensagem de pessoa; grupo, meu envio e tentativa não', async () => {
+  const saiu = [];
+  avisos._trocar(async (a) => { saiu.push(a); });
+  avisos.doEvento('error', 'Post "A" não saiu: falhou 3');
+  avisos.doEvento('warn', 'Post falhou (x). Tento de novo em 2 minutos.');
+  avisos.doEvento('info', 'Novo dia');
+  avisos.doEvento('warn', 'Atendimento: Ana precisa de você: reembolso.');
+  avisos.doEvento('ok', 'Atendimento: novo lead Bia (Rebanha).');
+  const m = { chat: '5511999990000@s.whatsapp.net', from_me: false, name: 'Ana', body: 'Quanto custa?', ts: Date.now() / 1000, type: 'chat' };
+  avisos.daMensagem('1', m);
+  avisos.daMensagem('1', { ...m, from_me: true });
+  avisos.daMensagem('1', { ...m, chat: '123@g.us' });
+  avisos.daMensagem('1', { ...m, ts: 1 });
+  avisos.daVenda({ origem: 'rapidinho', valor: 59.9 });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(saiu.map((a) => a.titulo), ['Algo não saiu', 'Cliente precisa de você', 'Novo interessado', 'Ana escreveu', 'Venda nova']);
+  db.raw.pragma('foreign_keys = OFF');
+  db.setSetting(1, 'wa_protegido', '5511888880000');
+  avisos.daMensagem('1', m);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(saiu.length, 5);
+});

@@ -160,6 +160,7 @@ async function registrarEvento(userId, e = {}) {
   const ins = sql.prepare('INSERT OR IGNORE INTO vendas_eventos (user_id, origem, evento, event_id, cliente, valor, moeda, campanha) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .run(userId, origem, evento, eventId, cliente, valor, valor == null ? null : String(e.moeda || 'BRL'), campanha);
   if (!ins.changes) return { ok: true, repetido: true };
+  if (evento === 'compra') require('./avisos').daVenda({ origem, valor });
 
   const pixel_id = pixelDe(userId, origem);
   if (!pixel_id) {

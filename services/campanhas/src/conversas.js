@@ -45,7 +45,7 @@ const valid = (m) => /@(s\.whatsapp\.net|g\.us)$/.test(String(m?.chat || ''));
 // Do motor: uma mensagem ao vivo.
 function onMessage(client, m) {
   if (!valid(m)) return;
-  insert.run(row(client, m));
+  if (insert.run(row(client, m)).changes) { try { require('./avisos').daMensagem(client, m); } catch (err) { console.error('[avisos]', err.message); } }
   if (m.from_me && !String(m.chat).endsWith('@g.us')) return;
   // Nome da pessoa (conversa individual) vem de quem escreveu.
   if (!String(m.chat).endsWith('@g.us') && m.name) nameChat.run(String(client), m.chat, m.name);

@@ -171,16 +171,19 @@ class WhatsAppClient {
         if (this.state === 'ready') this.state = 'loading';
         return;
       case 'saiu': // desconectado pelo celular: apaga a sessão e espera um novo QR Code
+        if (!this.resetting) safe(() => require('./avisos').doWhatsapp(this.key, 'O celular desconectou este aparelho. Abra e leia o QR Code de novo.'));
         if (!this.resetting) this.disconnect({ unlink: false }).catch((err) => console.error(`[wa ${this.key}]`, err.message));
         return;
       case 'qr_fim':
         return void this.stop();
       case 'ban':
         this.lastError = 'O WhatsApp suspendeu este número por um tempo';
+        safe(() => require('./avisos').doWhatsapp(this.key, this.lastError));
         module.exports.onBan?.(this.key);
         return void this.stop();
       case 'erro':
         this.lastError = m.msg;
+        safe(() => require('./avisos').doWhatsapp(this.key, `A conexão caiu: ${hideNumbers(m.msg)}`));
         return void this.stop();
       case 'book':
         return db.raw.transaction(() => {

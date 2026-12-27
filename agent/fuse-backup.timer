@@ -1,0 +1,9 @@
+[Unit]
+Description=Fuse Control - backup todo dia às 3h30 (Brasília)
+
+[Timer]
+OnCalendar=*-*-* 06:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

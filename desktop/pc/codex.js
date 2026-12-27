@@ -152,7 +152,7 @@ async function enviar({ id, caminho, texto, imagens = [], modo = 'auto', assumir
   }
   if (!id) id = (await s.pedir('thread/start', { cwd: caminho, ...pol })).thread.id;
   c = vivo(id);
-  Object.assign(c, { carregada: true, modo, erro: '', trabalhando: true, ver: c.ver + 1 });
+  Object.assign(c, { carregada: true, pasta: caminho || c.pasta || '', modo, erro: '', trabalhando: true, ver: c.ver + 1 });
   try {
     const sandboxPolicy = pol.sandbox === 'read-only' ? { type: 'readOnly', networkAccess: false } : undefined;
     const r = await s.pedir('turn/start', { threadId: id, input, approvalPolicy: pol.approvalPolicy, ...(sandboxPolicy && { sandboxPolicy }) });

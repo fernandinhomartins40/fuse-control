@@ -215,6 +215,7 @@ jobs:
           set -euo pipefail
           rsync -rlptz --delete --no-owner --no-group --exclude='images.env*' --exclude='app.env' --exclude='campanhas.env' --exclude='fuseco.env' -e ssh deploy/ vps-b:/root/fuse-control/deploy/
           for h in vps-a vps-b; do rsync -rlptz --delete --no-owner --no-group -e ssh agent/ "$h:/root/fuse-control/agent/"; done
+          scp -q .github/vps_known_hosts vps-b:/root/fuse-control/agent/known_hosts
 
       - name: Deploy do painel na VPS B
         env:
@@ -238,6 +239,13 @@ jobs:
           FUSE_CONTROL_IMAGE='${FUSE_CONTROL_IMAGE}' CAMPANHAS_IMAGE='${CAMPANHAS_IMAGE}' CAMPANHAS_SSO_SECRET='${CAMPANHAS_SSO_SECRET}' AGENT_TOKEN='${AGENT_TOKEN}' SETUP_TOKEN='${SETUP_TOKEN}' GH_TOKEN='${GH_TOKEN}' EXTRA_ENV_B64='${EXTRA_ENV_B64}' /root/fuse-control/deploy/deploy.sh
           /root/fuse-control/deploy/setup-host.sh
           EOF
+
+      # Backup: a VPS B cria a própria chave e a VPS A só a aceita para gravar na pasta de backups.
+      - name: Caminho do backup (VPS B -> VPS A)
+        run: |
+          set -euo pipefail
+          PUB=$(ssh vps-b '[ -f /root/.ssh/fuse_backup ] || ssh-keygen -q -t ed25519 -N "" -C fuse-backup -f /root/.ssh/fuse_backup; cat /root/.ssh/fuse_backup.pub')
+          ssh vps-a "chmod +x /root/fuse-control/agent/*.sh && CHAVE_PUBLICA='$PUB' /root/fuse-control/agent/receber-backup.sh"
 
       - name: Agente nas VPS A e B
         env:

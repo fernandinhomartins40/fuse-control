@@ -19,6 +19,10 @@ $login = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $sempre = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
 Stop-ScheduledTask -TaskName $nome -ErrorAction SilentlyContinue
+# Parar a tarefa fecha só o conhost: o programa antigo precisa sair para o novo entrar.
+$antigo = Join-Path $destino 'agente.js'
+Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($antigo) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Start-Sleep 2
 Register-ScheduledTask -TaskName $nome -Action $action -Trigger $login, $sempre -Settings $settings -Description 'Liga este computador à tela VS Code do painel Fuse Control' -Force | Out-Null
 Start-ScheduledTask -TaskName $nome
 Write-Host 'Pronto! Abra https://painel.fuseagencia.com.br/vscode no celular.' -ForegroundColor Green

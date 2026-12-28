@@ -120,3 +120,7 @@ test('comissão de 35% sobre a venda de quem se cadastrou pelo link', async () =
   r = trafego.parceiros(uid);
   assert.equal(r.comissao_liberada, 68.95);
 });
+
+test('perfil_instagram chega na função certa', async () => {
+  await assert.rejects(mcp.callTool(user, 'perfil_instagram', { perfil: 'folhadirigida' }), /conta|Instagram/i);
+});

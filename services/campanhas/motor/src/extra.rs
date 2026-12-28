@@ -166,6 +166,11 @@ pub async fn run(client: &Client, acks: &Acks, op: &str, req: &Value) -> Option<
                     let link = client.groups().get_invite_link(chat()?, req["reset"].as_bool().unwrap_or(false)).await.map_err(text_err)?;
                     Ok(json!({"link": link}))
                 }
+                // Entra pelo código do convite; pending = o grupo pede aprovação de um administrador.
+                "group_join" => {
+                    let r = client.groups().join_with_invite_code(s(req, "code")).await.map_err(text_err)?;
+                    Ok(json!({"id": r.group_jid().to_string(), "pending": matches!(r, whatsapp_rust::JoinGroupResult::PendingApproval(_))}))
+                }
                 "group_requests" => {
                     let list = client.groups().get_membership_requests(chat()?).await.map_err(text_err)?;
                     let mut out = Vec::new();

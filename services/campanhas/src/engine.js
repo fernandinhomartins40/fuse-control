@@ -890,6 +890,7 @@ function skipScheduleToday(userId, scheduleId) {
 }
 
 function start() {
+  require('./entradas').start();
   setInterval(() => {
     for (const { id } of db.raw.prepare('SELECT id FROM users').all()) tick(id);
   }, TICK_MS);

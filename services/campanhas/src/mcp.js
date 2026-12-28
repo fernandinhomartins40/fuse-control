@@ -134,6 +134,7 @@ const TOOLS = [
   { name: 'criar_grupo', description: 'Cria um grupo do WhatsApp com o número escolhido como admin (padrão 1). Para o painel cuidar do grupo depois, inclua o número do WhatsApp 1 nos participantes e promova com membros_grupo.', inputSchema: obj({ whatsapp: { type: 'string', enum: SLOTS }, nome: str(), telefones: arr(str(), 'Participantes (com DDD)'), descricao: str() }, ['nome']) },
   { name: 'configurar_grupo', description: 'Muda nome, descrição ou foto e abre/fecha o grupo agora (o número precisa ser admin). Para fazer num horário, agende um envio com acao_grupo.', inputSchema: obj({ grupo: str(), nome: str(), descricao: str(), foto: str('Imagem da biblioteca'), fechar: bool('true = só admins enviam'), travar: bool('true = só admins mudam os dados'), mensagens_temporarias: { type: 'string', enum: ['off', '24h', '7d', '90d'] } }, ['grupo']) },
   { name: 'convite_grupo', description: 'Link de convite do grupo (novo_link=true cancela o antigo e cria outro).', inputSchema: obj({ grupo: str(), novo_link: bool() }, ['grupo']) },
+  { name: 'entrar_grupos', description: 'Fila para entrar em grupos pelo link de convite, bem devagar para não bloquear o número: 3 no primeiro dia, sobe 1 por dia até 6, das 9h às 20h, com 60 a 110 minutos entre eles. Só entra, não manda mensagem. O número protegido é recusado. Para sozinha se o WhatsApp der um erro estranho. Sem parâmetros, mostra a situação.', inputSchema: obj({ whatsapp: { type: 'string', enum: SLOTS }, grupos: { type: 'array', items: obj({ link: str('https://chat.whatsapp.com/...'), nome: str(), cidade: str() }, ['link']) }, acao: { type: 'string', enum: ['pausar', 'retomar', 'limpar'], description: 'limpar = tira os que ainda não entraram' } }) },
   { name: 'pedidos_grupo', description: 'Quem pediu para entrar no grupo (quando a aprovação de entrada está ligada).', inputSchema: obj({ grupo: str() }, ['grupo']) },
   { name: 'membros_grupo', description: 'Adiciona, remove, promove a admin, rebaixa, aprova ou recusa pedidos de entrada. Vai de 5 em 5 com pausa (adicionar muita gente de uma vez bloqueia o número). whatsapp = qual número faz (padrão 1; precisa ser admin; nos outros, passe o id ...@g.us).', inputSchema: obj({ whatsapp: { type: 'string', enum: SLOTS }, grupo: str(), acao: { type: 'string', enum: ['adicionar', 'remover', 'promover', 'rebaixar', 'aprovar', 'recusar'] }, telefones: arr(str()) }, ['grupo', 'acao', 'telefones']) },
   { name: 'foto_perfil_pagina', description: 'Troca a foto de perfil de uma Página do Facebook por uma foto da biblioteca (suba antes com subir_midia_*). Quadrada, mínimo 320x320.', inputSchema: obj({ pagina: str('Nome da Página (listar_redes)'), midia: str('Nome na biblioteca ou "#id"') }, ['pagina', 'midia']) },
@@ -621,6 +622,12 @@ async function callTool(user, name, a = {}) {
     case 'convite_grupo': {
       const g = await targetOf(uid, { grupo: a.grupo });
       return { grupo: g.targetName, link: (await waClient(uid).action('group_invite', { chat: g.target, reset: !!a.novo_link })).link };
+    }
+    case 'entrar_grupos': {
+      const entradas = require('./entradas');
+      const novos = a.grupos?.length ? entradas.adicionar(uid, a.whatsapp, a.grupos) : undefined;
+      if (a.acao) entradas.mudar(uid, a.acao);
+      return { novos, ...entradas.resumo(uid) };
     }
     case 'pedidos_grupo': {
       const g = await targetOf(uid, { grupo: a.grupo });

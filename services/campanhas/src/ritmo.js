@@ -129,7 +129,7 @@ function applyPlan(cfg, { limites, comecar_em: start, por_data: byDate, depois, 
 // ---- Distribuição entre campanhas ----
 // Ordem em que as campanhas ativas pedem a próxima mensagem: a que recebeu menos hoje em relação ao peso vai primeiro.
 function campaignOrder(userId, cfg, today = dayKey(new Date())) {
-  const list = db.raw.prepare(`SELECT k.id, k.name, k.weight, k.max_per_day,
+  const list = db.raw.prepare(`SELECT k.id, k.name, k.weight, k.max_per_day, k.ia_product, k.numero,
       (SELECT COUNT(*) FROM send_log l WHERE l.campaign_id = k.id AND l.kind = 'campaign' AND l.status = 'sent' AND date(l.created_at) = ?) AS hoje
     FROM campaigns k WHERE k.user_id = ? AND k.status = 'active'
       AND EXISTS (SELECT 1 FROM campaign_items i WHERE i.campaign_id = k.id AND i.status = 'pending' AND ${store.DUE})`).all(today, userId);

@@ -6,7 +6,7 @@ const db = require('./db');
 const social = require('./social');
 const media = require('./media');
 const store = require('./store');
-const { renderText } = require('./template');
+const { renderText, missingVar, VAR_NAME } = require('./template');
 
 const sql = db.raw;
 const VELOMAIL = process.env.VELOMAIL_API || 'https://www.velomail.com.br/api';
@@ -67,6 +67,10 @@ sql.exec(`
   );
 `);
 
+for (const [t, col] of [['outreach_campaigns', 'start_at'], ['outreach_campaigns', 'hours'], ['outreach_items', 'vars']]) {
+  if (!sql.prepare(`PRAGMA table_info(${t})`).all().some((c) => c.name === col)) sql.exec(`ALTER TABLE ${t} ADD COLUMN ${col} TEXT`);
+}
+
 const nowStamp = () => db.raw.prepare("SELECT datetime('now', 'localtime') AS t").get().t;
 const EMAIL_RE = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[a-z]{2,}$/i;
 const cleanTags = (tags) => [...new Set([].concat(tags || []).flatMap((t) => String(t).split(',')).map((t) => t.trim().toLowerCase()).filter(Boolean))];
@@ -118,23 +122,23 @@ async function velomail(userId, path, body) {
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isHtml = (s) => /<\/?[a-z][\s\S]*>/i.test(s);
 // Monta o e-mail: corpo (HTML ou texto), rodapé com o descadastro (obrigatório em e-mail de publicidade).
-function buildEmail(userId, c, person, baseUrl) {
+function buildEmail(userId, c, person, baseUrl, vars = null) {
   const s = emailSettings(userId);
-  const body = renderText(c.body, person.name);
-  const subject = renderText(c.subject, person.name);
+  const body = renderText(c.body, person.name, new Date(), vars);
+  const subject = renderText(c.subject, person.name, new Date(), vars);
   const unsub = `${baseUrl}/u/${person.token}`;
   const footerText = `${s.footer ? s.footer + '\n' : ''}Não quer mais receber? Descadastre-se: ${unsub}`;
   const htmlBody = isHtml(body) ? body : `<div style="font:16px/1.6 Arial,sans-serif;color:#1c1f3d;white-space:pre-line">${esc(body)}</div>`;
   const html = `${htmlBody}<hr style="border:0;border-top:1px solid #ddd;margin:28px 0 12px"><p style="font:12px/1.5 Arial,sans-serif;color:#777">${s.footer ? esc(s.footer).replace(/\n/g, '<br>') + '<br>' : ''}Não quer mais receber estes e-mails? <a href="${unsub}" style="color:#777">Descadastre-se</a>.</p>`;
   const text = `${isHtml(body) ? body.replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, ' ').replace(/[ \t]+/g, ' ').trim() : body}\n\n--\n${footerText}`;
-  const from = s.from_email ? (s.from_name ? `${s.from_name} <${s.from_email}>` : s.from_email) : undefined;
-  return { from, to: person.address, subject, html, text, reply_to: s.reply_to || undefined, tags: ['zapfuse', `campanha-${c.id}`], tracking_enabled: true };
+  // O Velomail recusa "Nome <email>" em from: o nome vai separado.
+  return { from: s.from_email || undefined, from_name: s.from_name || undefined, to: person.address, subject, html, text, reply_to: s.reply_to || undefined, tags: ['zapfuse', `campanha-${c.id}`], tracking_enabled: true };
 }
-async function sendTestEmail(userId, to, baseUrl, campaignId) {
+async function sendTestEmail(userId, to, baseUrl, campaignId, vars = null) {
   if (!EMAIL_RE.test(String(to || ''))) throw new Error('E-mail de teste inválido');
   const c = campaignId ? getCampaign(userId, campaignId) : { id: 0, subject: 'Teste do ZapFuse', body: 'Olá, {nome}! Este é um e-mail de teste enviado pelo ZapFuse através do Velomail.' };
   if (!c) throw new Error('Campanha não encontrada');
-  const mail = buildEmail(userId, c, { name: 'Teste', address: String(to), token: 'teste' }, baseUrl);
+  const mail = buildEmail(userId, c, { name: 'Teste', address: String(to), token: 'teste' }, baseUrl, vars);
   mail.subject = '[Teste] ' + mail.subject;
   const r = await velomail(userId, '/emails/send', mail);
   return { ok: true, message_id: r.message_id };
@@ -251,6 +255,29 @@ function updateCampaign(userId, id, f) {
     f.perDay !== undefined ? Math.min(Math.max(Number(f.perDay) || 300, 1), 10000) : c.per_day, f.account !== undefined ? resolveAccount(userId, c.channel, f.account) : c.account, c.id);
   return campaignOut(userId, getCampaign(userId, id));
 }
+// Começo marcado ("AAAA-MM-DD HH:MM") e horário comercial ("09:00-18:00", seg a sex). undefined deixa como está; null tira.
+function setSchedule(userId, id, { startAt, hours }) {
+  if (!getCampaign(userId, id)) throw new Error('Campanha não encontrada');
+  if (startAt && !/^\d{4}-\d{2}-\d{2} ([01]\d|2[0-3]):[0-5]\d$/.test(startAt)) throw new Error('comecar_em no formato AAAA-MM-DD HH:MM');
+  if (hours && !/^\d{2}:\d{2}-\d{2}:\d{2}$/.test(hours)) throw new Error('horario no formato "09:00-18:00"');
+  if (startAt !== undefined) sql.prepare('UPDATE outreach_campaigns SET start_at = ? WHERE id = ?').run(startAt || null, Number(id));
+  if (hours !== undefined) sql.prepare('UPDATE outreach_campaigns SET hours = ? WHERE id = ?').run(hours || null, Number(id));
+  return campaignOut(userId, getCampaign(userId, id));
+}
+const waiting = (c) => (c.start_at && c.start_at > nowStamp().slice(0, 16)) || (c.hours && !require('./atendimento').inHours(c.hours));
+// Pessoas uma a uma, na ordem dada, com variáveis próprias: [{ email, nome, variaveis: { portal: 'X' } }].
+function addPeople(userId, id, pessoas) {
+  const c = getCampaign(userId, id);
+  if (c?.channel !== 'email') throw new Error('pessoas: só em campanha de e-mail');
+  for (const p of pessoas) for (const k of Object.keys(p.variaveis || {})) if (!VAR_NAME.test(k)) throw new Error(`Variável inválida: ${k}`);
+  const r = addEmails(userId, { contatos: pessoas });
+  let n = 0;
+  for (const p of pessoas) {
+    const x = sql.prepare("SELECT id FROM outreach_people WHERE user_id = ? AND channel = 'email' AND address = ? AND opted_out = 0").get(userId, String(p.email || '').trim().toLowerCase());
+    if (x) n += sql.prepare('INSERT OR IGNORE INTO outreach_items (campaign_id, person_id, vars) VALUES (?, ?, ?)').run(c.id, x.id, p.variaveis ? JSON.stringify(p.variaveis) : null).changes;
+  }
+  return { adicionados: n, invalidos: r.invalidos };
+}
 // Põe pessoas na fila: por etiquetas, todas do canal (e da conta, no Direct/Messenger) ou por ids. Quem saiu não entra.
 function addAudience(userId, id, { tags, all, ids }) {
   const c = getCampaign(userId, id);
@@ -288,7 +315,7 @@ function campaignOut(userId, c) {
   const acc = c.account && sql.prepare('SELECT name, username FROM social_accounts WHERE user_id = ? AND ext_id = ?').get(userId, c.account);
   const m = c.media_id && media.get(userId, c.media_id);
   return { id: c.id, canal: c.channel, canal_nome: CHANNELS[c.channel], conta: acc ? (acc.username ? '@' + acc.username : acc.name) : undefined, conta_id: c.account || undefined, nome: c.name, assunto: c.subject, texto: c.body, midia: m ? media.out(m) : null,
-    por_dia: c.per_day, status: c.status, criada: c.created_at, na_fila: n('pending'), enviados: sent, falhas: n('failed'), pulados: n('skipped'),
+    por_dia: c.per_day, comecar_em: c.start_at || undefined, horario: c.hours || undefined, status: c.status, criada: c.created_at, na_fila: n('pending'), enviados: sent, falhas: n('failed'), pulados: n('skipped'),
     abertos: c.channel === 'email' ? opened : undefined, cliques: c.channel === 'email' ? clicked : undefined, taxa_abertura_pct: c.channel === 'email' && sent ? Math.round((opened / sent) * 1000) / 10 : undefined };
 }
 const campaigns = (userId, channel) => sql.prepare(`SELECT * FROM outreach_campaigns WHERE user_id = ? ${channel ? 'AND channel = ?' : ''} ORDER BY id DESC`).all(...(channel ? [userId, channel] : [userId])).map((c) => campaignOut(userId, c));
@@ -303,7 +330,7 @@ function campaignItems(userId, id, { status, limit = 100 } = {}) {
 // ---------- Envio ----------
 async function sendOne(userId, c, item, person, baseUrl) {
   if (c.channel === 'email') {
-    const r = await velomail(userId, '/emails/send', buildEmail(userId, c, person, baseUrl));
+    const r = await velomail(userId, '/emails/send', buildEmail(userId, c, person, baseUrl, item.vars ? JSON.parse(item.vars) : null));
     return r.message_id || r.id || null;
   }
   const acc = sql.prepare('SELECT * FROM social_accounts WHERE user_id = ? AND ext_id = ?').get(userId, c.account);
@@ -330,6 +357,7 @@ async function tick() {
     const active = sql.prepare("SELECT * FROM outreach_campaigns WHERE status = 'active'").all();
     const budget = new Map(); // limite por minuto, por usuário e canal
     for (const c of active) {
+      if (waiting(c)) continue;
       const base = baseUrlOf(c.user_id);
       const key = `${c.user_id}:${c.channel}`;
       if (!budget.has(key)) budget.set(key, c.channel === 'email' ? emailSettings(c.user_id).per_minute : 20);
@@ -349,6 +377,8 @@ async function tick() {
           store.event(c.user_id, 'error', `Campanha de E-mail "${c.name}" pausada: falta o endereço público do ZapFuse em Ajustes > E-mail.`);
           break;
         }
+        const falta = missingVar(renderText(`${c.subject}\n${isHtml(c.body) ? '' : c.body}`, person.name, new Date(), item.vars ? JSON.parse(item.vars) : null));
+        if (falta) { sql.prepare("UPDATE outreach_items SET status = 'failed', error = ? WHERE id = ?").run(`Falta o valor de {${falta}} para esta pessoa`, item.id); continue; }
         try {
           const mid = await sendOne(c.user_id, c, item, person, base);
           sql.prepare("UPDATE outreach_items SET status = 'sent', message_id = ?, sent_at = ?, error = NULL WHERE id = ?").run(mid, nowStamp(), item.id);
@@ -388,7 +418,7 @@ function progress(userId, id) {
   const total = sql.prepare('SELECT COUNT(*) n FROM outreach_items WHERE campaign_id = ?').get(c.id).n;
   return {
     total, enviados: sent, na_fila: n('pending'), falhas: n('failed'), pulados: n('skipped'), status: c.status, recentes, a_seguir: fila,
-    proximo_envio: c.status !== 'active' ? 'campanha pausada' : d.bloqueios.length ? 'parado: ' + d.bloqueios[0] : 'em até 1 minuto',
+    proximo_envio: c.status !== 'active' ? 'campanha pausada' : d.bloqueios.length ? 'parado: ' + d.bloqueios[0] : waiting(c) ? `espera ${c.start_at > nowStamp().slice(0, 16) ? c.start_at : `o horário ${c.hours}`}` : 'em até 1 minuto',
     enviados_hoje: d.enviados_hoje, limite_hoje: c.per_day,
   };
 }
@@ -440,4 +470,4 @@ function velomailEvent(userId, raw, signature) {
   return true;
 }
 
-module.exports = { progress, diagnose, startCampaign, CHANNELS, emailSettings, emailOut, saveEmailSettings, sendTestEmail, addEmails, syncConversations, people, removePeople, unsubscribe, createCampaign, updateCampaign, addAudience, setStatus, removeCampaign, campaigns, campaignOut, getCampaign, campaignItems, tick, start, velomailEvent };
+module.exports = { setSchedule, addPeople, progress, diagnose, startCampaign, CHANNELS, emailSettings, emailOut, saveEmailSettings, sendTestEmail, addEmails, syncConversations, people, removePeople, unsubscribe, createCampaign, updateCampaign, addAudience, setStatus, removeCampaign, campaigns, campaignOut, getCampaign, campaignItems, tick, start, velomailEvent };

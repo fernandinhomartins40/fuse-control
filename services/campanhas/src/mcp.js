@@ -104,6 +104,7 @@ const MUDANCAS = arr(obj({
   x: NUM, y: NUM, largura: NUM, altura: NUM, angulo: NUM, opacidade: NUM, oculta: bool(), src: str('"midia:<id>" ou "arquivo:<caminho>"'),
 }, ['camada']), 'Mudanças simples por nome de camada');
 
+const PESSOAS_EMAIL = { type: 'array', description: 'Uma a uma, na ordem, com variáveis próprias para {portal}, {link}...', items: { type: 'object', properties: { email: { type: 'string' }, nome: { type: 'string' }, variaveis: { type: 'object', additionalProperties: { type: 'string' } } }, required: ['email'] } };
 const TOOLS = [
   // visão geral
   { name: 'painel', description: 'Estado de hoje: WhatsApp conectado (número), saúde do número, envios de campanha, agendamentos e programados do dia, pausas e últimos eventos.', inputSchema: obj({}) },
@@ -123,7 +124,7 @@ const TOOLS = [
   { name: 'listar_produtos', description: 'Base de conhecimento do atendimento: produtos de cada empresa (marca) com preço, pagamento, links e dúvidas.', inputSchema: obj({ marca: str(), todos: bool('Inclui desativados') }) },
   { name: 'salvar_produto', description: 'Cria ou altera um produto da base do atendimento (passe id para alterar; campos ausentes ficam como estão). A IA só responde o que estiver aqui.', inputSchema: obj({ id: int(), marca: str('Empresa (nome ou id da marca)'), nome: str(), resumo: str('O que é e para quem'), planos: str('Planos e preços, um por linha'), pagamento: str('Formas de pagamento'), links: str('Um por linha: "Rótulo: https://..."'), duvidas: str('P: pergunta / R: resposta, uma por linha'), nunca_dizer: str(), quando_chamar_humano: str(), palavras_chave: str(), ativo: bool() }) },
   { name: 'apagar_produto', description: 'Apaga um produto da base do atendimento.', inputSchema: obj({ id: int() }, ['id']) },
-  { name: 'testar_atendimento', description: 'Mostra o que a IA do atendimento responderia a uma mensagem (não envia nada). Use para conferir a base.', inputSchema: obj({ mensagem: str(), produto: int() }, ['mensagem']) },
+  { name: 'testar_atendimento', description: 'Mostra o que a IA do atendimento responderia a uma mensagem (não envia nada). Use para conferir a base.', inputSchema: obj({ mensagem: str(), produto: int(), campanha: bool('Como resposta a uma campanha: a IA só conhece o produto'), nome: str(), variaveis: { type: 'object', additionalProperties: { type: 'string' } }, historico: arr(obj({ quem: { type: 'string', enum: ['ia', 'cliente'] }, texto: str() }, ['quem', 'texto'])) }, ['mensagem']) },
   { name: 'conversas_atendimento', description: 'Conversas do atendimento: com a IA ou com a equipe, o produto, a última mensagem. Também traz os números (resolvidas, leads).', inputSchema: obj({ situacao: { type: 'string', enum: ['ia', 'humano', 'todas'] }, limite: int(), dias_numeros: int() }) },
   { name: 'ver_conversa', description: 'Mensagens de uma conversa do atendimento.', inputSchema: obj({ id: int(), telefone: str() }) },
   { name: 'responder_conversa', description: 'Responde um cliente pelo número de atendimento como equipe (a IA fica quieta nessa conversa por 12 h).', inputSchema: obj({ id: int(), telefone: str(), texto: str() }, ['texto']) },
@@ -142,14 +143,14 @@ const TOOLS = [
   { name: 'ver_pagina', description: 'Informações de uma Página do Facebook: nome, sobre, descrição, site, telefone, curtidas, seguidores, foto e capa.', inputSchema: obj({ pagina: str('Nome da Página (listar_redes)') }, ['pagina']) },
   { name: 'editar_info_pagina', description: 'Altera textos da Página do Facebook. Só os campos enviados mudam.', inputSchema: obj({ pagina: str(), sobre: str('Texto curto do "Sobre" (até 255)'), descricao: str('Descrição longa'), site: str(), telefone: str() }, ['pagina']) },
   { name: 'email_status', description: 'Configuração do envio de e-mail pelo Velomail (remetente, chave colada, limite por minuto).', inputSchema: obj({}) },
-  { name: 'enviar_email_teste', description: 'Manda um e-mail de teste (opcionalmente com o conteúdo de uma campanha de e-mail).', inputSchema: obj({ para: str('e-mail'), campanha: int('id da campanha de e-mail (opcional)') }, ['para']) },
+  { name: 'enviar_email_teste', description: 'Manda um e-mail de teste (opcionalmente com o conteúdo de uma campanha de e-mail).', inputSchema: obj({ para: str('e-mail'), campanha: int('id da campanha de e-mail (opcional)'), variaveis: { type: 'object', additionalProperties: { type: 'string' } } }, ['para']) },
   { name: 'adicionar_emails', description: 'Adiciona pessoas ao público de e-mail (só quem aceitou receber). Texto com um por linha ("Nome email") ou lista; etiquetas opcionais. Não duplica.', inputSchema: obj({ texto: str(), contatos: arr(obj({ nome: str(), email: str() }, ['email'])), etiquetas: arr(str()) }) },
   { name: 'sincronizar_conversas', description: 'Traz para o público de Direct (instagram) ou Messenger (facebook) quem conversou com a conta, com a hora da última mensagem. A Meta só deixa enviar a quem falou nas últimas 24h.', inputSchema: obj({ canal: { type: 'string', enum: ['instagram', 'facebook'] }, conta: str() }, ['canal']) },
   { name: 'publico_canal', description: 'Pessoas do público de um canal (e-mail, Direct ou Messenger), com etiquetas, se saiu e se pode receber agora.', inputSchema: obj({ canal: { type: 'string', enum: ['email', 'instagram', 'facebook'], description: 'email (Velomail), instagram (Direct) ou facebook (Messenger)' }, busca: str(), etiqueta: str(), limite: int() }, ['canal']) },
   { name: 'listar_campanhas_canal', description: 'Campanhas de e-mail, Direct e Messenger com fila, enviados, falhas e (e-mail) aberturas e cliques.', inputSchema: obj({ canal: { type: 'string', enum: ['email', 'instagram', 'facebook'], description: 'email (Velomail), instagram (Direct) ou facebook (Messenger)' } }) },
-  { name: 'criar_campanha_canal', description: 'Cria campanha de e-mail, Instagram Direct ou Messenger e já põe o público (etiquetas ou todos). Fica pausada, a não ser que ativar=true. E-mail: assunto + texto ou HTML; o rodapé com descadastro é posto sozinho. Aceita {nome} e {periodo}.', inputSchema: obj({ canal: { type: 'string', enum: ['email', 'instagram', 'facebook'], description: 'email (Velomail), instagram (Direct) ou facebook (Messenger)' }, nome: str(), assunto: str('só e-mail'), texto: str('texto ou HTML (e-mail)'), conta: str('Instagram/Página (Direct/Messenger)'), midia: str('Direct/Messenger: nome ou "#id" na biblioteca'), etiquetas: arr(str()), todos: bool(), por_dia: int('máximo por dia, padrão 300'), ativar: bool() }, ['canal', 'nome']) },
-  { name: 'editar_campanha_canal', description: 'Altera nome, assunto, texto, mídia ou limite diário de uma campanha de e-mail/Direct/Messenger.', inputSchema: obj({ id: int(), nome: str(), assunto: str(), texto: str(), midia: str(), por_dia: int() }, ['id']) },
-  { name: 'publico_campanha_canal', description: 'Coloca mais gente numa campanha de e-mail/Direct/Messenger (etiquetas ou todos).', inputSchema: obj({ id: int(), etiquetas: arr(str()), todos: bool() }, ['id']) },
+  { name: 'criar_campanha_canal', description: 'Cria campanha de e-mail, Instagram Direct ou Messenger e já põe o público (etiquetas ou todos). Fica pausada, a não ser que ativar=true. E-mail: assunto + texto ou HTML; o rodapé com descadastro é posto sozinho. Aceita {nome} e {periodo}.', inputSchema: obj({ canal: { type: 'string', enum: ['email', 'instagram', 'facebook'], description: 'email (Velomail), instagram (Direct) ou facebook (Messenger)' }, nome: str(), assunto: str('só e-mail'), texto: str('texto ou HTML (e-mail)'), conta: str('Instagram/Página (Direct/Messenger)'), midia: str('Direct/Messenger: nome ou "#id" na biblioteca'), etiquetas: arr(str()), todos: bool(), pessoas: PESSOAS_EMAIL, comecar_em: str('AAAA-MM-DD HH:MM'), horario: str('Só em horário comercial, seg a sex: "09:00-18:00"'), por_dia: int('máximo por dia, padrão 300'), ativar: bool() }, ['canal', 'nome']) },
+  { name: 'editar_campanha_canal', description: 'Altera nome, assunto, texto, mídia ou limite diário de uma campanha de e-mail/Direct/Messenger.', inputSchema: obj({ id: int(), nome: str(), assunto: str(), texto: str(), midia: str(), por_dia: int(), comecar_em: { type: ['string', 'null'] }, horario: { type: ['string', 'null'] } }, ['id']) },
+  { name: 'publico_campanha_canal', description: 'Coloca mais gente numa campanha de e-mail/Direct/Messenger (etiquetas ou todos).', inputSchema: obj({ id: int(), etiquetas: arr(str()), todos: bool(), pessoas: PESSOAS_EMAIL }, ['id']) },
   { name: 'status_campanha_canal', description: 'Ativa ou pausa uma campanha de e-mail/Direct/Messenger.', inputSchema: obj({ id: int(), status: { type: 'string', enum: ['active', 'paused'] } }, ['id', 'status']) },
   { name: 'ver_campanha_canal', description: 'Detalhes de uma campanha de e-mail/Direct/Messenger e quem recebeu, abriu, clicou ou falhou.', inputSchema: obj({ id: int(), status: { type: 'string', enum: ['pending', 'sent', 'failed', 'skipped'] } }, ['id']) },
   { name: 'apagar_campanha_canal', description: 'Apaga uma campanha de e-mail/Direct/Messenger.', inputSchema: obj({ id: int() }, ['id']) },
@@ -163,6 +164,8 @@ const TOOLS = [
   { name: 'campanhas_anuncio', description: 'Campanhas de anúncio de uma conta: status, objetivo e orçamento.', inputSchema: obj({ conta_anuncio: str('Nome ou id (contas_anuncio); opcional se só houver uma') }) },
   { name: 'metricas_anuncios', description: 'Desempenho dos anúncios (gestão de tráfego): gasto, alcance, impressões, frequência, cliques no link, CTR, CPC, CPM, resultados (leads, conversas, compras...) e custo por resultado, por conta, campanha, conjunto ou anúncio.', inputSchema: obj({ conta_anuncio: str(), nivel: { type: 'string', enum: ['account', 'campaign', 'adset', 'ad'] }, periodo: { type: 'string', enum: insights.PRESETS }, de: str('"AAAA-MM-DD" (em vez de periodo)'), ate: str('"AAAA-MM-DD"') }) },
   { name: 'alterar_anuncio', description: 'Pausa/ativa ou muda o orçamento diário (na moeda da conta, ex.: 30 = R$ 30/dia) de uma campanha, conjunto ou anúncio. Mexe em dinheiro: só faça quando o usuário pedir e confirme o valor com ele antes.', inputSchema: obj({ id: str('id da campanha, conjunto ou anúncio'), status: { type: 'string', enum: ['ACTIVE', 'PAUSED'] }, orcamento_diario: { type: 'number' } }, ['id']) },
+  { name: 'perfil_instagram', description: 'Perfil público de outra conta profissional do Instagram: seguidores, bio e os últimos posts com curtidas, comentários, tipo, legenda e link.', inputSchema: obj({ perfil: str('@ do perfil'), limite: int('posts, até 60'), conta: str('Nossa conta usada na consulta') }, ['perfil']) },
+  { name: 'parceiros', description: 'Parceiros que divulgam por link com comissão. Sem campos: cada parceiro com cadastros, vendas, receita e comissão a pagar. salvar: cria ou altera pelo código (o link leva utm_campaign=<código>). Venda só é liberada para pagar depois do prazo de reembolso (7 dias): confira os reembolsos antes de pagar.', inputSchema: obj({ salvar: arr(obj({ codigo: str('p-nome'), nome: str(), cidade: str(), email: str(), telefone: str(), link: str(), percentual: { type: 'number' } }, ['codigo', 'nome', 'link'])), so_com_venda: bool() }) },
   { name: 'vendas', description: 'Central de vendas: cadastros, compras e receita por dia e por campanha (com gasto e custo por cadastro/compra da Meta), vindos dos produtos (ex.: Fuse Aprova).', inputSchema: obj({ dias: { type: 'number' }, origem: str('ex.: fuseaprova (opcional)'), conta_anuncio: str() }) },
   { name: 'configurar_vendas', description: 'Pixel (conjunto de dados) que recebe os eventos de venda e teto de orçamento diário por campanha (padrão 50 = R$ 50/dia). Mudar o teto só quando o usuário pedir.', inputSchema: obj({ pixel_id: str(), teto_diario: { type: 'number' }, origem: str('Produto com pixel próprio, ex.: apostilacerta. Sem isso, muda o pixel geral. Com pixel_id "nenhum", os eventos do produto ficam só na central, sem ir à Meta.') }) },
   { name: 'pixels_anuncio', description: 'Pixels (conjuntos de dados) da conta de anúncio, com o último evento recebido.', inputSchema: obj({ conta_anuncio: str() }) },
@@ -225,8 +228,8 @@ const TOOLS = [
   // campanhas
   { name: 'listar_campanhas', description: 'Campanhas com contagens (na fila, enviados, falhas, respostas).', inputSchema: obj({}) },
   { name: 'ver_campanha', description: 'Detalhes de uma campanha, mídias e os primeiros da fila.', inputSchema: obj({ id: int() }, ['id']) },
-  { name: 'criar_campanha', description: 'Cria campanha (texto com {periodo}/{nome}, mídias) e já define o público. Fica pausada, a não ser que ativar=true.', inputSchema: obj({ nome: str(), texto: str(), midias: MIDIAS, midia_primeiro: bool(), etiquetas: arr(str(), 'Contatos com qualquer destas etiquetas entram'), todos_contatos: bool(), telefones: str('Um por linha, com ou sem nome; também entram nos contatos'), ativar: bool(), voz: OPCOES.voz, figurinha: OPCOES.figurinha, visualizacao_unica: OPCOES.visualizacao_unica, previa_link: OPCOES.previa_link, localizacao: OPCOES.localizacao, contato: OPCOES.contato, lembrete_de: { type: ['integer', 'null'], description: 'Id da campanha anterior: esta vira lembrete dela, só para quem a recebeu e não respondeu, sem esperar os 7 dias' }, parar_ao_comprar: { type: ['string', 'null'], description: 'Produto da central de vendas (ex.: fuseaprova): quem comprar sai da fila' }, enviar_ate: { type: ['string', 'null'], description: 'Hora limite do dia, HH:MM' }, pessoas: arr(obj({ telefone: str(), nome: str(), enviar_em: str('AAAA-MM-DD: só sai neste dia'), variaveis: { type: 'object', additionalProperties: { type: 'string' }, description: 'Valores do texto, ex.: { "link": "https://..." } para {link}' } }, ['telefone']), 'Uma a uma, com dia marcado e variáveis próprias') }, ['nome']) },
-  { name: 'editar_campanha', description: 'Altera nome, texto, mídias (lista completa), a ordem ou as opções do WhatsApp (voz, figurinha, visualização única, prévia de link, localização, contato; null tira) de uma campanha.', inputSchema: obj({ id: int(), nome: str(), texto: str(), midias: MIDIAS, midia_primeiro: bool(), voz: NULLABLE.voz, figurinha: NULLABLE.figurinha, visualizacao_unica: NULLABLE.visualizacao_unica, previa_link: NULLABLE.previa_link, localizacao: NULLABLE.localizacao, contato: NULLABLE.contato, lembrete_de: { type: ['integer', 'null'], description: 'Id da campanha anterior: esta vira lembrete dela, só para quem a recebeu e não respondeu, sem esperar os 7 dias' }, parar_ao_comprar: { type: ['string', 'null'], description: 'Produto da central de vendas (ex.: fuseaprova): quem comprar sai da fila' }, enviar_ate: { type: ['string', 'null'], description: 'Hora limite do dia, HH:MM' } }, ['id']) },
+  { name: 'criar_campanha', description: 'Cria campanha (texto com {periodo}/{nome}, mídias) e já define o público. Fica pausada, a não ser que ativar=true.', inputSchema: obj({ nome: str(), texto: str(), midias: MIDIAS, midia_primeiro: bool(), etiquetas: arr(str(), 'Contatos com qualquer destas etiquetas entram'), todos_contatos: bool(), telefones: str('Um por linha, com ou sem nome; também entram nos contatos'), ativar: bool(), voz: OPCOES.voz, figurinha: OPCOES.figurinha, visualizacao_unica: OPCOES.visualizacao_unica, previa_link: OPCOES.previa_link, localizacao: OPCOES.localizacao, contato: OPCOES.contato, ia_responde: { type: ['integer', 'null'], description: 'Id do produto da base do atendimento: a IA responde, no mesmo número, quem responder esta campanha (e a campanha só sai com a IA funcionando)' }, comecar_em: { type: ['string', 'null'], description: 'AAAA-MM-DD HH:MM: antes disso não sai nada' }, pelo_whatsapp: { type: ['string', 'null'], description: 'Só este WhatsApp manda (2 a 10)' }, lembrete_de: { type: ['integer', 'null'], description: 'Id da campanha anterior: esta vira lembrete dela, só para quem a recebeu e não respondeu, sem esperar os 7 dias' }, parar_ao_comprar: { type: ['string', 'null'], description: 'Produto da central de vendas (ex.: fuseaprova): quem comprar sai da fila' }, enviar_ate: { type: ['string', 'null'], description: 'Hora limite do dia, HH:MM' }, pessoas: arr(obj({ telefone: str(), nome: str(), enviar_em: str('AAAA-MM-DD: só sai neste dia'), variaveis: { type: 'object', additionalProperties: { type: 'string' }, description: 'Valores do texto, ex.: { "link": "https://..." } para {link}' } }, ['telefone']), 'Uma a uma, com dia marcado e variáveis próprias') }, ['nome']) },
+  { name: 'editar_campanha', description: 'Altera nome, texto, mídias (lista completa), a ordem ou as opções do WhatsApp (voz, figurinha, visualização única, prévia de link, localização, contato; null tira) de uma campanha.', inputSchema: obj({ id: int(), nome: str(), texto: str(), midias: MIDIAS, midia_primeiro: bool(), voz: NULLABLE.voz, figurinha: NULLABLE.figurinha, visualizacao_unica: NULLABLE.visualizacao_unica, previa_link: NULLABLE.previa_link, localizacao: NULLABLE.localizacao, contato: NULLABLE.contato, ia_responde: { type: ['integer', 'null'], description: 'Id do produto da base do atendimento: a IA responde, no mesmo número, quem responder esta campanha (e a campanha só sai com a IA funcionando)' }, comecar_em: { type: ['string', 'null'], description: 'AAAA-MM-DD HH:MM: antes disso não sai nada' }, pelo_whatsapp: { type: ['string', 'null'], description: 'Só este WhatsApp manda (2 a 10)' }, lembrete_de: { type: ['integer', 'null'], description: 'Id da campanha anterior: esta vira lembrete dela, só para quem a recebeu e não respondeu, sem esperar os 7 dias' }, parar_ao_comprar: { type: ['string', 'null'], description: 'Produto da central de vendas (ex.: fuseaprova): quem comprar sai da fila' }, enviar_ate: { type: ['string', 'null'], description: 'Hora limite do dia, HH:MM' } }, ['id']) },
   { name: 'publico_campanha', description: 'Coloca mais gente na campanha (por etiquetas, todos, telefones ou filtro, ex.: quem respondeu a campanha 2). reenviar=true volta para a fila quem já recebeu esta campanha.', inputSchema: obj({ id: int(), etiquetas: arr(str()), todos_contatos: bool(), telefones: str(), filtro: FILTRO_CONTATOS, reenviar: bool(), pessoas: arr(obj({ telefone: str(), nome: str(), enviar_em: str('AAAA-MM-DD: só sai neste dia'), variaveis: { type: 'object', additionalProperties: { type: 'string' }, description: 'Valores do texto, ex.: { "link": "https://..." } para {link}' } }, ['telefone']), 'Uma a uma, com dia marcado e variáveis próprias') }, ['id']) },
   { name: 'status_campanha', description: 'Ativa (entra no envio automático) ou pausa uma campanha.', inputSchema: obj({ id: int(), status: { type: 'string', enum: ['active', 'paused'] } }, ['id', 'status']) },
   { name: 'apagar_campanha', description: 'Apaga uma campanha (os contatos continuam).', inputSchema: obj({ id: int() }, ['id']) },
@@ -339,7 +342,17 @@ function contactIdsFrom(userId, { telefones, ids }) {
   }
   return [...new Set(out)];
 }
-const sequence = (a) => ({ followId: a.lembrete_de, stopOrigin: a.parar_ao_comprar, sendUntil: a.enviar_ate });
+function sequence(uid, a) {
+  const numeros = require('./numeros');
+  if (a.ia_responde && !atend.product(uid, a.ia_responde)) throw new Error('ia_responde: produto não encontrado (veja listar_produtos)');
+  let numero = a.pelo_whatsapp;
+  if (numero) {
+    const c = numeros.SLOTS.includes(String(numero)) ? numeros.client(uid, String(numero)) : null;
+    if (!c?.me || numeros.isProtected(uid, c)) throw new Error('pelo_whatsapp: escolha um WhatsApp conectado e não protegido');
+    numero = c.me;
+  }
+  return { followId: a.lembrete_de, stopOrigin: a.parar_ao_comprar, sendUntil: a.enviar_ate, startAt: a.comecar_em, iaProduct: a.ia_responde, numero };
+}
 function audience(userId, campaignId, { etiquetas, todos_contatos: all, telefones, reenviar, filtro, pessoas }) {
   let ids = [];
   let invalid = [];
@@ -554,7 +567,7 @@ async function callTool(user, name, a = {}) {
       return atend.productView(p);
     }
     case 'apagar_produto': return { apagado: atend.removeProduct(uid, Number(a.id)) };
-    case 'testar_atendimento': return atend.simulate(uid, a.mensagem, { productId: a.produto });
+    case 'testar_atendimento': return atend.simulate(uid, a.mensagem, { productId: a.produto, campanha: a.campanha, nome: a.nome, vars: a.variaveis, historico: (a.historico || []).map((h) => ({ role: h.quem === 'ia' ? 'assistant' : 'user', content: h.texto })) });
     case 'conversas_atendimento': {
       const list = atend.listConvs(uid, { status: a.situacao === 'todas' ? null : a.situacao, limit: Math.min(Number(a.limite) || 50, 300) });
       return { numeros: atend.stats(uid, a.dias_numeros || 30), conversas: list.map((c) => ({ id: c.id, nome: c.name, telefone: c.phone, produto: c.product, com: c.human ? 'equipe' : 'ia', motivo: c.human ? c.reason : undefined, lead: !!c.lead, ultima: c.last_text && `${c.last_role}: ${c.last_text.slice(0, 160)}`, quando: c.last_at })) };
@@ -656,7 +669,7 @@ async function callTool(user, name, a = {}) {
       return g;
     }
     case 'email_status': { const e = outreach.emailOut(uid); return { chave_colada: e.hasKey, remetente: e.fromEmail, nome_remetente: e.fromName, responder_para: e.replyTo, por_minuto: e.perMinute }; }
-    case 'enviar_email_teste': return outreach.sendTestEmail(uid, a.para, outreach.emailSettings(uid).base_url || social.getApp(uid).base_url, a.campanha);
+    case 'enviar_email_teste': return outreach.sendTestEmail(uid, a.para, outreach.emailSettings(uid).base_url || social.getApp(uid).base_url, a.campanha, a.variaveis);
     case 'adicionar_emails': return outreach.addEmails(uid, { text: a.texto, contatos: a.contatos, tags: a.etiquetas });
     case 'sincronizar_conversas': return outreach.syncConversations(uid, CANAL_ID[a.canal], a.conta);
     case 'publico_canal': return outreach.people(uid, { channel: CANAL_ID[a.canal], q: a.busca, tag: a.etiqueta, limit: a.limite || 200 });
@@ -664,14 +677,16 @@ async function callTool(user, name, a = {}) {
     case 'criar_campanha_canal': {
       const channel = CANAL_ID[a.canal];
       const c = outreach.createCampaign(uid, { channel, name: a.nome, subject: a.assunto, body: a.texto, account: a.conta, perDay: a.por_dia, mediaId: a.midia ? findMedia(uid, a.midia).id : null });
-      let r = c;
+      outreach.setSchedule(uid, c.id, { startAt: a.comecar_em, hours: a.horario });
+      let r = outreach.campaignOut(uid, outreach.getCampaign(uid, c.id));
+      if (a.pessoas?.length) { const pub = outreach.addPeople(uid, c.id, a.pessoas); r = { ...outreach.campaignOut(uid, outreach.getCampaign(uid, c.id)), publico: pub }; }
       if (a.etiquetas?.length || a.todos) r = outreach.addAudience(uid, c.id, { tags: a.etiquetas, all: a.todos }).campanha;
       if (a.ativar) { const envio = await outreach.startCampaign(uid, c.id); r = { ...outreach.campaignOut(uid, outreach.getCampaign(uid, c.id)), envio }; }
       store.event(uid, 'info', `Campanha de ${outreach.CHANNELS[channel]} "${c.nome}" criada pela IA.`);
       return r;
     }
-    case 'editar_campanha_canal': return outreach.updateCampaign(uid, a.id, { name: a.nome, subject: a.assunto, body: a.texto, perDay: a.por_dia, mediaId: a.midia !== undefined ? (a.midia ? findMedia(uid, a.midia).id : null) : undefined });
-    case 'publico_campanha_canal': return outreach.addAudience(uid, a.id, { tags: a.etiquetas, all: a.todos });
+    case 'editar_campanha_canal': outreach.setSchedule(uid, a.id, { startAt: a.comecar_em, hours: a.horario }); return outreach.updateCampaign(uid, a.id, { name: a.nome, subject: a.assunto, body: a.texto, perDay: a.por_dia, mediaId: a.midia !== undefined ? (a.midia ? findMedia(uid, a.midia).id : null) : undefined });
+    case 'publico_campanha_canal': return a.pessoas?.length ? outreach.addPeople(uid, a.id, a.pessoas) : outreach.addAudience(uid, a.id, { tags: a.etiquetas, all: a.todos });
     case 'status_campanha_canal': return a.status === 'active' ? outreach.startCampaign(uid, a.id) : outreach.setStatus(uid, a.id, a.status);
     case 'ver_campanha_canal': { const c = outreach.getCampaign(uid, a.id); if (!c) throw new Error('Campanha não encontrada'); return { ...outreach.campaignOut(uid, c), pessoas: outreach.campaignItems(uid, c.id, { status: a.status, limit: 200 }) }; }
     case 'apagar_campanha_canal': return { apagada: outreach.removeCampaign(uid, a.id) };
@@ -688,6 +703,8 @@ async function callTool(user, name, a = {}) {
     case 'contas_anuncio': return insights.adAccounts(uid);
     case 'campanhas_anuncio': return insights.adCampaigns(uid, a);
     case 'metricas_anuncios': return insights.adInsights(uid, a);
+    case 'perfil_instagram': return insights.publicProfile(uid, a);
+    case 'parceiros': return trafego.parceiros(uid, a);
     case 'vendas': return trafego.resumo(uid, a);
     case 'configurar_vendas': return trafego.configurar(uid, a);
     case 'pixels_anuncio': return trafego.pixels(uid, a);
@@ -923,7 +940,7 @@ async function callTool(user, name, a = {}) {
     }
     case 'criar_campanha': {
       const c = store.createCampaign(uid, { name: a.nome, text: a.texto || '', imageFirst: !!a.midia_primeiro, mediaIds: await mediaIds(uid, a.midias), extras: nativo.toJson(nativo.parseExtras(posts.pickExtras(a), { group: false })) });
-      store.setSequence(uid, c.id, sequence(a));
+      store.setSequence(uid, c.id, sequence(uid, a));
       const pub = audience(uid, c.id, a);
       if (a.ativar) {
         if (!store.getCampaign(uid, c.id).pending) throw new Error('Campanha criada, mas sem ninguém na fila: não ativei');
@@ -941,7 +958,7 @@ async function callTool(user, name, a = {}) {
         for (const k of Object.keys(merged)) if (merged[k] === null) delete merged[k];
         fields.extras = nativo.toJson(nativo.parseExtras(merged, { group: false }));
       }
-      store.setSequence(uid, Number(a.id), sequence(a));
+      store.setSequence(uid, Number(a.id), sequence(uid, a));
       return campaignView(uid, store.updateCampaign(uid, Number(a.id), fields));
     }
     case 'publico_campanha': return audience(uid, Number(a.id), a);

@@ -219,6 +219,17 @@ async function profiles(userId, { conta, usuarios = [] }) {
     }
   }));
 }
+// Perfil público de outra conta profissional: seguidores e os últimos posts (para estudar o que funciona no nicho).
+async function publicProfile(userId, { conta, perfil, limite }) {
+  const u = String(perfil || '').replace(/^@/, '').toLowerCase();
+  if (!/^[a-z0-9._]{1,30}$/.test(u)) throw new Error('perfil: o @ do Instagram');
+  const acc = social.findAccount(userId, 'instagram', conta);
+  const n = Math.min(Math.max(Number(limite) || 30, 1), 60);
+  const r = await graph(`/${acc.ext_id}`, { token: acc.token, params: { fields: `business_discovery.username(${u}){username,name,biography,website,followers_count,media_count,media.limit(${n}){caption,like_count,comments_count,media_type,media_product_type,permalink,timestamp}}` } });
+  const b = r.business_discovery;
+  return { perfil: b.username, nome: b.name, bio: b.biography, site: b.website, seguidores: b.followers_count, posts: b.media_count,
+    ultimos: (b.media?.data || []).map((m) => ({ quando: when(m.timestamp).data, tipo: m.media_product_type === 'REELS' ? 'reels' : { CAROUSEL_ALBUM: 'carrossel', IMAGE: 'imagem', VIDEO: 'vídeo' }[m.media_type] || m.media_type, curtidas: m.like_count ?? null, comentarios: m.comments_count, legenda: String(m.caption || '').slice(0, 500), link: m.permalink })) };
+}
 async function replyComment(userId, { rede, conta, comentario, texto }) {
   const net = /^f/i.test(rede || '') ? 'facebook' : 'instagram';
   const acc = social.findAccount(userId, net, conta);

@@ -47,10 +47,17 @@ sql.exec(`
   CREATE INDEX IF NOT EXISTS idx_att_msgs ON att_msgs(conv_id, id);
 `);
 
+// Conversa que nasceu da resposta a uma campanha: é atendida no mesmo número que mandou.
+for (const [col, def] of [['slot', 'TEXT'], ['campaign_id', 'INTEGER'], ['vars', 'TEXT']]) {
+  if (!sql.prepare('PRAGMA table_info(att_convs)').all().some((c) => c.name === col)) sql.exec(`ALTER TABLE att_convs ADD COLUMN ${col} ${def}`);
+}
+
 const URL_API = 'https://api.fusai.com.br/v1';
 const MAX_REPLIES_DAY = 40; // por pessoa: evita loop com outro robô
 const HUMAN_PAUSE_H = 12; // quando o dono responde pelo celular, a IA fica quieta por este tempo
 const DEBOUNCE_MS = 7000; // junta mensagens seguidas antes de responder
+const MAX_REPLIES_CAMPAIGN = 12; // empresas costumam ter robô: para antes de virar conversa de dois robôs
+const DEBOUNCE_CAMPAIGN_MS = 25000;
 
 const PRODUCT_FIELDS = { nome: 'name', resumo: 'summary', planos: 'plans', pagamento: 'payment', links: 'links', duvidas: 'faq', nunca_dizer: 'never', quando_chamar_humano: 'handoff', palavras_chave: 'keywords' };
 const LIMITS = { name: 80, summary: 3000, plans: 3000, payment: 2000, links: 2000, faq: 8000, never: 2000, handoff: 1000, keywords: 500 };
@@ -165,9 +172,10 @@ function stats(userId, days = 30) {
 }
 
 // ---- IA ----
-function knowledge(userId, cfg) {
+// `only`: conversa de campanha, em que a IA só conhece aquele produto (mesmo desativado na base geral).
+function knowledge(userId, cfg, only = null) {
   const studio = require('./studio');
-  const list = products(userId);
+  const list = only ? [product(userId, only)].filter(Boolean) : products(userId);
   const brandIds = [...new Set([cfg.company, ...list.map((p) => p.brand_id)].filter(Boolean))];
   const brands = brandIds.map((id) => { try { return studio.brand(userId, id); } catch { return null; } }).filter(Boolean);
   const company = brands.find((b) => b.id === cfg.company);
@@ -194,6 +202,9 @@ Regras:
 - Nunca peça senha, número de cartão ou dados sensíveis.
 Responda SOMENTE com um JSON: {"resposta": "texto para o cliente", "produto": id do produto ou null, "humano": true|false, "motivo": "por que chamar a equipe (se humano)", "interesse": true|false (a pessoa mostrou interesse em comprar ou testar)}
 ${c.product_id ? `Produto já identificado nesta conversa: ${c.product_id}.` : ''}
+${c.campaign_id ? `Esta conversa começou com uma mensagem nossa (a primeira do histórico) para esta empresa ou pessoa: ela não é cliente, e nós a procuramos. Dados dela: ${c.name || 'sem nome'}${c.vars ? `; ${Object.entries(JSON.parse(c.vars)).map(([k2, v]) => `${k2}: ${v}`).join('; ')}` : ''}.
+- Se a última mensagem for claramente automática (saudação padrão, menu de opções, aviso de ausência), devolva "resposta" vazia e humano=false: espere uma pessoa.
+- Se ela não tiver interesse, agradeça em uma frase e encerre, sem insistir.` : ''}
 Agora: ${new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'full', timeStyle: 'short' })}.
 
 # Base de conhecimento
@@ -227,28 +238,67 @@ const timers = new Map();
 const sentIds = new Map(); // ids das mensagens que a IA mandou (para não confundir com o dono respondendo)
 const wa = () => require('./whatsapp');
 
+const slotOf = (userId, clientKey) => { const n = require('./numeros'); return n.SLOTS.find((s) => String(n.key(userId, s)) === String(clientKey)) || null; };
+const textOf = (m) => (m.type === 'chat' ? m.body : `[${{ image: 'imagem', video: 'vídeo', audio: 'áudio', ptt: 'áudio', document: 'documento', sticker: 'figurinha', location: 'localização', vcard: 'contato' }[m.type] || m.type}]${m.body ? ` ${m.body}` : ''}`);
+function agendar(userId, c, ms) {
+  clearTimeout(timers.get(c.id));
+  timers.set(c.id, setTimeout(() => { timers.delete(c.id); reply(userId, c.id).catch((err) => store.event(userId, 'error', `Atendimento: não respondi +${c.phone} (${err.message}).`)); }, ms));
+}
+
 function onIncoming(userId, clientKey, m) {
   const cfg = config(userId);
   if (!cfg.on || String(clientKey) !== `${userId}-${cfg.slot}`) return false;
   const phone = String(m.phone || '');
   if (!/^\d{8,15}$/.test(phone)) return true;
   const c = openConv(userId, phone, m.name);
-  const text = m.type === 'chat' ? m.body : `[${{ image: 'imagem', video: 'vídeo', audio: 'áudio', ptt: 'áudio', document: 'documento', sticker: 'figurinha', location: 'localização', vcard: 'contato' }[m.type] || m.type}]${m.body ? ` ${m.body}` : ''}`;
-  addMsg(c.id, 'cliente', text);
+  addMsg(c.id, 'cliente', textOf(m));
   const human = c.status === 'humano' && (!c.human_until || c.human_until > Date.now());
   if (human) return true;
-  clearTimeout(timers.get(c.id));
-  timers.set(c.id, setTimeout(() => { timers.delete(c.id); reply(userId, c.id).catch((err) => store.event(userId, 'error', `Atendimento: não respondi +${phone} (${err.message}).`)); }, DEBOUNCE_MS));
+  agendar(userId, c, DEBOUNCE_MS);
   return true;
+}
+
+// Alguém respondeu uma campanha que tem IA: atende no mesmo número que mandou, só com o produto da campanha.
+function onCampaignReply(userId, clientKey, m, contact) {
+  const slot = slotOf(userId, clientKey);
+  const phone = String(m.phone || '');
+  if (!slot || !/^\d{8,15}$/.test(phone) || isAttendanceKey(userId, clientKey)) return false;
+  const numeros = require('./numeros');
+  if (numeros.isProtected(userId, numeros.client(userId, slot))) return false;
+  const camp = sql.prepare(`SELECT k.id, k.ia_product, i.vars, l.message FROM campaign_items i JOIN campaigns k ON k.id = i.campaign_id
+      LEFT JOIN send_log l ON l.campaign_id = k.id AND l.contact_id = i.contact_id AND l.kind = 'campaign' AND l.status = 'sent'
+    WHERE k.user_id = ? AND i.contact_id = ? AND i.status = 'sent' AND i.sent_at >= datetime('now', 'localtime', '-60 days')
+    ORDER BY i.sent_at DESC, l.id DESC LIMIT 1`).get(userId, contact.id);
+  if (!camp?.ia_product) return false; // a última campanha que falou com a pessoa é a que vale
+  const nova = !conv(userId, phone);
+  let c = openConv(userId, phone, contact.name || m.name);
+  if (nova && camp.message) addMsg(c.id, 'ia', camp.message);
+  sql.prepare('UPDATE att_convs SET slot = ?, campaign_id = ?, vars = ?, product_id = ? WHERE id = ?').run(slot, camp.id, camp.vars, camp.ia_product, c.id);
+  addMsg(c.id, 'cliente', textOf(m));
+  c = convById(userId, c.id);
+  if (!(c.status === 'humano' && (!c.human_until || c.human_until > Date.now()))) agendar(userId, c, DEBOUNCE_CAMPAIGN_MS);
+  return true;
+}
+
+// A IA responde mesmo? Testa a chave de verdade e lembra por meia hora (5 minutos quando falha).
+const saude = new Map();
+async function pronta(userId) {
+  const cfg = config(userId);
+  if (!cfg.key) return false;
+  const s = saude.get(userId);
+  if (s && s.key === cfg.key + cfg.model && s.ate > Date.now()) return s.ok;
+  let ok = false;
+  try { ok = !!(await ask(cfg, [{ role: 'user', content: 'Responda somente com este JSON: {"resposta":"ok"}' }])).resposta; } catch { /* sem crédito, chave errada ou fora do ar */ }
+  saude.set(userId, { ok, key: cfg.key + cfg.model, ate: Date.now() + (ok ? 30 : 5) * 60000 });
+  return ok;
 }
 
 // O dono respondeu pelo celular: a IA fica quieta naquela conversa.
 function onOutgoing(userId, clientKey, m) {
-  const cfg = config(userId);
-  if (!cfg.on || String(clientKey) !== `${userId}-${cfg.slot}`) return;
   if (sentIds.has(m.id)) return void sentIds.delete(m.id);
   const c = conv(userId, String(m.phone || ''));
-  if (!c) return;
+  if (!c || enviando.has(c.phone)) return; // é a própria IA mandando
+  if (c.slot ? c.slot !== slotOf(userId, clientKey) : !isAttendanceKey(userId, clientKey)) return;
   addMsg(c.id, 'humano', m.body || '[mensagem]');
   if (c.status !== 'humano') {
     sql.prepare('UPDATE att_convs SET status = ?, human_until = ?, reason = ? WHERE id = ?').run('humano', Date.now() + HUMAN_PAUSE_H * 3600000, 'Respondida pela equipe no celular', c.id);
@@ -256,8 +306,14 @@ function onOutgoing(userId, clientKey, m) {
   clearTimeout(timers.get(c.id));
 }
 
+const enviando = new Set();
 async function sendTo(userId, cfg, phone, text) {
-  const client = wa().get(`${userId}-${cfg.slot}`);
+  const c = conv(userId, phone);
+  const client = wa().get(c?.slot ? require('./numeros').key(userId, c.slot) : `${userId}-${cfg.slot}`);
+  enviando.add(phone);
+  try { return await enviar(client, phone, text); } finally { setTimeout(() => enviando.delete(phone), 5000).unref(); }
+}
+async function enviar(client, phone, text) {
   for (let i = 0; ; i++) {
     try {
       const r = await client.sendMessage({ phone, template: text, extras: { preview: true } });
@@ -273,20 +329,21 @@ async function sendTo(userId, cfg, phone, text) {
 async function reply(userId, convId) {
   const cfg = config(userId);
   let c = convById(userId, convId);
-  if (!c || !cfg.on) return;
+  if (!c || !(cfg.on || c.campaign_id)) return;
   if (c.status === 'humano' && (!c.human_until || c.human_until > Date.now())) return;
   if (!cfg.key) return store.event(userId, 'error', 'Atendimento: falta a chave da IA (Fusai) nos ajustes do atendimento.');
   const today = new Date().toISOString().slice(0, 10);
   const used = c.replies_day === today ? c.replies : 0;
-  if (used >= MAX_REPLIES_DAY) {
-    if (used === MAX_REPLIES_DAY) { sql.prepare('UPDATE att_convs SET replies = replies + 1 WHERE id = ?').run(c.id); await handoff(userId, cfg, c, 'Muitas mensagens hoje (possível robô ou loop)'); }
+  const max = c.campaign_id ? MAX_REPLIES_CAMPAIGN : MAX_REPLIES_DAY;
+  if (used >= max) {
+    if (used === max) { sql.prepare('UPDATE att_convs SET replies = replies + 1 WHERE id = ?').run(c.id); await handoff(userId, cfg, c, 'Muitas mensagens hoje (possível robô ou loop)'); }
     return;
   }
-  const k = knowledge(userId, cfg);
+  const k = knowledge(userId, cfg, c.campaign_id ? c.product_id : null);
   const msgs = history(c.id).filter((m) => m.role !== 'nota').map((m) => ({ role: m.role === 'cliente' ? 'user' : 'assistant', content: m.text }));
   const out = await ask(cfg, [{ role: 'system', content: SYSTEM(k, cfg, c) }, ...msgs]);
   const pid = Number(out.produto);
-  if (pid && product(userId, pid)) sql.prepare('UPDATE att_convs SET product_id = ? WHERE id = ?').run(pid, c.id);
+  if (pid && !c.campaign_id && product(userId, pid)) sql.prepare('UPDATE att_convs SET product_id = ? WHERE id = ?').run(pid, c.id);
   sql.prepare('UPDATE att_convs SET replies_day = ?, replies = ? WHERE id = ?').run(today, used + 1, c.id);
   c = convById(userId, c.id);
   const answer = String(out.resposta || '').trim();
@@ -322,8 +379,9 @@ async function handoff(userId, cfg, c, reason) {
   // Aviso para o dono pelo WhatsApp principal (o de atendimento não manda para si mesmo).
   if (cfg.owner) {
     const last = history(c.id, 4).filter((m) => m.role === 'cliente').map((m) => `• ${m.text.slice(0, 200)}`).join('\n');
-    const main = wa().get(userId);
-    if (main.state === 'ready') {
+    // Nunca pelo número protegido: usa um dos que enviam.
+    const main = require('./numeros').ready(userId).find((n) => !require('./numeros').isProtected(userId, n.client))?.client;
+    if (main) {
       await main.sendMessage({ phone: cfg.owner, template: `🔔 *Atendimento precisa de você*\n${c.name || 'Cliente'} (+${c.phone})${p ? `\nProduto: ${p.name}` : ''}\nMotivo: ${reason}\n\n${last}\n\nResponda pelo WhatsApp de atendimento. Para devolver à IA: painel → Atendimento.`, extras: { preview: false } })
         .catch((err) => store.event(userId, 'error', `Atendimento: não consegui te avisar no WhatsApp (${err.message}).`));
     }
@@ -343,11 +401,11 @@ async function humanReply(userId, convId, text, { keepHuman = true } = {}) {
 }
 
 // Teste sem WhatsApp: o que a IA responderia a uma mensagem (não envia nada).
-async function simulate(userId, text, { productId } = {}) {
+async function simulate(userId, text, { productId, campanha = false, vars = null, nome = null, historico = [] } = {}) {
   const cfg = config(userId);
   if (!cfg.key) throw new Error('Falta a chave da IA (Fusai) nos ajustes do atendimento');
-  const k = knowledge(userId, cfg);
-  return ask(cfg, [{ role: 'system', content: SYSTEM(k, cfg, { product_id: productId || null }) }, { role: 'user', content: String(text).slice(0, 2000) }]);
+  const k = knowledge(userId, cfg, campanha ? productId : null);
+  return ask(cfg, [{ role: 'system', content: SYSTEM(k, cfg, { product_id: productId || null, campaign_id: campanha ? -1 : null, name: nome, vars: vars && JSON.stringify(vars) }) }, ...historico, { role: 'user', content: String(text).slice(0, 2000) }]);
 }
 
 // Sugestão para o dono revisar e mandar (não envia nada). `pedido`: o que ele quer dizer, em poucas palavras.
@@ -360,5 +418,5 @@ async function sugerir(userId, mensagens, pedido = '') {
 
 module.exports = {
   config: publicConfig, sugerir, saveConfig, isAttendanceKey, attendanceSlot, products, product, findProduct, saveProduct, removeProduct, productView,
-  listConvs, convById, history, setStatus, stats, onIncoming, onOutgoing, humanReply, simulate, inHours, PRODUCT_FIELDS,
+  listConvs, convById, history, setStatus, stats, onIncoming, onCampaignReply, pronta, onOutgoing, humanReply, simulate, inHours, PRODUCT_FIELDS,
 };

@@ -90,6 +90,9 @@ sql.exec(`
 addColumn('campaigns', 'media_ids', "TEXT NOT NULL DEFAULT ''");
 addColumn('campaigns', 'weight', 'REAL NOT NULL DEFAULT 1'); // Ritmo Inteligente: parte do dia (peso)
 addColumn('campaigns', 'max_per_day', 'INTEGER'); // máximo desta campanha por dia (opcional)
+addColumn('campaigns', 'start_at', 'TEXT'); // "AAAA-MM-DD HH:MM": antes disso não sai nada
+addColumn('campaigns', 'ia_product', 'INTEGER'); // produto da base do atendimento: a IA responde quem responder a campanha
+addColumn('campaigns', 'numero', 'TEXT'); // telefone que manda esta campanha (vazio = qualquer um)
 addColumn('schedule_items', 'media_id', 'INTEGER');
 addColumn('schedule_items', 'poll', 'TEXT'); // enquete do conteúdo (JSON, ver poll.js)
 // Opções nativas do WhatsApp (JSON, ver nativo.js): menções, fixar, voz, figurinha, localização, contato, evento...
@@ -314,6 +317,7 @@ const getCampaign = (userId, id) => q(`${campaignStats} WHERE c.user_id = ? AND 
 
 // Item (i) da campanha (k) que pode sair hoje: dia e hora marcados e, no lembrete, quem recebeu a mensagem anterior e não respondeu.
 const DUE = `(i.send_on IS NULL OR i.send_on = date('now', 'localtime'))
+  AND (k.start_at IS NULL OR k.start_at <= strftime('%Y-%m-%d %H:%M', 'now', 'localtime'))
   AND (k.send_until IS NULL OR strftime('%H:%M', 'now', 'localtime') < k.send_until)
   AND (k.follow_id IS NULL OR (
     EXISTS (SELECT 1 FROM campaign_items p WHERE p.campaign_id = k.follow_id AND p.contact_id = i.contact_id AND p.status = 'sent'
@@ -321,10 +325,14 @@ const DUE = `(i.send_on IS NULL OR i.send_on = date('now', 'localtime'))
     AND NOT EXISTS (SELECT 1 FROM send_log l WHERE l.contact_id = i.contact_id AND l.kind = 'campaign' AND l.status = 'sent' AND date(l.created_at) = date('now', 'localtime'))))`;
 
 // Liga a campanha a uma sequência. undefined deixa como está; null tira.
-function setSequence(userId, id, { followId, stopOrigin, sendUntil }) {
+function setSequence(userId, id, { followId, stopOrigin, sendUntil, startAt, iaProduct, numero }) {
   if (!getCampaign(userId, id)) throw new Error('Campanha não encontrada');
   if (followId && (Number(followId) === Number(id) || !getCampaign(userId, followId))) throw new Error('lembrete_de: campanha não encontrada');
   if (sendUntil && !/^([01]\d|2[0-3]):[0-5]\d$/.test(sendUntil)) throw new Error('enviar_ate no formato HH:MM');
+  if (startAt && !/^\d{4}-\d{2}-\d{2} ([01]\d|2[0-3]):[0-5]\d$/.test(startAt)) throw new Error('comecar_em no formato AAAA-MM-DD HH:MM');
+  if (startAt !== undefined) q('UPDATE campaigns SET start_at = ? WHERE id = ?').run(startAt || null, id);
+  if (iaProduct !== undefined) q('UPDATE campaigns SET ia_product = ? WHERE id = ?').run(iaProduct || null, id);
+  if (numero !== undefined) q('UPDATE campaigns SET numero = ? WHERE id = ?').run(numero || null, id);
   if (followId !== undefined) q('UPDATE campaigns SET follow_id = ? WHERE id = ?').run(followId || null, id);
   if (stopOrigin !== undefined) q('UPDATE campaigns SET stop_origin = ? WHERE id = ?').run(stopOrigin || null, id);
   if (sendUntil !== undefined) q('UPDATE campaigns SET send_until = ? WHERE id = ?').run(sendUntil || null, id);

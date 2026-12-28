@@ -38,6 +38,16 @@ sql.exec(`
   CREATE INDEX IF NOT EXISTS vendas_eventos_cliente ON vendas_eventos (user_id, cliente);
 `);
 
+sql.exec(`
+  -- Quem divulga por link próprio e recebe comissão sobre as vendas dele.
+  CREATE TABLE IF NOT EXISTS parceiros (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    codigo  TEXT NOT NULL, nome TEXT NOT NULL, cidade TEXT, email TEXT, telefone TEXT, link TEXT NOT NULL,
+    percentual REAL NOT NULL DEFAULT 35,
+    PRIMARY KEY (user_id, codigo)
+  );
+`);
+
 // A Graph API recebe objetos (targeting, promoted_object, data...) como JSON no corpo.
 const g = (path, { params = {}, ...o } = {}) =>
   social.graph(path, { ...o, params: Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined).map(([k, v]) => [k, typeof v === 'object' ? JSON.stringify(v) : String(v)])) });
@@ -217,6 +227,32 @@ async function resumo(userId, { dias = 30, origem, conta_anuncio } = {}) {
 }
 
 /* ---------- Campanhas ---------- */
+// Parceiros: o código vai no link (utm_campaign), então cadastro e compra chegam com ele em `campanha`.
+function parceiros(userId, { salvar, so_com_venda } = {}) {
+  sql.transaction(() => {
+    for (const p of salvar || []) {
+      const codigo = String(p.codigo || '').trim();
+      if (!/^p-[a-z0-9-]{2,50}$/.test(codigo)) throw new Error(`Código inválido: ${codigo} (use p-nome, em minúsculas)`);
+      const url = new URL(p.link);
+      if (url.searchParams.get('utm_campaign') !== codigo) throw new Error(`${codigo}: o link precisa ter utm_campaign=${codigo}`);
+      const pct = p.percentual === undefined ? 35 : Number(p.percentual);
+      if (!(pct > 0 && pct <= 90)) throw new Error('percentual entre 1 e 90');
+      sql.prepare(`INSERT INTO parceiros (user_id, codigo, nome, cidade, email, telefone, link, percentual) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id, codigo) DO UPDATE SET nome = excluded.nome, cidade = excluded.cidade, email = excluded.email, telefone = excluded.telefone, link = excluded.link, percentual = excluded.percentual`)
+        .run(userId, codigo, String(p.nome).trim(), p.cidade || null, p.email || null, p.telefone || null, p.link, pct);
+    }
+  })();
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const lista = sql.prepare(`SELECT p.*, COALESCE(SUM(e.evento = 'cadastro'), 0) AS cadastros, COALESCE(SUM(e.evento = 'compra'), 0) AS vendas,
+      COALESCE(SUM(CASE WHEN e.evento = 'compra' THEN e.valor END), 0) AS receita,
+      COALESCE(SUM(CASE WHEN e.evento = 'compra' AND e.criado_em <= datetime('now', 'localtime', '-7 days') THEN e.valor END), 0) AS fora_do_prazo
+    FROM parceiros p LEFT JOIN vendas_eventos e ON e.user_id = p.user_id AND e.campanha = p.codigo WHERE p.user_id = ? GROUP BY p.codigo ORDER BY receita DESC, cadastros DESC, p.nome`).all(userId)
+    .filter((p) => !so_com_venda || p.vendas)
+    .map((p) => ({ codigo: p.codigo, nome: p.nome, cidade: p.cidade || undefined, email: p.email || undefined, telefone: p.telefone || undefined, link: p.link, percentual: p.percentual, cadastros: p.cadastros, vendas: p.vendas, receita: r2(p.receita),
+      comissao: r2(p.receita * p.percentual / 100), comissao_liberada: r2(p.fora_do_prazo * p.percentual / 100) }));
+  return { total: lista.length, comissao_total: r2(lista.reduce((a, p) => a + p.comissao, 0)), comissao_liberada: r2(lista.reduce((a, p) => a + p.comissao_liberada, 0)), parceiros: lista };
+}
+
 async function buscarCidade(userId, { cidade }) {
   if (!String(cidade || '').trim()) throw new Error('Informe a cidade');
   const r = await comToken(userId, (token) => g('/search', { token, params: { type: 'adgeolocation', location_types: ['city'], q: cidade, country_code: 'BR', limit: 10 } }));
@@ -337,4 +373,4 @@ async function statusCampanha(userId, { id, status = 'ACTIVE', ate }) {
   });
 }
 
-module.exports = { config, configurar, pixelDe, confereTeto, pixels, criarPixel, registrarEvento, resumo, buscarCidade, criarCampanha, statusCampanha, normFone };
+module.exports = { parceiros, config, configurar, pixelDe, confereTeto, pixels, criarPixel, registrarEvento, resumo, buscarCidade, criarCampanha, statusCampanha, normFone };

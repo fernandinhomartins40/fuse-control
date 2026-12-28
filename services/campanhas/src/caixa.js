@@ -40,7 +40,8 @@ function lista(uid) {
   for (const n of nums) {
     for (const c of conversas.chats(n.chave, { limit: 300 })) {
       const id = `wa~${n.slot}~${c.chat}`;
-      const conv = n.ia && !c.group ? daIa.get(c.phone) : null;
+      const dela = c.group ? null : daIa.get(c.phone);
+      const conv = dela && (dela.slot ? dela.slot === n.slot : n.ia) ? dela : null; // resposta de campanha: a IA atende no número que mandou
       const pendente = !c.group && !n.protegido && !c.last_me && t - c.ts < VALE && (ja.get(id) || 0) < c.ts;
       out.push({ id, canal: 'wa', conta: n.nome, nome: c.name, telefone: c.phone, texto: c.last_body || '', tipo: c.last_type, meu: !!c.last_me, ts: c.ts, novas: c.unread || 0, grupo: c.group,
         // Com a IA ligada neste número, só espera o dono quem ela passou para a equipe.

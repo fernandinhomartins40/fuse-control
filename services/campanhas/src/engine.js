@@ -471,7 +471,16 @@ wa.onBan = (clientKey) => {
 
 // Devolve { item, numero } do próximo envio, ou null se ninguém pode receber agora.
 async function pickItem(userId, cfg, free) {
+  const atend = require('./atendimento');
   for (const k of ritmo.campaignOrder(userId, cfg)) {
+    // Quem responde é a IA: sem ela funcionando, ninguém recebe (a pessoa ficaria falando sozinha).
+    if (k.ia_product && !(await atend.pronta(userId))) {
+      warnOnce(userId, state(userId), 'ia', 'error', `Campanha "${k.name}" esperando: a IA que responde não está funcionando. Confira a chave em Atendimento.`);
+      continue;
+    }
+    if (k.ia_product) state(userId).warned.ia = false;
+    const livres = k.numero ? free.filter((n) => n.key === k.numero) : free;
+    if (!livres.length) continue;
     const list = store.candidates(userId, cfg.cooldownDays, 100, k.id);
     const cold = list.filter((i) => !i.warm).slice(0, 10).map((i) => i.phone);
     const warm = new Set();
@@ -479,7 +488,7 @@ async function pickItem(userId, cfg, free) {
     if (warm.size) store.markWarm(userId, [...warm]);
     const hot = (i) => i.warm || warm.has(i.phone);
     for (const item of [...list.filter(hot), ...list.filter((i) => !hot(i))]) {
-      const numero = await numberFor(userId, item, free);
+      const numero = await numberFor(userId, item, livres);
       if (numero) return { item, numero };
     }
   }
@@ -677,6 +686,8 @@ wa.onIncoming = (clientKey, m) => {
     const c = store.contactByPhone(userId, String(m.phone || ''));
     if (!c) return;
     store.registerReply(userId, c);
+    const saiu = c.opted_out || isOptOut(m.body, store.getConfig(userId).optoutWords);
+    if (!saiu) require('./atendimento').onCampaignReply(userId, clientKey, m, c);
     if (!c.opted_out && isOptOut(m.body, store.getConfig(userId).optoutWords)) {
       store.optOut(userId, c.id);
       store.closeBlockedItems(userId);

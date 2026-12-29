@@ -262,7 +262,7 @@
       const liga = pode && btn(r.remotoErro ? 'Tentar ligar de novo' : 'Ligar Remote Control', () => fazer(liga, () => api('remoto', { id, modo: modo.value })), { icone: 'plug' });
       remoto.hidden = !r.remoto && !r.remotoErro && !pode;
       remoto.replaceChildren(...(r.remoto ? [h('a', { href: r.remoto, target: '_blank', rel: 'noopener noreferrer' }, 'Remote Control ligado: abrir no Claude')] : r.remotoErro ? [h('span', {}, `O Remote Control não ficou ligado: ${r.remotoErro}`)] : []), ...(liga ? [liga] : []));
-      avisos.replaceChildren(...(r.erro ? [aviso(r.erro)] : []), ...(situacao === 'esperando_pc' ? [aviso('Esta conversa espera uma resposta sua no VS Code do computador. Responda por lá, ou pelo remoto do Claude.', false)] : []));
+      avisos.replaceChildren(...(r.erro ? [aviso(r.erro)] : []), ...(r.limite && situacao === 'parada' ? [btn('Trocar de conta e continuar', () => irContas(ia), { icone: 'users', cls: 'forte' })] : []), ...(situacao === 'esperando_pc' ? [aviso('Esta conversa espera uma resposta sua no VS Code do computador. Responda por lá, ou pelo remoto do Claude.', false)] : []));
       avisos.hidden = !avisos.children.length;
       const mp = JSON.stringify(r.pedidos);
       if (mp !== marcaPedidos) { marcaPedidos = mp; pedidos.replaceChildren(...r.pedidos.map(pedido)); }
@@ -301,6 +301,7 @@
           const r = await api('conversa', { ia, id, versao, limite });
           if (eu !== vez || g !== girando) return;
           if (falhas) { falhas = 0; avisos.replaceChildren(); }
+          if (r.seguiu && r.seguiu !== id) { seguir(r.seguiu); return; } // continuou numa cópia, na conta nova
           if (!r.igual) { situacao = r.situacao; pintar(r); versao = r.versao; }
           await dormir(150);
         } catch (e) {
@@ -651,7 +652,7 @@
     tela({ titulo: `Contas do ${nomeIa}`, corpo, volta: () => { if (/^#\/(p|c)?\?/.test(de)) location.hash = de; else ir(''); } });
     const abas = h('div', { class: 'vs-tripla' }, Object.entries(IAS).map(([k, n]) => btn(n, () => ir('contas', { ia: k, de }), { cls: k === ia ? 'forte' : '', 'aria-pressed': String(k === ia) })));
     const onde = h('div', { class: 'vs-contas' });
-    let c = null, recado = null, trocando = false, antigo = null; // antigo: o Fuse Remoto, que sabe entrar numa conta nova do Claude
+    let paradas = [], c = null, recado = null, trocando = false, antigo = null; // antigo: o Fuse Remoto, que sabe entrar numa conta nova do Claude
     const buscar = async () => { c = await api('contas', { ia }); if (ia === 'claude') contas = c; };
     const agir = async (indo, fn) => { trocando = true; recado = aviso(indo, false); pintar(); try { recado = await fn() || null; } catch (e) { recado = aviso(e.message); } trocando = false; pintar(); };
     function remoto() {
@@ -681,25 +682,35 @@
       onde.replaceChildren(...[recado, antigo?.login?.estado && aviso(antigo.login.msg, antigo.login.estado === 'erro'),
         c.contas.length ? h('div', { class: 'vs-lista' }, c.contas.map((x) => h('button', { type: 'button', class: 'vs-item', disabled: trocando, 'aria-current': x.email === c.atual && 'true', onclick: () => (x.email === c.atual ? conferir() : trocar(x.email)) },
           h('i', { class: `vs-ponto ${x.email === c.atual ? 'aberta' : ''}` }), h('span', {}, h('b', {}, x.nome || x.email), h('small', {}, [x.nome && x.email, x.email === c.atual && 'em uso aqui, toque para ver os limites', x.email === c.vscode && 'no VS Code'].filter(Boolean).join(' · ')))))) : aviso(`Nenhuma conta do ${nomeIa} neste computador.`),
-        h('p', { class: 'vs-trilha' }, ia === 'antigravity' ? 'O Antigravity guarda uma conta só. Para usar outra, é preciso sair e entrar pelo computador.' : 'Um toque troca. Vale para as conversas daqui, a partir da próxima mensagem. Quem está trabalhando termina na conta em que começou, e o VS Code do computador não muda.'),
+        h('p', { class: 'vs-trilha' }, ia === 'antigravity' ? 'O Antigravity guarda uma conta só. Para usar outra, é preciso sair e entrar pelo computador.' : 'Um toque troca. Vale para as conversas daqui, a partir da próxima mensagem. Quem parou no limite continua sozinha na conta nova, com o histórico dela. O VS Code do computador não muda.'),
+        paradas.length && h('div', {}, h('h2', {}, 'Pararam no limite'), h('div', { class: 'vs-lista' }, paradas.map((x) => h('button', { type: 'button', class: 'vs-item', disabled: trocando, onclick: () => seguirParada(x) }, h('span', {}, h('b', {}, x.titulo), h('small', {}, [nomeDe(x.projeto), x.situacao === 'no_pc' && 'aberta no VS Code', ha(x.em)].filter(Boolean).join(' · '))), h('em', {}, 'Continuar'))))),
         entrar(), remoto()].filter(Boolean));
     };
     const limites = (r) => (r.limites || []).filter((l) => LIMITE[l.tipo]).map((l) => `${ia === 'antigravity' && l.de ? `${l.de}: ` : ''}${Math.round(l.porcento)}% usado ${LIMITE[l.tipo]}`).join(', ');
+    let continuando = '';
     async function conferir() {
       const email = c.atual;
       recado = aviso(`Em uso: ${email}. Conferindo os limites…`, false); pintar();
       const r = await api('conferirConta', { ia }).catch(() => null);
       if (c.atual !== email) return; // já trocou de novo
-      recado = r?.ok ? aviso(`Em uso: ${email}. Funcionando: ${limites(r)}.`, false) : aviso(`${email} está em uso, mas o ${nomeIa} não confirmou os limites dela. Se a próxima mensagem falhar, a conta pode estar sem plano ou precisar entrar de novo.`);
+      recado = r?.ok ? aviso(`${continuando}Em uso: ${email}. Funcionando: ${limites(r)}.`, false) : aviso(`${email} está em uso, mas o ${nomeIa} não confirmou os limites dela. Se a próxima mensagem falhar, a conta pode estar sem plano ou precisar entrar de novo.`);
       pintar();
     }
+    const verParadas = () => (ia === 'claude' ? api('paradas', { ia }).then((x) => { paradas = x; pintar(); }, () => {}) : null);
+    function seguirParada(x) {
+      if (x.situacao === 'no_pc' && !confirm('Esta conversa também está aberta no VS Code do computador.\n\nPode continuar por aqui. Quando voltar ao computador, feche a aba dela e abra de novo pelo histórico.')) return;
+      agir('Continuando…', async () => { const r = await api('continuar', { ia, id: x.id }); ir('c', { ia, id: r.id, p: x.projeto }); });
+    }
     async function trocar(email) {
-      await agir('Trocando…', async () => { c = await api('trocarConta', { ia, email }); if (ia === 'claude') contas = c; });
-      if (c.atual === email) conferir();
+      let n = 0;
+      await agir('Trocando…', async () => { c = await api('trocarConta', { ia, email }); n = c.continuando || 0; if (ia === 'claude') contas = c; });
+      if (c.atual !== email) return;
+      if (n) continuando = `${n === 1 ? '1 conversa que parou no limite está continuando' : `${n} conversas que pararam no limite estão continuando`} nesta conta. `;
+      await conferir(); continuando = ''; verParadas();
     }
     const antigas = () => (ia === 'claude' ? fetch('/remoto/contas', { cache: 'no-store' }).then((r) => r.json()).then((r) => { antigo = r; }, () => {}) : null);
     corpo.append(abas, onde);
-    carregar(onde, async () => { await buscar(); pintar(); return [...onde.childNodes]; });
+    carregar(onde, async () => { await buscar(); pintar(); verParadas(); return [...onde.childNodes]; });
     (async () => { while (eu === vez) { if (c && !document.hidden && !trocando && !onde.querySelector('details[open]')) { await antigas(); await api('contas', { ia }).then((x) => { if (!trocando) { c = x; pintar(); } }, () => {}); } await dormir(c?.login?.codigo ? 2500 : 5000); } })();
   }
   function telaMais() {

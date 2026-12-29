@@ -46,7 +46,7 @@ const METODOS = {
   remoto: (a) => claude.remoto(a),
   ajustes: (a) => claude.ajustes({ ...a, caminho: a.id ? '' : pc.pasta(a.projeto) }),
   ajustar: (a) => claude.ajustar({ ...a, caminho: a.id ? '' : pc.pasta(a.projeto) }),
-  contas: daConta('verContas'), trocarConta: daConta('trocarConta'), conferirConta: daConta('conferirConta'), entrarConta: daConta('entrarConta'), remotoGeral: daConta('remotoGeral'),
+  contas: daConta('verContas'), trocarConta: daConta('trocarConta'), conferirConta: daConta('conferirConta'), entrarConta: daConta('entrarConta'), continuar: daConta('continuar'), paradas: daConta('paradas'), remotoGeral: daConta('remotoGeral'),
   parar: ({ ia, id }) => IA(ia).parar(id),
   pararTudo() { claude.pararTudo(); codex.pararTudo(); antigravity.pararTudo(); pc.pararTudo(); return { ok: true }; },
 };

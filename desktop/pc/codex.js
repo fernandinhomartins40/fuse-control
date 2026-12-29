@@ -96,7 +96,17 @@ function largar() { if (!srv) return; srv.velho = true; for (const c of conversa
 
 let entrada = null; // login novo em andamento: { estado, url, codigo, msg }
 const verContas = () => ({ atual: contas.atual()?.email || null, vscode: contas.lista().find((c) => c.dir === contas.PADRAO)?.email || null, contas: contas.lista().map((c) => ({ email: c.email, nome: '' })), login: entrada && { estado: entrada.estado, url: entrada.url, codigo: entrada.codigo, msg: entrada.msg }, remoto: { ligado: querRemoto(), estado: srv?.remoto.estado || 'disabled', erro: srv?.remoto.erro || '', codigo: srv?.remoto.codigo || '' } });
-function trocarConta({ email }) { const antes = contas.atual()?.dir; if (contas.escolher(String(email || '')).dir !== antes) largar(); return verContas(); }
+const CONTINUE = 'O limite de uso acabou e a conta foi trocada. Continue de onde parou.';
+const continuar = ({ id }) => { const c = conversas.get(id); return c?.trabalhando ? { id } : enviar({ id, caminho: c?.pasta, texto: CONTINUE, modo: c?.modo || 'auto', assumir: true }); };
+const tentar = (id) => continuar({ id }).catch((e) => { const c = vivo(id); c.erro = e.message; c.ver++; });
+function trocarConta({ email }) {
+  const antes = contas.atual()?.dir;
+  if (contas.escolher(String(email || '')).dir === antes) return { ...verContas(), continuando: 0 };
+  largar();
+  const paradas = [...conversas].filter(([, c]) => c.limite && !c.trabalhando).map(([id]) => id);
+  paradas.forEach(tentar);
+  return { ...verContas(), continuando: paradas.length };
+}
 async function conferirConta() {
   const r = (await (await servidor()).pedir('account/rateLimits/read', {})).rateLimits || {};
   const limites = [r.primary, r.secondary].filter(Boolean).map((j) => ({ tipo: j.windowDurationMins > 1440 ? 'weekly_all' : 'session', porcento: j.usedPercent, volta: j.resetsAt ? j.resetsAt * 1000 : null, de: '' }));
@@ -158,11 +168,11 @@ function receber(s, m) {
   else if (m.method === 'item/started' || m.method === 'item/completed') { c.itens.set(q.item.id, q.item); if (m.method === 'item/completed' && q.item.type === 'agentMessage') c.parcial = ''; }
   else if (m.method === 'item/agentMessage/delta') { if (c.parcialDe !== q.itemId) { c.parcialDe = q.itemId; c.parcial = ''; } c.parcial += q.delta || ''; }
   else if (m.method === 'serverRequest/resolved') c.pedidos.delete(String(q.requestId));
-  else if (m.method === 'error') { if (!q.willRetry) c.erro = q.error?.message || 'erro do Codex'; }
-  else if (m.method === 'turn/completed') { c.trabalhando = false; c.turno = null; c.parcial = ''; c.pedidos.clear(); if (q.turn?.status === 'failed') c.erro = q.turn.error?.message || c.erro || 'O Codex parou com um erro.'; }
+  else if (m.method === 'error') { if (!q.willRetry) { c.erro = q.error?.message || 'erro do Codex'; if (q.error?.codexErrorInfo === 'usageLimitExceeded') c.limite = true; } }
+  else if (m.method === 'turn/completed') { c.trabalhando = false; c.turno = null; c.parcial = ''; c.pedidos.clear(); if (q.turn?.error?.codexErrorInfo === 'usageLimitExceeded') c.limite = true; if (q.turn?.status === 'failed') c.erro = q.turn.error?.message || c.erro || 'O Codex parou com um erro.'; }
   else return;
   c.ver++;
-  if (s.velho) { if (!c.trabalhando) c.carregada = false; fecharAntigos(); }
+  if (s.velho) { if (!c.trabalhando) { c.carregada = false; if (c.limite) setImmediate(tentar, q.threadId); } fecharAntigos(); }
 }
 
 const recente = (f) => { try { return Date.now() - fs.statSync(f).mtimeMs < 15_000; } catch { return false; } };
@@ -197,7 +207,7 @@ async function ler(id, limite = 60) {
   const texto = c?.parcial ? 'Escrevendo a resposta' : u ? u.fazendo : 'Pensando';
   if (c && c.agora?.texto !== texto) c.agora = { texto, desde: Date.now() };
   const agora = sit === 'trabalhando' || sit === 'trabalhando_pc' ? { texto, ms: c?.agora ? Date.now() - c.agora.desde : 0 } : null;
-  return { versao: v, agora, remoto: '', remotoErro: '', titulo: (t?.name || t?.preview || 'Nova conversa').replace(/\s+/g, ' ').slice(0, 120), situacao: sit, mensagens: msgs.slice(-limite), temMais: msgs.length > limite, parcial: c?.parcial || '', erro: c?.erro || '', modo: c?.modo || null, pedidos: c ? [...c.pedidos.values()].map((x) => x.publico) : [] };
+  return { versao: v, limite: Boolean(c?.limite), agora, remoto: '', remotoErro: '', titulo: (t?.name || t?.preview || 'Nova conversa').replace(/\s+/g, ' ').slice(0, 120), situacao: sit, mensagens: msgs.slice(-limite), temMais: msgs.length > limite, parcial: c?.parcial || '', erro: c?.erro || '', modo: c?.modo || null, pedidos: c ? [...c.pedidos.values()].map((x) => x.publico) : [] };
 }
 
 async function enviar({ id, caminho, texto, imagens = [], modo = 'auto', assumir = false }) {
@@ -215,7 +225,7 @@ async function enviar({ id, caminho, texto, imagens = [], modo = 'auto', assumir
   }
   if (!id) id = (await s.pedir('thread/start', { cwd: caminho, ...pol })).thread.id;
   c = vivo(id);
-  Object.assign(c, { srv: s, carregada: true, pasta: caminho || c.pasta || '', modo, erro: '', trabalhando: true, ver: c.ver + 1 });
+  Object.assign(c, { srv: s, carregada: true, pasta: caminho || c.pasta || '', modo, erro: '', limite: false, trabalhando: true, ver: c.ver + 1 });
   try {
     const sandboxPolicy = pol.sandbox === 'read-only' ? { type: 'readOnly', networkAccess: false } : undefined;
     const r = await s.pedir('turn/start', { threadId: id, input, approvalPolicy: pol.approvalPolicy, ...(sandboxPolicy && { sandboxPolicy }) });
@@ -238,4 +248,4 @@ async function parar(id) {
 }
 function pararTudo() { for (const s of abertos) s.proc.kill(); }
 
-module.exports = { listar, ler, versao, enviar, responder, parar, pararTudo, conversas, verContas, trocarConta, conferirConta, entrarConta, remotoGeral, iniciar };
+module.exports = { listar, ler, versao, enviar, responder, parar, pararTudo, conversas, verContas, trocarConta, conferirConta, entrarConta, remotoGeral, iniciar, continuar };

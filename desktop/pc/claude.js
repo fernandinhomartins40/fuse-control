@@ -211,6 +211,7 @@ function versao(id) {
 }
 function ler(id, limite = 60) {
   const f = arquivoDe(id), p = vivos.get(id);
+  if (!f && !p && seguiu.has(id)) return { ...ler(seguiu.get(id), limite), seguiu: seguiu.get(id) };
   if (!f && !p) throw new Error('Não achei esta conversa no computador.');
   const v = versao(id);
   let msgs = [], temMais = false;
@@ -232,7 +233,7 @@ function ler(id, limite = 60) {
     const u = msgs.findLast((m) => m.de === 'acao' && !m.pronta) || msgs.at(-1);
     agora = { texto: u?.de === 'acao' && !u.pronta ? u.fazendo : 'Pensando', ms: u?.em ? Math.max(0, Date.now() - u.em) : 0 };
   }
-  return { versao: v, agora, remoto: p?.remoto || '', remotoErro: p?.remotoErro || '', titulo: (f && meta(f).titulo) || 'Nova conversa', situacao: sit, mensagens: msgs, temMais, parcial: p?.parcial || '', erro: p?.erro || '', modo: p?.modo || null, pedidos: p ? [...p.pedidos.values()].map((q) => q.publico) : [] };
+  return { versao: v, seguiu: seguiu.get(id) || '', limite: Boolean(p?.limite), agora, remoto: p?.remoto || '', remotoErro: p?.remotoErro || '', titulo: (f && meta(f).titulo) || 'Nova conversa', situacao: sit, mensagens: msgs, temMais, parcial: p?.parcial || '', erro: p?.erro || '', modo: p?.modo || null, pedidos: p ? [...p.pedidos.values()].map((q) => q.publico) : [] };
 }
 
 // ---- Conversar ----
@@ -370,6 +371,48 @@ async function ajustar({ o, valor, ...a }) {
 }
 const agora = (p, texto) => { if (p.agora?.texto === texto) return false; p.agora = { texto, desde: Date.now() }; return true; };
 
+// ---- Parou no limite de uso: a troca de conta faz continuar ----
+const CONTINUE = 'O limite de uso acabou e a conta foi trocada. Continue de onde parou.';
+const eLimite = (erro, t) => (!erro || erro === 'rate_limit') && /^You.ve hit your .{0,40}limit/i.test(String(t || '').trim());
+const seguiu = new Map(); // conversa -> a cópia que continuou no lugar dela
+function continuar({ id }) {
+  const p = vivos.get(id);
+  if (p?.trabalhando) return { id };
+  return enviar({ id, texto: CONTINUE, modo: p?.modo || 'auto', modelo: p?.modelo || '', assumir: true });
+}
+const tentar = (id) => { try { continuar({ id }); return true; } catch (e) { const p = vivos.get(id); if (p) { p.erro = e.message; p.ver++; } return false; } };
+// O Claude prende a conversa à conta em que ela nasceu. Quando recusa, ele mesmo manda seguir numa cópia, e às vezes repetir a mensagem.
+function recusou(p) {
+  const r = p.recusa; p.recusa = '';
+  if (!r || !p.mandou || p.refez >= 2) return false;
+  const refez = (p.refez || 0) + 1;
+  if (r === 'repetir') { p.refez = refez; mandar(p, p.mandou); return true; }
+  const n = abrir({ id: crypto.randomUUID(), caminho: p.caminho, modo: p.modo, modelo: p.modelo, retomar: true, copiaDe: p.id });
+  n.refez = refez; seguiu.set(p.id, n.id); p.erro = '';
+  mandar(n, p.mandou); encerrar(p);
+  return true;
+}
+// Conversas de qualquer projeto que terminaram no aviso de limite nos últimos dias, inclusive as do VS Code.
+function paradas() {
+  const out = [], desde = Date.now() - 3 * 86400_000, ab = abertas();
+  for (const d of fs.existsSync(PROJETOS) ? fs.readdirSync(PROJETOS) : []) {
+    let nomes = []; try { nomes = fs.readdirSync(path.join(PROJETOS, d)); } catch { continue; }
+    for (const n of nomes) {
+      const id = n.slice(0, -6), f = path.join(PROJETOS, d, n);
+      if (!n.endsWith('.jsonl') || !UUID.test(id) || seguiu.has(id)) continue;
+      try {
+        const st = fs.statSync(f); if (st.mtimeMs < desde) continue;
+        const l = linhas(trecho(f, Math.max(0, st.size - 131072), Math.min(st.size, 131072)));
+        const u = l.findLast((x) => (x.type === 'assistant' || (x.type === 'user' && !x.isMeta)) && !x.isSidechain);
+        const sit = situacao(id, ab);
+        if (!u?.isApiErrorMessage || !eLimite(u.error, textoDe(u.message?.content)) || !['fechada', 'parada', 'no_pc'].includes(sit)) continue;
+        out.push({ id, projeto: u.cwd, titulo: meta(f).titulo || 'Conversa', em: Date.parse(u.timestamp) || st.mtimeMs, situacao: sit });
+      } catch { /* arquivo sendo gravado */ }
+    }
+  }
+  return out.sort((a, b) => b.em - a.em).slice(0, 20);
+}
+
 function receber(p, m) {
   p.ultimo = Date.now();
   if (m.type === 'control_response' && p.respostas.has(m.response?.request_id)) return p.respostas.get(m.response.request_id)(m.response);
@@ -385,6 +428,9 @@ function receber(p, m) {
   } else if (m.type === 'assistant') {
     p.trabalhando = true;
     if (!m.parent_tool_use_id) {
+      const t = textoDe(m.message?.content);
+      if (eLimite(m.error, t)) p.limite = true;
+      if (/^Nothing was sent\b/.test(t)) p.recusa = /send your message again/i.test(t) ? 'repetir' : /current sign-in/i.test(t) ? 'copia' : '';
       p.parcial = '';
       const u = (m.message?.content || []).findLast?.((b) => b.type === 'tool_use');
       if (u) agora(p, fazendo(u.name, u.input));
@@ -400,7 +446,11 @@ function receber(p, m) {
     p.pedidos.set(m.request_id, { entrada: input, sugestoes, publico: { id: m.request_id, nome: nomeAcao(nome), texto: resumo(nome, input), detalhe: cortar(detalhe(nome, input), 6000), plano: nome === 'ExitPlanMode', sempre: sugestoes.length > 0, perguntas: nome === 'AskUserQuestion' ? input.questions : null } });
   } else if (m.type === 'control_request') return escrever(p, { type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: 'não suportado' } });
   else if (m.type === 'control_cancel_request') p.pedidos.delete(m.request_id);
-  else if (m.type === 'result') { p.trabalhando = false; p.parcial = ''; p.agora = null; p.erro = m.is_error ? String(m.result || m.errors?.join('\n') || 'O Claude parou com um erro.').slice(0, 500) : ''; }
+  else if (m.type === 'result') { p.trabalhando = false; p.parcial = ''; p.agora = null; p.erro = m.is_error ? String(m.result || m.errors?.join('\n') || 'O Claude parou com um erro.').slice(0, 500) : '';
+    if (m.is_error && eLimite('', m.result)) p.limite = true;
+    if (recusou(p)) return;
+    if (p.limite && outraConta(p)) setImmediate(tentar, p.id); // a conta já tinha sido trocada enquanto ela trabalhava
+  }
   else return;
   p.ver++;
 }
@@ -427,10 +477,15 @@ function enviar({ id, caminho, texto, imagens = [], modo = 'auto', modelo = '', 
   }
   if (p.modelo !== modelo) { controle(p, { subtype: 'set_model', model: modelo || 'default' }); p.modelo = modelo; }
   if (p.modo !== modo) { controle(p, { subtype: 'set_permission_mode', mode: modo }); p.modo = modo; }
-  escrever(p, { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null });
-  Object.assign(p, { trabalhando: true, erro: '', ultimo: Date.now(), ver: p.ver + 1 });
-  if (!p.agora) agora(p, 'Pensando');
+  p.refez = 0;
+  mandar(p, content);
   return { id: p.id };
+}
+function mandar(p, content) {
+  p.mandou = content;
+  escrever(p, { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null });
+  Object.assign(p, { trabalhando: true, limite: false, recusa: '', erro: '', ultimo: Date.now(), ver: p.ver + 1 });
+  if (!p.agora) agora(p, 'Pensando');
 }
 
 function responder({ id, pedido, permitir, sempre, respostas, motivo }) {
@@ -453,8 +508,9 @@ function parar(id) {
 const verContas = () => ({ atual: contas.atual(), vscode: contas.doVscode(), contas: contas.lista(), ocupadas: [...vivos.values()].filter((p) => p.trabalhando || p.pedidos.size).length });
 function trocarConta({ email }) {
   contas.escolher(String(email || ''));
-  for (const p of [...vivos.values()]) if (outraConta(p)) encerrar(p); // reabre na conta nova na próxima mensagem
-  return verContas();
+  let continuando = 0;
+  for (const p of [...vivos.values()]) if (outraConta(p)) { if (p.limite) continuando += tentar(p.id); else encerrar(p); } // as outras reabrem na conta nova na próxima mensagem
+  return { ...verContas(), continuando };
 }
 // Abre o Claude sem mandar mensagem, para renovar o login e ver se a conta responde. Não gasta uso.
 async function conferirConta() {
@@ -488,4 +544,4 @@ function encerrar(p) { p.saindo = true; vivos.delete(p.id); p.proc.stdin.end(); 
 function pararTudo() { for (const p of [...vivos.values()]) { controle(p, { subtype: 'interrupt' }); encerrar(p); } }
 setInterval(() => { for (const p of [...vivos.values()]) if (!p.trabalhando && !p.pedidos.size && Date.now() - p.ultimo > (p.remoto ? OCIOSO_REMOTO : OCIOSO)) encerrar(p); }, 60_000).unref();
 
-module.exports = { listar, ler, versao, enviar, remoto, ajustes, ajustar, pedaco, trechoArquivo, responder, parar, pararTudo, abertas, mensagens, pastaDe, vivos, verContas, trocarConta, conferirConta };
+module.exports = { listar, ler, versao, enviar, remoto, ajustes, ajustar, pedaco, trechoArquivo, responder, parar, pararTudo, abertas, mensagens, pastaDe, vivos, verContas, trocarConta, conferirConta, continuar, paradas, eLimite };

@@ -76,7 +76,7 @@ test('arquivo mandado pelo Claude passa do PC para o celular, inteiro ou por fai
   const server = app.listen(0), base = `http://127.0.0.1:${server.address().port}`, chave = { Authorization: `Bearer ${'r'.repeat(48)}` };
   let vivo = true;
   t.after(() => { vivo = false; server.close(); server.closeAllConnections(); delete process.env.REMOTE_TOKEN; fs.rmSync(d, { recursive: true }); });
-  (async () => { while (vivo) for (const p of (await (await fetch(`${base}/api/pc/pedidos`, { headers: chave })).json()).pedidos) atender(p).then((r) => fetch(`${base}/api/pc/resposta`, { method: 'POST', headers: { ...chave, 'Content-Type': 'application/json' }, body: JSON.stringify(r) })); })().catch(() => {});
+  (async () => { while (vivo) for (const p of (await (await fetch(`${base}/api/pc/pedidos`, { headers: chave })).json()).pedidos) atender(p).then((r) => fetch(`${base}/api/pc/resposta`, { method: 'POST', headers: { ...chave, 'Content-Type': 'application/json' }, body: JSON.stringify(r) })).catch(() => {}); })().catch(() => {});
   await new Promise((r) => setTimeout(r, 50));
   const pega = (n, headers = {}, mais = '') => fetch(`${base}/vscode/arquivo?id=x&envio=envio1&n=${n}${mais}`, { headers, redirect: 'manual' });
   const corpo = async (r) => Buffer.from(await r.arrayBuffer());
@@ -116,7 +116,7 @@ test('arquivos do computador: navega pelos discos e o arquivo chega inteiro ao c
   require('../src/routes/vscode')(app, { views, db: null, requireLogin: (q, s, n) => (logado ? n() : s.redirect('/login')), audit: (a) => registros.push(a) });
   const server = app.listen(0), base = `http://127.0.0.1:${server.address().port}`, chave = { Authorization: `Bearer ${'r'.repeat(48)}` };
   t.after(() => { vivo = false; server.close(); server.closeAllConnections(); delete process.env.REMOTE_TOKEN; fs.rmSync(d, { recursive: true }); });
-  (async () => { while (vivo) for (const p of (await (await fetch(`${base}/api/pc/pedidos`, { headers: chave })).json()).pedidos) atender(p).then((r) => fetch(`${base}/api/pc/resposta`, { method: 'POST', headers: { ...chave, 'Content-Type': 'application/json' }, body: JSON.stringify(r) })); })().catch(() => {});
+  (async () => { while (vivo) for (const p of (await (await fetch(`${base}/api/pc/pedidos`, { headers: chave })).json()).pedidos) atender(p).then((r) => fetch(`${base}/api/pc/resposta`, { method: 'POST', headers: { ...chave, 'Content-Type': 'application/json' }, body: JSON.stringify(r) })).catch(() => {}); })().catch(() => {});
   await new Promise((r) => setTimeout(r, 50));
   const pega = (caminho, mais = '') => fetch(`${base}/vscode/arquivo?${new URLSearchParams({ caminho })}${mais}`, { redirect: 'manual' });
   let r = await pega(foto);

@@ -21,6 +21,7 @@ function pedir(metodo, args) {
     const id = crypto.randomUUID();
     const fim = (r) => { clearTimeout(t); state.pendentes.delete(id); res(r); };
     const t = setTimeout(() => { state.fila = state.fila.filter((p) => p.id !== id); fim({ ok: false, erro: 'O computador não respondeu a tempo.' }); }, METODOS[metodo]);
+    t.unref(); // um pedido pendente não segura o painel na hora de desligar
     state.pendentes.set(id, fim);
     state.fila.push({ id, metodo, args });
     state.espera?.();

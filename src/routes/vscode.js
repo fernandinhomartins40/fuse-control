@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const express = require('express');
 
 // Método -> prazo em ms. Só estes chegam ao PC.
-const METODOS = { projetos: 30e3, pastas: 20e3, criarPasta: 20e3, repos: 60e3, clonar: 20e3, abrirVscode: 20e3, arquivos: 20e3, lerArquivo: 30e3, salvarArquivo: 20e3, buscar: 40e3, gitEstado: 40e3, gitDiff: 40e3, gitCommit: 60e3, gitEnviar: 40e3, gitReceber: 20e3, terminal: 20e3, lerTarefa: 40e3, tarefas: 20e3, pararTarefa: 20e3, conversas: 60e3, conversa: 60e3, enviar: 60e3, responder: 20e3, remoto: 20e3, pedaco: 60e3, ajustes: 60e3, ajustar: 60e3, parar: 40e3, pararTudo: 20e3 };
+const METODOS = { projetos: 30e3, pastas: 20e3, criarPasta: 20e3, repos: 60e3, clonar: 20e3, abrirVscode: 20e3, arquivos: 20e3, lerArquivo: 30e3, salvarArquivo: 20e3, buscar: 40e3, disco: 40e3, pedacoDisco: 60e3, gitEstado: 40e3, gitDiff: 40e3, gitCommit: 60e3, gitEnviar: 40e3, gitReceber: 20e3, terminal: 20e3, lerTarefa: 40e3, tarefas: 20e3, pararTarefa: 20e3, conversas: 60e3, conversa: 60e3, enviar: 60e3, responder: 20e3, remoto: 20e3, pedaco: 60e3, ajustes: 60e3, ajustar: 60e3, parar: 40e3, pararTudo: 20e3 };
 const REGISTRAR = new Set(['criarPasta', 'clonar', 'abrirVscode', 'salvarArquivo', 'gitCommit', 'gitEnviar', 'gitReceber', 'terminal', 'enviar', 'remoto', 'ajustar', 'parar', 'pararTudo']);
 const state = { at: 0, fila: [], espera: null, pendentes: new Map() };
 
@@ -53,16 +53,16 @@ module.exports = (app, ctx) => {
   // ---- Dono, no celular ----
   const pagina = (corpo, scripts = []) => views.page('VS Code, Fuse Control', `<link rel="stylesheet" href="${views.asset('vscode.css')}">${corpo}`, { app: false, scripts });
 
-  const ICONES = ['arrow-left', 'arrow-up', 'chevron-right', 'plus', 'search', 'folder', 'file', 'folder-git-2', 'terminal', 'messages', 'git-branch', 'square', 'x', 'image', 'monitor', 'external-link', 'users', 'ellipsis', 'rocket', 'circle-check', 'triangle-alert', 'log-out', 'pencil', 'copy', 'plug', 'mic', 'sliders', 'download'];
+  const ICONES = ['arrow-left', 'arrow-up', 'chevron-right', 'plus', 'search', 'folder', 'file', 'folder-git-2', 'terminal', 'messages', 'git-branch', 'square', 'x', 'image', 'monitor', 'external-link', 'users', 'ellipsis', 'rocket', 'circle-check', 'triangle-alert', 'log-out', 'pencil', 'copy', 'plug', 'mic', 'sliders', 'download', 'hard-drive', 'share-2'];
 
-  // Arquivo que o Claude mandou na conversa: vem do PC em pedaços e passa direto, sem ficar guardado aqui.
+  // Arquivo que o Claude mandou na conversa, ou qualquer um dos discos (`caminho`): vem do PC em pedaços e passa direto, sem ficar guardado aqui.
   // Aceita Range, que é como o celular toca vídeo.
   const TIPOS = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf' };
   const PEDACO = 1024 * 1024;
   app.get('/vscode/arquivo', requireLogin, async (req, res) => {
-    const { id, envio, n, baixar } = req.query;
+    const { id, envio, n, baixar, caminho } = req.query;
     if (!online()) return res.status(503).type('text').send('O computador está desligado ou sem internet.');
-    const pegar = (ini, tam) => pedir('pedaco', { id: String(id), envio: String(envio), n: Number(n), ini, tam });
+    const pegar = (ini, tam) => (caminho ? pedir('pedacoDisco', { caminho: String(caminho), ini, tam }) : pedir('pedaco', { id: String(id), envio: String(envio), n: Number(n), ini, tam }));
     const cab = await pegar(0, 0);
     if (!cab.ok) return res.status(404).type('text').send(cab.erro);
     const { nome, total } = cab.dados, tipo = TIPOS[nome.split('.').pop().toLowerCase()];
@@ -73,6 +73,7 @@ module.exports = (app, ctx) => {
     if (faixa === -1) return res.status(416).set('Content-Range', `bytes */${total}`).end();
     let ini = 0, fim = total - 1;
     if (Array.isArray(faixa) && faixa.type === 'bytes' && faixa.length === 1) { ({ start: ini, end: fim } = faixa[0]); res.status(206).set('Content-Range', `bytes ${ini}-${fim}/${total}`); }
+    if (caminho && baixar && !ini && req.method === 'GET') audit({ action: 'vscode.baixar', target: String(caminho).slice(0, 200) });
     res.set('Content-Length', String(fim - ini + 1));
     if (req.method === 'HEAD' || !total) return res.end();
     const proximo = (de) => (de > fim ? null : pegar(de, Math.min(PEDACO, fim - de + 1)));

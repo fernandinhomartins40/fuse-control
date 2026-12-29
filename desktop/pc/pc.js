@@ -137,6 +137,35 @@ async function buscar({ projeto, texto }) {
   return { nomes, linhas: dentroDe };
 }
 
+// ---- Discos do computador: navegar por tudo e levar um arquivo para o celular ----
+const OCULTOS = /^(\$.*|system volume information|desktop\.ini|thumbs\.db|ntuser\..*)$/i;
+function atalhos() {
+  const casa = os.homedir(), nuvem = process.env.OneDrive;
+  return [['Downloads', 'Downloads'], ['Área de trabalho', 'Desktop', 'Área de Trabalho'], ['Documentos', 'Documents', 'Documentos'], ['Imagens', 'Pictures', 'Imagens'], ['Vídeos', 'Videos', 'Vídeos']].flatMap(([nome, ...dirs]) => {
+    // Com o OneDrive ligado, a pasta que a pessoa usa é a de lá.
+    const p = [nuvem, casa].filter(Boolean).flatMap((b) => dirs.map((d) => path.join(b, d))).find((x) => fs.existsSync(x));
+    return p ? [{ nome, caminho: p }] : [];
+  });
+}
+async function disco({ caminho }) {
+  if (!caminho) return { caminho: '', acima: null, atalhos: atalhos(), discos: pastas({}).pastas };
+  const p = pasta(caminho);
+  let nomes; try { nomes = await fs.promises.readdir(p); } catch { throw new Error('O Windows não deixa abrir esta pasta.'); }
+  const itens = [];
+  nomes = nomes.filter((n) => !OCULTOS.test(n));
+  for (let i = 0; i < nomes.length; i += 200) {
+    itens.push(...(await Promise.all(nomes.slice(i, i + 200).map(async (nome) => {
+      try { const st = await fs.promises.stat(path.join(p, nome)); return { nome, caminho: path.join(p, nome), pasta: st.isDirectory(), tam: st.size, em: st.mtimeMs }; } catch { return null; } // sem permissão ou atalho quebrado
+    }))).filter(Boolean));
+  }
+  itens.sort((a, b) => b.pasta - a.pasta || a.nome.localeCompare(b.nome, 'pt-BR', { numeric: true }));
+  return { caminho: p, acima: path.dirname(p) === p ? '' : path.dirname(p), itens: itens.slice(0, 5000), total: itens.length };
+}
+function pedacoDisco({ caminho, ini, tam }) {
+  if (typeof caminho !== 'string' || !path.isAbsolute(caminho)) throw new Error('Arquivo inválido.');
+  return claude.trecho(path.resolve(caminho), ini, tam);
+}
+
 // ---- Git ----
 async function gitEstado({ projeto }) {
   const partes = (await git(projeto, 'status', '--porcelain=v1', '-z', '-b', '--untracked-files=all')).split('\0').filter(Boolean);
@@ -206,4 +235,4 @@ function pararTarefa({ id }) {
 }
 const pararTudo = () => { for (const t of tarefas.values()) pararTarefa(t); };
 
-module.exports = { pasta, projetos, pastas, criarPasta, repos, clonar, abrirVscode, arquivos, lerArquivo, salvarArquivo, buscar, gitEstado, gitDiff, gitCommit, gitEnviar, gitReceber, terminal, lerTarefa, listarTarefas, pararTarefa, pararTudo };
+module.exports = { pasta, projetos, pastas, criarPasta, repos, clonar, abrirVscode, arquivos, lerArquivo, salvarArquivo, buscar, disco, pedacoDisco, gitEstado, gitDiff, gitCommit, gitEnviar, gitReceber, terminal, lerTarefa, listarTarefas, pararTarefa, pararTudo };

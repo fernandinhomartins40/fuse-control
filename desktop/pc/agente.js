@@ -25,6 +25,7 @@ const METODOS = {
   projetos: () => pc.projetos(),
   pastas: pc.pastas, criarPasta: pc.criarPasta, repos: () => pc.repos(), clonar: pc.clonar, abrirVscode: pc.abrirVscode,
   arquivos: pc.arquivos, lerArquivo: pc.lerArquivo, salvarArquivo: pc.salvarArquivo, buscar: pc.buscar,
+  disco: pc.disco, pedacoDisco: pc.pedacoDisco,
   gitEstado: pc.gitEstado, gitDiff: pc.gitDiff, gitCommit: pc.gitCommit, gitEnviar: pc.gitEnviar, gitReceber: pc.gitReceber,
   terminal: pc.terminal, lerTarefa: pc.lerTarefa, tarefas: pc.listarTarefas, pararTarefa: pc.pararTarefa,
   // Uma IA por vez: o Codex demora uns segundos para ligar e não segura a lista do Claude.

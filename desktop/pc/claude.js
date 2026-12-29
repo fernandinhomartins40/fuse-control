@@ -111,10 +111,15 @@ function pedaco({ id, envio: e, n, ini, tam }) {
   if (!envios.has(e)) ler(id, 1000); // o programa reiniciou depois que a tela abriu
   const f = envios.get(e)?.[n];
   if (!f) throw new Error('Não achei este arquivo na conversa.');
-  let total; try { total = fs.statSync(f).size; } catch { throw new Error('Este arquivo não está mais no computador.'); }
-  const de = Math.min(Math.max(Number(ini) || 0, 0), total), b = Buffer.alloc(Math.min(Math.max(Number(tam) || 0, 0), 1024 * 1024, total - de));
-  const fd = fs.openSync(f, 'r');
-  try { return { nome: path.basename(f), total, dados: b.subarray(0, fs.readSync(fd, b, 0, b.length, de)).toString('base64') }; } finally { fs.closeSync(fd); }
+  return trecho(f, ini, tam);
+}
+// Até 1 MB de um arquivo. Não trava o programa enquanto lê: o arquivo pode estar num disco lento ou só na nuvem do OneDrive.
+async function trecho(f, ini, tam) {
+  let st; try { st = await fs.promises.stat(f); } catch { throw new Error('Este arquivo não está mais no computador.'); }
+  if (!st.isFile()) throw new Error('Isso não é um arquivo.');
+  const total = st.size, de = Math.min(Math.max(Number(ini) || 0, 0), total), b = Buffer.alloc(Math.min(Math.max(Number(tam) || 0, 0), 1024 * 1024, total - de));
+  let fd; try { fd = await fs.promises.open(f, 'r'); } catch { throw new Error('O Windows não deixou ler este arquivo. Ele pode estar em uso por outro programa.'); }
+  try { const { bytesRead } = await fd.read(b, 0, b.length, de); return { nome: path.basename(f), total, em: st.mtimeMs, dados: b.subarray(0, bytesRead).toString('base64') }; } finally { await fd.close(); }
 }
 
 function mensagens(itens) {
@@ -440,4 +445,4 @@ function encerrar(p) { p.saindo = true; vivos.delete(p.id); p.proc.stdin.end(); 
 function pararTudo() { for (const p of [...vivos.values()]) { controle(p, { subtype: 'interrupt' }); encerrar(p); } }
 setInterval(() => { for (const p of [...vivos.values()]) if (!p.trabalhando && !p.pedidos.size && Date.now() - p.ultimo > (p.remoto ? OCIOSO_REMOTO : OCIOSO)) encerrar(p); }, 60_000).unref();
 
-module.exports = { listar, ler, versao, enviar, remoto, ajustes, ajustar, pedaco, responder, parar, pararTudo, abertas, mensagens, pastaDe, vivos, contaAtual };
+module.exports = { listar, ler, versao, enviar, remoto, ajustes, ajustar, pedaco, trecho, responder, parar, pararTudo, abertas, mensagens, pastaDe, vivos, contaAtual };

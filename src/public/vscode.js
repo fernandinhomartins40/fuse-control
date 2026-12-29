@@ -20,6 +20,15 @@
   const btn = (rotulo, onclick, { icone, cls = '', ...p } = {}) => h('button', { type: 'button', class: `vs-btn ${cls}`, onclick, ...p }, icone && ic(icone), rotulo);
   const icBtn = (nome, rotulo, onclick, cls = '') => h('button', { type: 'button', class: `vs-ic ${cls}`, 'aria-label': rotulo, title: rotulo, onclick }, ic(nome));
   const ha = (ms) => { const s = (Date.now() - ms) / 1000; return s < 60 ? 'agora' : s < 3600 ? `há ${Math.round(s / 60)} min` : s < 86400 ? `há ${Math.round(s / 3600)} h` : s < 86400 * 30 ? `há ${Math.round(s / 86400)} d` : new Date(ms).toLocaleDateString('pt-BR'); };
+  const tamanho = (b) => (b >= 1e9 ? `${(b / 1e9).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} GB` : b >= 1e6 ? `${(b / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB` : `${b ? Math.max(1, Math.round(b / 1000)) : 0} KB`);
+  // Imagem, vídeo ou áudio direto do computador; outro tipo não tem prévia.
+  function previa(url, nome) {
+    const ext = nome.split('.').pop().toLowerCase();
+    const falhou = (e) => e.target.replaceWith(h('p', { class: 'vs-trilha' }, 'Não consegui mostrar aqui. Baixe o arquivo para ver.'));
+    return /^(mp4|m4v|mov|webm)$/.test(ext) ? h('video', { src: `${url}#t=0.1`, controls: true, playsinline: '', preload: 'metadata', 'aria-label': nome, onerror: falhou })
+      : /^(mp3|m4a|wav|ogg)$/.test(ext) ? h('audio', { src: url, controls: true, preload: 'none', 'aria-label': nome, onerror: falhou })
+        : /^(png|jpe?g|gif|webp)$/.test(ext) ? h('a', { href: url, target: '_blank', rel: 'noopener' }, h('img', { src: url, alt: nome, loading: 'lazy', onerror: falhou })) : null;
+  }
   const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
   const guardar = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch { /* modo privado */ } };
   const pegar = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
@@ -136,7 +145,7 @@
         h('span', {}, h('b', {}, p.nome), h('small', {}, [p.esperando ? 'precisa de você' : p.trabalhando ? `${p.trabalhando} trabalhando agora` : p.abertas ? 'aberto no computador' : ha(p.em), p.ramo].filter(Boolean).join(' · '))), ic('chevron-right'))) : [h('p', { class: 'vs-vazio' }, 'Nenhum projeto com esse nome.')]));
     };
     const busca = h('input', { class: 'vs-campo', type: 'search', placeholder: 'Procurar projeto', 'aria-label': 'Procurar projeto', oninput: pintar });
-    tela({ titulo: 'Programar', sub: 'Seus projetos no computador', acoes: [icBtn('ellipsis', 'Mais opções', () => ir('mais'))], corpo: rola(faixaConta(), btn('Novo projeto', () => ir('novo'), { icone: 'plus', cls: 'forte' }), busca, onde) });
+    tela({ titulo: 'Programar', sub: 'Seus projetos no computador', acoes: [icBtn('hard-drive', 'Arquivos do computador', () => ir('disco')), icBtn('ellipsis', 'Mais opções', () => ir('mais'))], corpo: rola(faixaConta(), btn('Novo projeto', () => ir('novo'), { icone: 'plus', cls: 'forte' }), busca, onde) });
     carregar(onde, async () => { todos = (await api('projetos')).projetos; pintar(); return lista; });
   }
 
@@ -201,15 +210,10 @@
     const acao = (a) => h('details', { class: 'vs-acoes', 'data-id': a.id }, h('summary', {}, ic('chevron-right'), h('span', { class: a.erro ? 'ruim' : '' }, `${a.nome}${a.texto ? `: ${a.texto}` : ''}`), !a.pronta && ['trabalhando', 'trabalhando_pc'].includes(situacao) && h('i', { class: 'vs-ponto trabalhando' })), a.detalhe && h('pre', { class: 'vs-pre' }, a.detalhe), a.saida && h('pre', { class: 'vs-pre' }, a.saida));
     // No que está acontecendo agora, os passos ficam à vista; depois que termina, viram um resumo.
     const passo = (a) => h('details', { class: `vs-passo${a.erro ? ' ruim' : ''}`, 'data-id': a.id }, h('summary', {}, a.pronta ? ic(a.erro ? 'triangle-alert' : 'circle-check') : h('i', { class: 'vs-ponto trabalhando' }), h('span', {}, h('b', {}, a.pronta ? a.nome : a.fazendo.split(':')[0]), a.texto && ` ${a.texto}`, !a.pronta && a.detalhe && h('code', {}, a.detalhe.split('\n')[0].slice(0, 200)))), a.detalhe && h('pre', { class: 'vs-pre' }, a.detalhe), a.saida && h('pre', { class: 'vs-pre' }, a.saida));
-    const tamanho = (b) => (b >= 1e6 ? `${(b / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(b / 1000))} KB`);
     function anexo(m, a, n) {
       if (a.tam === null) return h('p', { class: 'vs-trilha' }, `${a.nome}: não está mais no computador.`);
       const url = `/vscode/arquivo?${new URLSearchParams({ id, envio: m.id, n })}`, ext = a.nome.split('.').pop().toLowerCase();
-      const falhou = (e) => e.target.replaceWith(h('p', { class: 'vs-trilha' }, 'Não consegui mostrar aqui. Baixe o arquivo para ver.'));
-      const ver = /^(mp4|m4v|mov|webm)$/.test(ext) ? h('video', { src: `${url}#t=0.1`, controls: true, playsinline: '', preload: 'metadata', 'aria-label': a.nome, onerror: falhou })
-        : /^(mp3|m4a|wav|ogg)$/.test(ext) ? h('audio', { src: url, controls: true, preload: 'none', 'aria-label': a.nome, onerror: falhou })
-          : /^(png|jpe?g|gif|webp)$/.test(ext) ? h('a', { href: url, target: '_blank', rel: 'noopener' }, h('img', { src: url, alt: a.nome, loading: 'lazy', onerror: falhou })) : null;
-      return h('div', { class: 'vs-anexo' }, ver, h('div', {}, ic('file'), h('span', {}, h('b', {}, a.nome), h('small', {}, tamanho(a.tam))), ext === 'pdf' && h('a', { href: url, target: '_blank', rel: 'noopener' }, 'Abrir'), h('a', { href: `${url}&baixar=1`, download: a.nome, 'aria-label': `Baixar ${a.nome}` }, ic('download'))));
+      return h('div', { class: 'vs-anexo' }, previa(url, a.nome), h('div', {}, ic('file'), h('span', {}, h('b', {}, a.nome), h('small', {}, tamanho(a.tam))), ext === 'pdf' && h('a', { href: url, target: '_blank', rel: 'noopener' }, 'Abrir'), h('a', { href: `${url}&baixar=1`, download: a.nome, 'aria-label': `Baixar ${a.nome}` }, ic('download'))));
     }
     function bloco(m) {
       if (m.de === 'arquivo') return h('div', { class: 'vs-ia' }, m.texto && md(m.texto), m.arquivos.map((a, n) => anexo(m, a, n)));
@@ -455,16 +459,90 @@
     let mudou = false;
     const volta = () => { if (!mudou || confirm('Sair sem salvar o que você mudou?')) { mudou = false; history.length > 1 ? history.back() : ir('p', { d, a: 'arquivos' }); } };
     const noPc = icBtn('monitor', 'Abrir no VS Code do computador', () => fazer(noPc, async () => { await api('abrirVscode', { caminho: d, arquivo: rel }); alert('Abri este arquivo no VS Code do computador.'); }));
-    tela({ titulo: nomeDe(rel), sub: rel, acoes: [noPc], corpo, volta });
+    tela({ titulo: nomeDe(rel), sub: rel, acoes: [icBtn('download', 'Baixar ou enviar', () => ir('levar', { c: `${d}\\${rel.replace(/\//g, '\\')}`, de: location.hash })), noPc], corpo, volta });
     carregar(corpo, async () => {
       const r = await api('lerArquivo', { projeto: d, rel });
       if (r.imagem) return h('img', { class: 'vs-img', src: r.imagem, alt: nomeDe(rel) });
-      if (r.binario) return h('p', { class: 'vs-vazio' }, 'Este arquivo não é de texto. Abra no computador.');
+      if (r.binario) return h('p', { class: 'vs-vazio' }, 'Este arquivo não é de texto. Toque na seta lá em cima para baixar ou enviar.');
       const ed = h('textarea', { class: 'vs-editor', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-label': `Conteúdo de ${nomeDe(rel)}`, oninput() { mudou = true; salvar.disabled = false; } });
       ed.value = r.texto;
       let marca = r.marca;
       const salvar = btn('Salvar no computador', () => fazer(salvar, async () => { marca = (await api('salvarArquivo', { projeto: d, rel, texto: ed.value, marca })).marca; mudou = false; }).then(() => { salvar.disabled = !mudou; }), { cls: 'forte', disabled: true });
       return [ed, salvar];
+    });
+  }
+
+  // ---- Arquivos do computador: qualquer disco ou pasta, para baixar no celular ou mandar pelo WhatsApp ----
+  function telaDisco(q) {
+    const c = q.get('c') || '', onde = h('div', { class: 'vs-cont' }), corpo = rola(onde);
+    let acima = '';
+    tela({ titulo: c ? nomeDe(c) : 'Arquivos do computador', sub: c || 'Escolha onde procurar', acoes: [c && icBtn('hard-drive', 'Discos do computador', () => ir('disco'))], corpo, volta: () => (c ? ir('disco', acima ? { c: acima } : {}) : ir('')) });
+    const item = (icone, x, sub, fn) => h('button', { type: 'button', class: 'vs-item', onclick: fn }, ic(icone), h('span', {}, h('b', {}, x.nome), sub && h('small', {}, sub)), ic('chevron-right'));
+    const abrir = (x) => ir('disco', { c: x.caminho });
+    carregar(onde, async () => {
+      const r = await api('disco', { caminho: c });
+      if (!r.caminho) return [r.atalhos.length && h('h2', {}, 'Mais usadas'), r.atalhos.length && h('div', { class: 'vs-lista' }, r.atalhos.map((x) => item('folder', x, '', () => abrir(x)))), h('h2', {}, 'Discos'), h('div', { class: 'vs-lista' }, r.discos.map((x) => item('hard-drive', x, '', () => abrir(x))))];
+      acima = r.acima;
+      const lista = h('div', { class: 'vs-lista' }), resto = h('div');
+      let novos = pegar('vs-ordem') === 'novos', max = 200;
+      const pintar = () => {
+        const t = busca.value.trim().toLowerCase();
+        const v = r.itens.filter((x) => x.nome.toLowerCase().includes(t));
+        if (novos) v.sort((a, b) => b.em - a.em);
+        lista.replaceChildren(...v.slice(0, max).map((x) => (x.pasta ? item('folder', x, '', () => abrir(x)) : item(/\.(png|jpe?g|gif|webp|heic|bmp|svg)$/i.test(x.nome) ? 'image' : 'file', x, `${tamanho(x.tam)} · ${ha(x.em)}`, () => ir('levar', { c: x.caminho })))));
+        if (!v.length) lista.append(h('p', { class: 'vs-vazio' }, t ? 'Nada com esse nome nesta pasta.' : 'Esta pasta está vazia.'));
+        resto.replaceChildren(...(v.length > max ? [btn(`Mostrar mais (${v.length - max})`, () => { max += 400; pintar(); })] : []));
+        ordem.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String(novos === Boolean(i))));
+      };
+      const busca = h('input', { class: 'vs-campo', type: 'search', placeholder: 'Procurar nesta pasta', 'aria-label': 'Procurar nesta pasta', oninput() { max = 200; pintar(); } });
+      const trocar = (n) => () => { novos = n; guardar('vs-ordem', n ? 'novos' : ''); pintar(); };
+      const ordem = h('div', { class: 'vs-escolhe' }, h('button', { type: 'button', onclick: trocar(false) }, 'Por nome'), h('button', { type: 'button', onclick: trocar(true) }, 'Mais novos'));
+      pintar();
+      return [busca, ordem, r.total > r.itens.length && aviso(`Esta pasta tem ${r.total.toLocaleString('pt-BR')} itens. Mostro só os primeiros ${r.itens.length.toLocaleString('pt-BR')}.`, false), lista, resto];
+    });
+  }
+  // O celular só repassa um arquivo a outro aplicativo sabendo o tipo dele.
+  const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg', pdf: 'application/pdf', txt: 'text/plain', csv: 'text/csv', zip: 'application/zip', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
+  const MAX_ENVIO = 200e6; // para enviar, o arquivo inteiro passa pela memória do celular
+  function telaLevar(q) {
+    const eu = vez, c = q.get('c') || '', de = q.get('de') || '', corpo = rola(), pai = c.replace(/[\\/][^\\/]*$/, '');
+    tela({ titulo: nomeDe(c), sub: pai, corpo, volta: () => { if (/^#\/arquivo\?/.test(de)) location.hash = de; else ir('disco', { c: /^[a-z]:$/i.test(pai) ? `${pai}\\` : pai }); } });
+    carregar(corpo, async () => {
+      const { nome, total, em } = await api('pedacoDisco', { caminho: c, ini: 0, tam: 0 });
+      const url = `/vscode/arquivo?${new URLSearchParams({ caminho: c })}`, ext = nome.split('.').pop().toLowerCase(), type = MIME[ext] || 'application/octet-stream';
+      const baixar = h('a', { class: 'vs-btn forte', href: `${url}&baixar=1`, download: nome }, ic('download'), 'Baixar no celular');
+      const recado = h('p', { class: 'vs-trilha', role: 'status' });
+      let pronto = null;
+      const rotulo = (t) => { enviar.lastChild.textContent = t; };
+      const enviar = btn('Enviar pelo WhatsApp', () => fazer(enviar, async () => {
+        if (!pronto) {
+          try {
+            const r = await fetch(`${url}&baixar=1`);
+            if (r.redirected) { location.reload(); return; }
+            if (!r.ok) throw new Error(await r.text());
+            const partes = [], leitor = r.body.getReader();
+            let lido = 0;
+            for (;;) {
+              const { done, value } = await leitor.read();
+              if (eu !== vez) { leitor.cancel(); return; }
+              if (done) break;
+              partes.push(value); lido += value.length; rotulo(`Trazendo do computador… ${total ? Math.floor(lido / total * 100) : 100}%`);
+            }
+            if (lido !== total) throw new Error('O arquivo não chegou inteiro. Tente de novo.');
+            pronto = new File(partes, nome, { type });
+          } catch (e) { rotulo('Enviar pelo WhatsApp'); throw e instanceof TypeError ? new Error('A internet caiu no meio. Tente de novo.') : e; }
+        }
+        rotulo('Escolher o WhatsApp');
+        try { await navigator.share({ files: [pronto] }); recado.textContent = ''; } catch (e) {
+          if (e.name === 'AbortError') return;
+          // O navegador só abre a lista de aplicativos logo depois de um toque; se a transferência demorou, pede outro.
+          if (e.name === 'NotAllowedError') { recado.textContent = 'O arquivo já chegou. Toque em "Escolher o WhatsApp".'; return; }
+          throw new Error('O celular não conseguiu enviar este arquivo. Baixe e anexe pelo WhatsApp.');
+        }
+      }), { icone: 'share-2' });
+      const cabe = total <= MAX_ENVIO, pode = total > 0 && cabe && Boolean(navigator.canShare?.({ files: [new File(['x'], nome, { type })] }));
+      return [h('div', { class: 'vs-anexo' }, previa(url, nome), h('div', {}, ic('file'), h('span', {}, h('b', {}, nome), h('small', {}, `${tamanho(total)} · ${ha(em)}`)), ext === 'pdf' && h('a', { href: url, target: '_blank', rel: 'noopener' }, 'Abrir'))),
+        baixar, pode ? enviar : h('p', { class: 'vs-trilha' }, `${cabe ? 'Este navegador não manda este tipo de arquivo direto para o WhatsApp.' : 'Este arquivo é grande demais para mandar direto.'} Baixe no celular e, na conversa do WhatsApp, toque em anexar e escolha Documento.`), recado];
     });
   }
 
@@ -600,10 +678,10 @@
     tela({ titulo: 'Mais opções', corpo, volta: () => ir('') });
     const link = (href, icone, t, s) => h('a', { class: 'vs-item', href, style: 'display:flex;align-items:center;gap:12px;padding:10px 14px;min-height:62px;text-decoration:none' }, ic(icone), h('span', {}, h('b', {}, t), h('small', {}, s)));
     const des = btn('Desligar o acesso agora', () => { if (confirm('Sair do painel em todos os aparelhos, inclusive neste?\n\nO que foi começado pelo celular para. O VS Code do computador continua normal.\n\nPara entrar de novo você vai precisar da senha e do código do autenticador. Não faça isso se estiver sem ele.')) fazer(des, async () => { await post('/vscode/desligar', {}); location.href = '/'; }); }, { icone: 'log-out', cls: 'perigo' });
-    corpo.append(h('div', { class: 'vs-lista' }, link('/projetos', 'folder', 'Painel de projetos', 'As telas do Fuseco no computador'), link('/remoto', 'monitor', 'Ver a tela do computador', 'O monitor de sempre'), link('/', 'arrow-left', 'Voltar ao painel', 'Fuse Control')), des);
+    corpo.append(h('div', { class: 'vs-lista' }, link('#/disco', 'hard-drive', 'Arquivos do computador', 'Baixar no celular ou enviar pelo WhatsApp'), link('/projetos', 'folder', 'Painel de projetos', 'As telas do Fuseco no computador'), link('/remoto', 'monitor', 'Ver a tela do computador', 'O monitor de sempre'), link('/', 'arrow-left', 'Voltar ao painel', 'Fuse Control')), des);
   }
 
-  const TELAS = { '': telaProjetos, p: telaProjeto, c: telaConversa, arquivo: telaArquivo, diff: telaDiff, t: telaTarefa, novo: telaNovo, clonar: telaClonar, contas: telaContas, mais: telaMais };
+  const TELAS = { '': telaProjetos, p: telaProjeto, c: telaConversa, arquivo: telaArquivo, diff: telaDiff, t: telaTarefa, novo: telaNovo, clonar: telaClonar, contas: telaContas, mais: telaMais, disco: telaDisco, levar: telaLevar };
   function rota() {
     vez++; calar();
     const [, nome = '', q = ''] = location.hash.match(/^#\/?([a-z]*)\??(.*)$/) || [];

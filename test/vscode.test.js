@@ -96,6 +96,44 @@ test('arquivo mandado pelo Claude passa do PC para o celular, inteiro ou por fai
   assert.strictEqual((await pega(0)).status, 302);
 });
 
+test('arquivos do computador: navega pelos discos e o arquivo chega inteiro ao celular, só com login', async (t) => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { atender } = require('../desktop/pc/agente');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'disco-')), bytes = require('crypto').randomBytes(2_300_000), foto = path.join(d, 'férias & praia.jpg');
+  fs.writeFileSync(foto, bytes); fs.writeFileSync(path.join(d, 'vazio.zip'), ''); fs.writeFileSync(path.join(d, 'desktop.ini'), 'x'); fs.mkdirSync(path.join(d, 'zz pasta'));
+  const listar = async (caminho) => atender({ id: 1, metodo: 'disco', args: { caminho } });
+  const l = await listar(d);
+  assert.deepStrictEqual(l.dados.itens.map((x) => [x.nome, x.pasta]), [['zz pasta', true], ['férias & praia.jpg', false], ['vazio.zip', false]]);
+  assert.deepStrictEqual([l.dados.itens[1].tam, l.dados.acima], [2_300_000, path.dirname(d)]);
+  const inicio = await listar('');
+  assert.ok(inicio.ok && Array.isArray(inicio.dados.discos) && Array.isArray(inicio.dados.atalhos));
+  for (const ruim of ['relativo', path.join(d, 'nada')]) assert.strictEqual((await listar(ruim)).ok, false);
+  for (const ruim of ['x.txt', d, path.join(d, 'nada')]) assert.strictEqual((await atender({ id: 1, metodo: 'pedacoDisco', args: { caminho: ruim } })).ok, false);
+
+  process.env.REMOTE_TOKEN = 'r'.repeat(48);
+  const app = express(), registros = [];
+  let logado = true, vivo = true;
+  require('../src/routes/vscode')(app, { views, db: null, requireLogin: (q, s, n) => (logado ? n() : s.redirect('/login')), audit: (a) => registros.push(a) });
+  const server = app.listen(0), base = `http://127.0.0.1:${server.address().port}`, chave = { Authorization: `Bearer ${'r'.repeat(48)}` };
+  t.after(() => { vivo = false; server.close(); server.closeAllConnections(); delete process.env.REMOTE_TOKEN; fs.rmSync(d, { recursive: true }); });
+  (async () => { while (vivo) for (const p of (await (await fetch(`${base}/api/pc/pedidos`, { headers: chave })).json()).pedidos) atender(p).then((r) => fetch(`${base}/api/pc/resposta`, { method: 'POST', headers: { ...chave, 'Content-Type': 'application/json' }, body: JSON.stringify(r) })); })().catch(() => {});
+  await new Promise((r) => setTimeout(r, 50));
+  const pega = (caminho, mais = '') => fetch(`${base}/vscode/arquivo?${new URLSearchParams({ caminho })}${mais}`, { redirect: 'manual' });
+  let r = await pega(foto);
+  assert.deepStrictEqual([r.status, r.headers.get('content-type'), r.headers.get('content-disposition')], [200, 'image/jpeg', null]);
+  assert.ok(Buffer.from(await r.arrayBuffer()).equals(bytes));
+  assert.strictEqual(registros.length, 0, 'só olhar não registra');
+  r = await pega(foto, '&baixar=1');
+  assert.match(r.headers.get('content-disposition'), /^attachment.*férias/);
+  assert.ok(Buffer.from(await r.arrayBuffer()).equals(bytes));
+  assert.deepStrictEqual(registros, [{ action: 'vscode.baixar', target: foto }]);
+  r = await pega(path.join(d, 'vazio.zip'), '&baixar=1');
+  assert.deepStrictEqual([r.status, (await r.arrayBuffer()).byteLength], [200, 0]);
+  assert.strictEqual((await pega(d)).status, 404);
+  logado = false;
+  assert.strictEqual((await pega(foto)).status, 302);
+});
+
 test('histórico do Claude vira mensagens limpas, sem avisos internos', () => {
   const { mensagens } = require('../desktop/pc/claude');
   const m = mensagens([

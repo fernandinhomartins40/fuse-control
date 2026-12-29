@@ -105,3 +105,4 @@ body{background:var(--night);color:var(--night-text);overscroll-behavior:none}
 .vs-anexo>div>a{display:grid;place-items:center;min-width:46px;min-height:46px;flex:none}
 .vs-conta em{font-style:normal;font-weight:600;font-size:14px;color:var(--azul);flex:none}
 .vs-conta{flex:none;margin-bottom:12px}
+.vs a.vs-btn{text-decoration:none;color:#fff}

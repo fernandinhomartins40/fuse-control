@@ -148,3 +148,17 @@ test('histórico do Claude vira mensagens limpas, sem avisos internos', () => {
   assert.strictEqual(m[2].saida, 'a.txt');
   assert.strictEqual(m[2].fazendo, 'Rodando comando: ls');
 });
+
+test('conversa gravada no computador aparece na lista e abre', () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const casa = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-')), id = '11111111-2222-4333-8444-555555555555';
+  // Em outro processo: a pasta do Claude é escolhida quando o módulo carrega.
+  const codigo = `const fs = require('fs'), path = require('path'), c = require('./desktop/pc/claude');
+    const d = c.pastaDe(process.env.CLAUDE_CONFIG_DIR); fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(d, '${id}.jsonl'), JSON.stringify({ type: 'user', uuid: '1', message: { content: 'oi' } }) + '\\n');
+    console.log(JSON.stringify([c.listar(process.env.CLAUDE_CONFIG_DIR).map((x) => x.titulo), c.ler('${id}').mensagens.map((m) => m.texto)]));`;
+  try {
+    const saida = require('child_process').execFileSync(process.execPath, ['-e', codigo], { cwd: path.join(__dirname, '..'), env: { ...process.env, CLAUDE_CONFIG_DIR: casa, FUSE_PC_CASA: casa }, encoding: 'utf8' });
+    assert.deepStrictEqual(JSON.parse(saida), [['oi'], ['oi']]);
+  } finally { fs.rmSync(casa, { recursive: true, force: true }); }
+});

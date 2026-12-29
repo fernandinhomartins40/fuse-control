@@ -163,7 +163,7 @@ async function disco({ caminho }) {
 }
 function pedacoDisco({ caminho, ini, tam }) {
   if (typeof caminho !== 'string' || !path.isAbsolute(caminho)) throw new Error('Arquivo inválido.');
-  return claude.trecho(path.resolve(caminho), ini, tam);
+  return claude.trechoArquivo(path.resolve(caminho), ini, tam);
 }
 
 // ---- Git ----

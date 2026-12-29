@@ -16,9 +16,12 @@ process.on('unhandledRejection', (e) => log(`erro: ${e?.stack || e}`));
 
 const claude = require('./claude');
 const codex = require('./codex');
+const antigravity = require('./antigravity');
 const pc = require('./pc');
 const avisos = require('./avisos');
-const IA = (n) => { const m = { claude, codex }[n]; if (!m) throw new Error('IA desconhecida.'); return m; };
+const IA = (n) => { const m = Object.hasOwn(IAS, n) && IAS[n]; if (!m) throw new Error('IA desconhecida.'); return m; };
+const IAS = { claude, codex, antigravity };
+const daConta = (metodo) => (a) => { const m = IA(a.ia || 'claude'); if (!m[metodo]) throw new Error('Isso ainda não existe para esta IA.'); return m[metodo](a); };
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const METODOS = {
@@ -43,9 +46,9 @@ const METODOS = {
   remoto: (a) => claude.remoto(a),
   ajustes: (a) => claude.ajustes({ ...a, caminho: a.id ? '' : pc.pasta(a.projeto) }),
   ajustar: (a) => claude.ajustar({ ...a, caminho: a.id ? '' : pc.pasta(a.projeto) }),
-  contas: () => claude.verContas(), trocarConta: (a) => claude.trocarConta(a), conferirConta: () => claude.conferirConta(),
+  contas: daConta('verContas'), trocarConta: daConta('trocarConta'), conferirConta: daConta('conferirConta'), entrarConta: daConta('entrarConta'), remotoGeral: daConta('remotoGeral'),
   parar: ({ ia, id }) => IA(ia).parar(id),
-  pararTudo() { claude.pararTudo(); codex.pararTudo(); pc.pararTudo(); return { ok: true }; },
+  pararTudo() { claude.pararTudo(); codex.pararTudo(); antigravity.pararTudo(); pc.pararTudo(); return { ok: true }; },
 };
 
 async function atender(p) {
@@ -65,7 +68,8 @@ async function ligar() {
     }
   };
   avisos.vigiar((a) => fetch(`${PAINEL}/api/pc/aviso`, { method: 'POST', headers: { ...cab, 'Content-Type': 'application/json' }, body: JSON.stringify(a), signal: AbortSignal.timeout(15_000) }),
-    () => [...codex.conversas].map(([id, c]) => ({ id, pasta: c.pasta || '', estado: c.pedidos.size ? 'esperando' : c.trabalhando ? 'trabalhando' : 'parada' })));
+    () => Object.entries({ codex, antigravity }).flatMap(([ia, m]) => [...m.conversas].map(([id, c]) => ({ ia, id, pasta: c.pasta || '', estado: c.pedidos.size ? 'esperando' : c.trabalhando ? 'trabalhando' : 'parada' }))));
+  codex.iniciar();
   let falhas = 0;
   log('ligado');
   for (;;) {

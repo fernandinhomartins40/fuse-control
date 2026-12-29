@@ -117,12 +117,13 @@
   }
 
   // ---- Conta em uso: à vista na lista, no projeto e na conversa; um toque leva à troca ----
+  const IAS = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
   let contas = null; // última leitura, para a faixa abrir já preenchida
   async function lerContas() { contas = await api('contas'); return contas; }
-  const irContas = () => ir('contas', { de: location.hash });
+  const irContas = (ia) => ir('contas', { ia: IAS[ia] ? ia : 'claude', de: location.hash });
   function faixaConta() {
     const nome = h('b'), email = h('small');
-    const b = h('button', { type: 'button', class: 'vs-item', onclick: irContas }, ic('users'), h('span', {}, nome, email), h('em', {}, 'Trocar'));
+    const b = h('button', { type: 'button', class: 'vs-item', onclick: () => irContas('claude') }, ic('users'), h('span', {}, nome, email), h('em', {}, 'Trocar'));
     const pintar = () => { const a = contas?.contas.find((x) => x.email === contas.atual); nome.textContent = a?.nome || contas?.atual || 'Conta do Claude'; email.textContent = a?.nome ? a.email : 'conta em uso'; };
     pintar(); lerContas().then(pintar, () => {});
     return h('div', { class: 'vs-lista vs-conta' }, b);
@@ -158,15 +159,16 @@
   function conversas(corpo, d) {
     const onde = h('div');
     const nova = (ia) => ir('c', { ia, p: d });
-    corpo.append(faixaConta(), h('div', { class: 'vs-dupla' }, btn('Claude', () => nova('claude'), { icone: 'plus', cls: 'forte', 'aria-label': 'Nova conversa com o Claude' }), btn('Codex', () => nova('codex'), { icone: 'plus', 'aria-label': 'Nova conversa com o Codex' })), onde);
+    corpo.append(faixaConta(), h('div', { class: 'vs-tripla' }, btn('Claude', () => nova('claude'), { icone: 'plus', cls: 'forte', 'aria-label': 'Nova conversa com o Claude' }), btn('Codex', () => nova('codex'), { icone: 'plus', 'aria-label': 'Nova conversa com o Codex' }), btn('Antigravity', () => nova('antigravity'), { icone: 'plus', 'aria-label': 'Nova conversa com o Antigravity' })), onde);
     const pintar = (conversas, resto) => [resto, conversas.length ? h('div', { class: 'vs-lista' }, conversas.map((c) => h('button', { type: 'button', class: 'vs-item', onclick: () => ir('c', { ia: c.ia, id: c.id, p: d }) },
-        h('i', { class: `vs-ponto ${SIT[c.situacao]?.[0] || ''}` }), h('span', {}, h('b', {}, c.titulo), h('small', {}, [c.ia === 'claude' ? 'Claude' : 'Codex', SIT[c.situacao]?.[1], ha(c.em)].filter(Boolean).join(' · '))), ic('chevron-right')))) : !resto && h('p', { class: 'vs-vazio' }, 'Nenhuma conversa neste projeto ainda. Comece uma acima.')];
+        h('i', { class: `vs-ponto ${SIT[c.situacao]?.[0] || ''}` }), h('span', {}, h('b', {}, c.titulo), h('small', {}, [IAS[c.ia], SIT[c.situacao]?.[1], ha(c.em)].filter(Boolean).join(' · '))), ic('chevron-right')))) : !resto && h('p', { class: 'vs-vazio' }, 'Nenhuma conversa neste projeto ainda. Comece uma acima.')];
     const eu = vez;
     carregar(onde, async () => {
       const doClaude = await api('conversas', { projeto: d, ia: 'claude' });
-      api('conversas', { projeto: d, ia: 'codex' }).then((x) => [[...doClaude, ...x].sort((a, b) => b.em - a.em), ''], (e) => [doClaude, aviso(`Codex: ${e.message}`)])
-        .then(([l, resto]) => { if (eu === vez) onde.replaceChildren(...pintar(l, resto).filter(Boolean)); });
-      return pintar(doClaude, h('p', { class: 'vs-nota', style: 'margin-bottom:10px' }, 'Procurando as conversas do Codex…'));
+      const todas = [...doClaude], falhas = [], faltam = new Set(['codex', 'antigravity']);
+      const juntar = () => pintar(todas.sort((a, b) => b.em - a.em), faltam.size || falhas.length ? h('div', {}, falhas.map((x) => aviso(x)), faltam.size ? h('p', { class: 'vs-nota', style: 'margin-bottom:10px' }, `Procurando as conversas do ${[...faltam].map((x) => IAS[x]).join(' e do ')}…`) : '') : '');
+      for (const ia of [...faltam]) api('conversas', { projeto: d, ia }).then((x) => todas.push(...x), (e) => falhas.push(`${IAS[ia]}: ${e.message}`)).then(() => { faltam.delete(ia); if (eu === vez) onde.replaceChildren(...juntar().filter(Boolean)); });
+      return juntar();
     });
   }
 
@@ -194,10 +196,10 @@
     } finally { URL.revokeObjectURL(url); }
   }
   function telaConversa(q) {
-    const eu = vez, ia = q.get('ia') === 'codex' ? 'codex' : 'claude', d = q.get('p');
+    const eu = vez, ia = Object.hasOwn(IAS, q.get('ia')) ? q.get('ia') : 'claude', d = q.get('p');
     let id = q.get('id'), versao = null, limite = 60, situacao = 'fechada', fotos = [], indo = null, mexeuModo = false;
     const rascunho = `vs-rascunho:${id || d + ia}`;
-    const nomeIa = ia === 'claude' ? 'Claude' : 'Codex';
+    const nomeIa = IAS[ia];
     const msgs = h('div', { class: 'vs-msgs' }), topo = h('div'), fim = h('div', { class: 'vs-msgs' });
     const corpo = rola(topo, msgs, fim);
     const nos = new Map(); // só troca na tela a mensagem que mudou
@@ -401,7 +403,7 @@
             linha('Comandos', 'Tudo que começa com /', paginas.comandos)),
           h('h2', {}, 'Claude Code'),
           h('div', { class: 'vs-lista' },
-            linha('Trocar de conta', geral?.conta || '', irContas),
+            linha('Trocar de conta', geral?.conta || '', () => irContas('claude')),
             linha('Conectores (MCP)', 'Ver, ligar e desligar', paginas.mcp),
             linha('Memória e instruções', 'Ler e editar o CLAUDE.md', paginas.memoria),
             linha('Habilidades', '', paginas.habilidades), linha('Ajudantes', '', paginas.ajudantes), linha('Ganchos (hooks)', '', paginas.ganchos), linha('Regras de permissão', '', paginas.regras)));
@@ -428,7 +430,7 @@
       inicio();
     }
     const pe = h('div', { class: 'vs-escreve' }, pensando, cxFotos, campo, h('div', {}, icBtn('image', 'Mandar foto', () => arquivo.click()), ia === 'claude' && icBtn('sliders', 'Ajustes do Claude', abrirAjustes), modo, h('span', { class: 'espaco' }), mic, para, manda), arquivo);
-    tela({ titulo: id ? 'Conversa' : `Nova conversa`, sub: nomeIa, acoes: [ia === 'claude' && icBtn('users', 'Trocar de conta do Claude', irContas)], corpo, pe, volta: () => ir('p', { d }) });
+    tela({ titulo: id ? 'Conversa' : `Nova conversa`, sub: nomeIa, acoes: [icBtn('users', `Contas do ${nomeIa}`, () => irContas(ia))], corpo, pe, volta: () => ir('p', { d }) });
     campo.value = pegar(rascunho); crescer();
     pintarFim({ pedidos: [], parcial: '', erro: '' });
     if (id) { msgs.append(carregando()); const v = msgs.firstChild; girar(); const t = setInterval(() => { if (versao || eu !== vez) { v.remove(); clearInterval(t); } }, 100); } else msgs.append(h('p', { class: 'vs-vazio' }, `O ${nomeIa} vai trabalhar na pasta ${nomeDe(d)} do seu computador.`));
@@ -642,40 +644,63 @@
     corpo.append(h('div', {}, h('label', {}, 'Nome da pasta'), nome), seletor(pegar('vs-onde') || 'C:\\FuseDev', (p) => { const b = btn('Clonar aqui', () => fazer(b, async () => { const r = await api('clonar', { repo, caminho: p, nome: nome.value }); ir('t', { d: r.caminho, id: r.tarefa, novo: '1' }); }), { cls: 'forte' }); return b; }));
   }
 
-  // ---- Contas do Claude: a escolhida abre o próximo Claude daqui; o VS Code do computador fica como está ----
+  // ---- Contas: a escolhida abre a próxima conversa daqui; o VS Code do computador fica como está ----
   const LIMITE = { session: 'nas 5 horas', weekly_all: 'na semana' };
   function telaContas(q) {
-    const eu = vez, corpo = rola(), de = q.get('de') || '';
-    tela({ titulo: 'Contas do Claude', corpo, volta: () => { if (/^#\/(p|c)?\?/.test(de)) location.hash = de; else ir(''); } });
-    let recado = null, trocando = false, antigo = null; // antigo: o Fuse Remoto, que sabe entrar numa conta nova
+    const eu = vez, corpo = rola(), de = q.get('de') || '', ia = Object.hasOwn(IAS, q.get('ia')) ? q.get('ia') : 'claude', nomeIa = IAS[ia];
+    tela({ titulo: `Contas do ${nomeIa}`, corpo, volta: () => { if (/^#\/(p|c)?\?/.test(de)) location.hash = de; else ir(''); } });
+    const abas = h('div', { class: 'vs-tripla' }, Object.entries(IAS).map(([k, n]) => btn(n, () => ir('contas', { ia: k, de }), { cls: k === ia ? 'forte' : '', 'aria-pressed': String(k === ia) })));
+    const onde = h('div', { class: 'vs-contas' });
+    let c = null, recado = null, trocando = false, antigo = null; // antigo: o Fuse Remoto, que sabe entrar numa conta nova do Claude
+    const buscar = async () => { c = await api('contas', { ia }); if (ia === 'claude') contas = c; };
+    const agir = async (indo, fn) => { trocando = true; recado = aviso(indo, false); pintar(); try { recado = await fn() || null; } catch (e) { recado = aviso(e.message); } trocando = false; pintar(); };
+    function remoto() {
+      const r = c.remoto; if (!r) return '';
+      const mudar = (ligar) => agir(ligar ? 'Ligando o Remote Control…' : 'Desligando o Remote Control…', async () => { c = await api('remotoGeral', { ia, ligar }); });
+      const texto = r.erro ? `Não ligou: ${r.erro}` : !r.ligado ? 'Desligado.' : r.estado === 'connecting' ? 'Ligando…' : ia === 'codex' ? (r.estado === 'connected' ? 'Ligado: este computador aparece no app do ChatGPT.' : 'Ainda não ligou.') : 'Ligado: este computador aparece no site do Antigravity.';
+      return h('div', {}, h('h2', {}, 'Remote Control'), h('p', { class: 'vs-trilha' }, texto), r.codigo && h('p', {}, 'Código para ligar o celular: ', h('b', {}, r.codigo)),
+        h('div', { class: 'vs-dupla' }, btn(r.erro ? 'Tentar de novo' : r.ligado ? 'Desligar' : 'Ligar', () => mudar(Boolean(r.erro) || !r.ligado), { icone: 'plug', disabled: trocando }),
+          ia === 'codex' && r.estado === 'connected' && btn('Ver código', () => agir('Pedindo o código…', async () => { c = await api('remotoGeral', { ia, codigo: true }); }), { disabled: trocando }),
+          ia === 'antigravity' && r.ligado && h('a', { class: 'vs-btn', href: r.onde, target: '_blank', rel: 'noopener noreferrer' }, 'Abrir')));
+    }
+    function entrar() {
+      if (ia === 'codex') {
+        const l = c.login;
+        return h('div', {}, l?.msg && aviso(l.msg, l.estado === 'erro'),
+          l?.codigo ? h('div', { class: 'vs-pedido' }, h('h2', {}, 'Entrar em outra conta'), h('p', {}, 'Abra o endereço, entre na conta do ChatGPT e digite este código. Só digite se foi você que pediu agora.'), h('p', {}, h('b', {}, l.codigo)), h('div', { class: 'vs-dupla' }, btn('Copiar código', () => navigator.clipboard.writeText(l.codigo).catch(() => {}), { icone: 'copy' }), h('a', { class: 'vs-btn forte', href: l.url, target: '_blank', rel: 'noopener noreferrer' }, 'Abrir')))
+            : btn('Entrar em outra conta', () => agir('Pedindo o código…', async () => { c = await api('entrarConta', { ia }); }), { icone: 'plus', disabled: trocando }));
+      }
+      const novos = ia === 'claude' ? (antigo?.perfis || []).filter((p) => !c.contas.some((x) => x.email === p.email)) : [];
+      return novos.length ? h('details', { class: 'vs-acoes' }, h('summary', {}, ic('chevron-right'), h('span', {}, 'Entrar em outra conta')), novos.map((p) => h('button', { type: 'button', class: 'vs-item', onclick: async () => {
+        await post('/remoto/comando', { events: [{ t: 'conta_login', perfil: p.perfil }] });
+        if (confirm('A autorização abre no Chrome do computador e você precisa tocar em Autorizar lá.\n\nVer a tela do computador agora?')) location.href = '/remoto';
+      } }, h('span', {}, h('b', {}, p.nome || p.email), h('small', {}, p.email))))) : '';
+    }
     const pintar = () => {
-      if (eu !== vez || !contas) return;
-      const novos = (antigo?.perfis || []).filter((p) => !contas.contas.some((x) => x.email === p.email));
-      corpo.replaceChildren(...[recado,
-        antigo?.login?.estado && aviso(antigo.login.msg, antigo.login.estado === 'erro'),
-        h('div', { class: 'vs-lista' }, contas.contas.map((x) => h('button', { type: 'button', class: 'vs-item', disabled: trocando || x.email === contas.atual, onclick: () => trocar(x.email) },
-          h('i', { class: `vs-ponto ${x.email === contas.atual ? 'aberta' : ''}` }), h('span', {}, h('b', {}, x.nome || x.email), h('small', {}, [x.email, x.email === contas.atual && 'em uso aqui', x.email === contas.vscode && 'no VS Code'].filter(Boolean).join(' · ')))))),
-        h('p', { class: 'vs-trilha' }, 'Um toque troca. Vale para as conversas daqui, a partir da próxima mensagem. Quem está trabalhando termina na conta em que começou, e o VS Code do computador não muda.'),
-        novos.length && h('details', { class: 'vs-acoes' }, h('summary', {}, ic('chevron-right'), h('span', {}, 'Entrar em outra conta')), novos.map((p) => h('button', { type: 'button', class: 'vs-item', onclick: async () => {
-          await post('/remoto/comando', { events: [{ t: 'conta_login', perfil: p.perfil }] });
-          if (confirm('A autorização abre no Chrome do computador e você precisa tocar em Autorizar lá.\n\nVer a tela do computador agora?')) location.href = '/remoto';
-        } }, h('span', {}, h('b', {}, p.nome || p.email), h('small', {}, p.email)))))].filter(Boolean));
+      if (eu !== vez || !c) return;
+      onde.replaceChildren(...[recado, antigo?.login?.estado && aviso(antigo.login.msg, antigo.login.estado === 'erro'),
+        c.contas.length ? h('div', { class: 'vs-lista' }, c.contas.map((x) => h('button', { type: 'button', class: 'vs-item', disabled: trocando, 'aria-current': x.email === c.atual && 'true', onclick: () => (x.email === c.atual ? conferir() : trocar(x.email)) },
+          h('i', { class: `vs-ponto ${x.email === c.atual ? 'aberta' : ''}` }), h('span', {}, h('b', {}, x.nome || x.email), h('small', {}, [x.nome && x.email, x.email === c.atual && 'em uso aqui, toque para ver os limites', x.email === c.vscode && 'no VS Code'].filter(Boolean).join(' · ')))))) : aviso(`Nenhuma conta do ${nomeIa} neste computador.`),
+        h('p', { class: 'vs-trilha' }, ia === 'antigravity' ? 'O Antigravity guarda uma conta só. Para usar outra, é preciso sair e entrar pelo computador.' : 'Um toque troca. Vale para as conversas daqui, a partir da próxima mensagem. Quem está trabalhando termina na conta em que começou, e o VS Code do computador não muda.'),
+        entrar(), remoto()].filter(Boolean));
     };
-    async function trocar(email) {
-      trocando = true; recado = aviso('Trocando…', false); pintar();
-      try { contas = await api('trocarConta', { email }); recado = aviso(`Pronto, em uso: ${email}. Conferindo os limites…`, false); } catch (e) { recado = aviso(e.message); trocando = false; return pintar(); }
-      trocando = false; pintar();
-      let r;
-      try { r = await api('conferirConta'); } catch { r = null; }
-      if (contas.atual !== email) return; // já trocou de novo
-      const usos = (r?.limites || []).filter((l) => LIMITE[l.tipo]).map((l) => `${Math.round(l.porcento)}% usado ${LIMITE[l.tipo]}`).join(', ');
-      recado = r?.ok ? aviso(`Em uso: ${email}. Funcionando${usos ? `: ${usos}` : ''}.`, false) : aviso(`Troquei para ${email}, mas o Claude não confirmou os limites dela. Se a próxima mensagem falhar, a conta pode estar sem plano ou precisar entrar de novo.`);
+    const limites = (r) => (r.limites || []).filter((l) => LIMITE[l.tipo]).map((l) => `${ia === 'antigravity' && l.de ? `${l.de}: ` : ''}${Math.round(l.porcento)}% usado ${LIMITE[l.tipo]}`).join(', ');
+    async function conferir() {
+      const email = c.atual;
+      recado = aviso(`Em uso: ${email}. Conferindo os limites…`, false); pintar();
+      const r = await api('conferirConta', { ia }).catch(() => null);
+      if (c.atual !== email) return; // já trocou de novo
+      recado = r?.ok ? aviso(`Em uso: ${email}. Funcionando: ${limites(r)}.`, false) : aviso(`${email} está em uso, mas o ${nomeIa} não confirmou os limites dela. Se a próxima mensagem falhar, a conta pode estar sem plano ou precisar entrar de novo.`);
       pintar();
     }
-    const antigas = () => fetch('/remoto/contas', { cache: 'no-store' }).then((r) => r.json()).then((r) => { antigo = r; }, () => {});
-    corpo.append(carregando());
-    lerContas().then(pintar, (e) => { if (eu === vez) corpo.replaceChildren(aviso(e.message), btn('Tentar de novo', () => telaContas(q))); });
-    (async () => { while (eu === vez) { if (!document.hidden && !trocando && !corpo.querySelector('details[open]')) { await antigas(); if (contas) await lerContas().then(pintar, () => {}); } await dormir(5000); } })();
+    async function trocar(email) {
+      await agir('Trocando…', async () => { c = await api('trocarConta', { ia, email }); if (ia === 'claude') contas = c; });
+      if (c.atual === email) conferir();
+    }
+    const antigas = () => (ia === 'claude' ? fetch('/remoto/contas', { cache: 'no-store' }).then((r) => r.json()).then((r) => { antigo = r; }, () => {}) : null);
+    corpo.append(abas, onde);
+    carregar(onde, async () => { await buscar(); pintar(); return [...onde.childNodes]; });
+    (async () => { while (eu === vez) { if (c && !document.hidden && !trocando && !onde.querySelector('details[open]')) { await antigas(); await api('contas', { ia }).then((x) => { if (!trocando) { c = x; pintar(); } }, () => {}); } await dormir(c?.login?.codigo ? 2500 : 5000); } })();
   }
   function telaMais() {
     const corpo = rola();

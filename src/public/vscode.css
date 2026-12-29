@@ -28,6 +28,8 @@ body{background:var(--night);color:var(--night-text);overscroll-behavior:none}
 .vs .vs-btn{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;min-height:50px;padding:10px 16px;border-radius:14px;background:var(--caixa2);font-weight:600;text-align:center}
 .vs .vs-btn.forte{background:var(--grad);color:#fff}.vs .vs-btn.perigo{color:var(--erro)}
 .vs-dupla{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.vs-tripla{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.vs .vs-tripla .vs-btn{padding:10px 4px;gap:5px;font-size:14px;min-width:0}
+.vs-contas{display:flex;flex-direction:column;gap:12px}
 .vs-abas{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--linha);padding:5px 6px calc(5px + env(safe-area-inset-bottom));flex:none}
 .vs .vs-abas button{display:flex;flex-direction:column;align-items:center;gap:3px;padding:7px 2px;color:var(--fraco);font-size:12.5px;font-weight:600}
 .vs .vs-abas [aria-current]{color:#fff;background:var(--caixa2)}

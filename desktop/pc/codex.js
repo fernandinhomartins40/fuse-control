@@ -3,6 +3,7 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const contas = require('./contas-codex');
 
 const POLITICA = { // os mesmos nomes de modo do Claude, para a tela ser uma só
   default: { approvalPolicy: 'untrusted', sandbox: 'workspace-write' },
@@ -10,7 +11,10 @@ const POLITICA = { // os mesmos nomes de modo do Claude, para a tela ser uma só
   auto: { approvalPolicy: 'on-request', sandbox: 'workspace-write' },
   plan: { approvalPolicy: 'on-request', sandbox: 'read-only' },
 };
-let srv = null;
+let srv = null; // o que está em uso; ao trocar de conta, o anterior só fecha quando as conversas dele terminam
+const abertos = new Set();
+const PREF = path.join(process.env.FUSE_PC_CASA || path.join(process.env.APPDATA || os.homedir(), 'FuseRemoto'), 'remoto-codex.json');
+const querRemoto = () => { try { return JSON.parse(fs.readFileSync(PREF, 'utf8')).ligado !== false; } catch { return true; } };
 const conversas = new Map(); // threadId -> estado ao vivo
 
 function executavel() {
@@ -21,12 +25,13 @@ function executavel() {
 }
 const vivo = (id) => { if (!conversas.has(id)) conversas.set(id, { trabalhando: false, turno: null, parcial: '', erro: '', itens: new Map(), pedidos: new Map(), ver: 1, carregada: false }); return conversas.get(id); };
 
-function servidor() {
-  if (srv) return srv.pronto;
-  const env = { ...process.env };
+// `dir`: um Codex à parte, só para entrar numa conta nova.
+function servidor(dir) {
+  if (srv && !dir) return srv.pronto;
+  const env = { ...process.env, ...contas.ambiente(dir) };
   for (const k of ['OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL', 'ELECTRON_RUN_AS_NODE']) delete env[k];
   const proc = spawn(executavel(), ['app-server'], { env, windowsHide: true, cwd: os.homedir() });
-  const s = { proc, seq: 0, espera: new Map() };
+  const s = { proc, seq: 0, espera: new Map(), remoto: { estado: 'disabled', erro: '' }, avisos: new Map() };
   s.escrever = (m) => proc.stdin.writable && proc.stdin.write(`${JSON.stringify(m)}\n`);
   s.pedir = (method, params, prazo = 40_000) => new Promise((ok, falha) => {
     const id = ++s.seq;
@@ -45,14 +50,15 @@ function servidor() {
   proc.stderr.on('data', () => {});
   proc.stdin.on('error', () => {});
   const caiu = () => {
-    if (srv !== s) return;
-    srv = null;
+    abertos.delete(s);
+    if (srv === s) srv = null;
     for (const e of s.espera.values()) e.falha(new Error('O Codex fechou.'));
-    for (const c of conversas.values()) { if (c.trabalhando) c.erro = 'O Codex fechou no meio da resposta.'; Object.assign(c, { trabalhando: false, carregada: false, parcial: '', ver: c.ver + 1 }); c.pedidos.clear(); }
+    for (const c of conversas.values()) { if (c.srv !== s) continue; if (c.trabalhando) c.erro = 'O Codex fechou no meio da resposta.'; Object.assign(c, { trabalhando: false, carregada: false, parcial: '', ver: c.ver + 1 }); c.pedidos.clear(); }
   };
   proc.on('error', caiu); proc.on('close', caiu);
-  srv = s;
-  s.pronto = s.pedir('initialize', { clientInfo: { name: 'fuse-control', title: 'Fuse Control', version: '1.0.0' }, capabilities: null }).then(() => { s.escrever({ method: 'initialized' }); return s; });
+  abertos.add(s);
+  if (!dir) srv = s;
+  s.pronto = s.pedir('initialize', { clientInfo: { name: 'fuse-control', title: 'Fuse Control', version: '1.0.0' }, capabilities: { experimentalApi: true } }).then(() => { s.escrever({ method: 'initialized' }); if (!dir && querRemoto()) ligarRemoto(s); return s; });
   s.pronto.catch(() => proc.kill());
   return s.pronto;
 }
@@ -73,6 +79,59 @@ function mensagem(it, em) {
   return null;
 }
 
+// Remote Control: a conversa aparece no app do ChatGPT. A OpenAI exige verificação em duas etapas na conta.
+const erroRemoto = (e) => (/multi-factor|mfa/i.test(e.message) ? 'A OpenAI só libera com a verificação em duas etapas. Ligue em chatgpt.com, Configurações, Segurança, e tente de novo.' : String(e.message).slice(0, 200));
+async function ligarRemoto(s) {
+  s.remoto = { estado: 'connecting', erro: '' };
+  try {
+    await s.pedir('remoteControl/enable', { ephemeral: true });
+    for (let i = 0; i < 30 && s.remoto.estado === 'connecting'; i++) await new Promise((r) => setTimeout(r, 500));
+    // O motivo da recusa só vem quando se pede o código de ligação.
+    if (s.remoto.estado !== 'connected') await s.pedir('remoteControl/pairing/start', { manualCode: true });
+  } catch (e) { s.remoto = { estado: 'errored', erro: erroRemoto(e) }; }
+}
+const ocupado = (s) => [...conversas.values()].some((c) => c.srv === s && (c.trabalhando || c.pedidos.size));
+function fecharAntigos() { for (const s of abertos) if (s.velho && !ocupado(s)) s.proc.kill(); }
+function largar() { if (!srv) return; srv.velho = true; for (const c of conversas.values()) if (c.srv === srv && !c.trabalhando && !c.pedidos.size) c.carregada = false; srv = null; fecharAntigos(); }
+
+let entrada = null; // login novo em andamento: { estado, url, codigo, msg }
+const verContas = () => ({ atual: contas.atual()?.email || null, vscode: contas.lista().find((c) => c.dir === contas.PADRAO)?.email || null, contas: contas.lista().map((c) => ({ email: c.email, nome: '' })), login: entrada && { estado: entrada.estado, url: entrada.url, codigo: entrada.codigo, msg: entrada.msg }, remoto: { ligado: querRemoto(), estado: srv?.remoto.estado || 'disabled', erro: srv?.remoto.erro || '', codigo: srv?.remoto.codigo || '' } });
+function trocarConta({ email }) { const antes = contas.atual()?.dir; if (contas.escolher(String(email || '')).dir !== antes) largar(); return verContas(); }
+async function conferirConta() {
+  const r = (await (await servidor()).pedir('account/rateLimits/read', {})).rateLimits || {};
+  const limites = [r.primary, r.secondary].filter(Boolean).map((j) => ({ tipo: j.windowDurationMins > 1440 ? 'weekly_all' : 'session', porcento: j.usedPercent, volta: j.resetsAt ? j.resetsAt * 1000 : null, de: '' }));
+  return { email: contas.atual()?.email, ok: limites.length > 0, limites };
+}
+// O código aparece no celular e a pessoa autoriza por lá mesmo, sem ir ao computador.
+async function entrarConta() {
+  entrada?.s?.proc.kill();
+  const dir = contas.pastaNova(), e = entrada = { estado: 'aguardando', url: '', codigo: '', msg: '' };
+  const desistir = (msg) => { if (e.estado === 'aguardando') Object.assign(e, { estado: 'erro', msg, codigo: '', url: '' }); e.s?.proc.kill(); };
+  try {
+    e.s = await servidor(dir);
+    e.s.avisos.set('account/login/completed', (q) => {
+      if (!q.success) return desistir(String(q.error || 'O login não foi concluído.').slice(0, 200));
+      try { const email = contas.guardarNova(dir); contas.escolher(email); largar(); Object.assign(e, { estado: 'ok', msg: `Entrou em ${email}. Já está em uso aqui.`, codigo: '', url: '' }); } catch (x) { desistir(x.message); }
+      e.s.proc.kill();
+    });
+    e.s.proc.on('close', () => desistir('O login parou antes de terminar. Tente de novo.'));
+    const r = await e.s.pedir('account/login/start', { type: 'chatgptDeviceCode' });
+    if (!/^https:\/\/[a-z.]*openai\.com\//.test(r.verificationUrl)) throw new Error('O Codex não deu o endereço do login.');
+    Object.assign(e, { url: r.verificationUrl, codigo: r.userCode });
+    setTimeout(() => desistir('O código venceu. Peça outro.'), 15 * 60_000).unref();
+  } catch (x) { desistir(x.message); throw x; }
+  return verContas();
+}
+async function remotoGeral({ ligar, codigo }) {
+  const s = await servidor();
+  if (codigo) { const r = await s.pedir('remoteControl/pairing/start', { manualCode: true }).catch((e) => { throw new Error(erroRemoto(e)); }); s.remoto.codigo = r.manualPairingCode || r.pairingCode; return verContas(); }
+  fs.writeFileSync(PREF, JSON.stringify({ ligado: Boolean(ligar) }));
+  if (ligar) await ligarRemoto(s); else { await s.pedir('remoteControl/disable', { ephemeral: true }); s.remoto = { estado: 'disabled', erro: '' }; }
+  return verContas();
+}
+// Com o Remote Control ligado, o Codex fica aberto para o app do ChatGPT achar este computador.
+function iniciar() { if (querRemoto() && contas.atual()) try { servidor().catch(() => {}); } catch { /* sem Codex neste computador */ } }
+
 function receber(s, m) {
   if (m.id != null && !m.method) {
     const e = s.espera.get(m.id);
@@ -80,7 +139,10 @@ function receber(s, m) {
     return m.error ? e?.falha(new Error(m.error.message || 'erro do Codex')) : e?.ok(m.result);
   }
   const q = m.params || {};
+  s.avisos.get(m.method)?.(q);
+  if (m.method === 'remoteControl/status/changed') { s.remoto.estado = q.status; return; }
   const c = q.threadId && vivo(q.threadId);
+  if (c && !c.srv) c.srv = s;
   if (m.id != null) {
     const item = c?.itens.get(q.itemId);
     const pub = { id: String(m.id), sempre: true, perguntas: null };
@@ -100,6 +162,7 @@ function receber(s, m) {
   else if (m.method === 'turn/completed') { c.trabalhando = false; c.turno = null; c.parcial = ''; c.pedidos.clear(); if (q.turn?.status === 'failed') c.erro = q.turn.error?.message || c.erro || 'O Codex parou com um erro.'; }
   else return;
   c.ver++;
+  if (s.velho) { if (!c.trabalhando) c.carregada = false; fecharAntigos(); }
 }
 
 const recente = (f) => { try { return Date.now() - fs.statSync(f).mtimeMs < 15_000; } catch { return false; } };
@@ -143,16 +206,16 @@ async function enviar({ id, caminho, texto, imagens = [], modo = 'auto', assumir
   const input = imagens.slice(0, 6).filter((i) => /^image\/(jpeg|png|webp)$/.test(i?.tipo)).map((i) => ({ type: 'image', url: `data:${i.tipo};base64,${i.dados}` }));
   if (String(texto || '').trim()) input.push({ type: 'text', text: String(texto), text_elements: [] });
   if (!input.length) throw new Error('Escreva a mensagem.');
-  const s = await servidor();
   let c = id && conversas.get(id);
-  if (c?.trabalhando && c.turno) { await s.pedir('turn/steer', { threadId: id, expectedTurnId: c.turno, input }); return { id }; }
+  if (c?.trabalhando && c.turno) { await c.srv.pedir('turn/steer', { threadId: id, expectedTurnId: c.turno, input }); return { id }; }
+  const s = await servidor();
   if (id && !c?.carregada) {
     if (situacao(id, arquivos.get(id)) === 'trabalhando_pc' && !assumir) return { precisa: 'assumir' };
     await s.pedir('thread/resume', { threadId: id, ...pol });
   }
   if (!id) id = (await s.pedir('thread/start', { cwd: caminho, ...pol })).thread.id;
   c = vivo(id);
-  Object.assign(c, { carregada: true, pasta: caminho || c.pasta || '', modo, erro: '', trabalhando: true, ver: c.ver + 1 });
+  Object.assign(c, { srv: s, carregada: true, pasta: caminho || c.pasta || '', modo, erro: '', trabalhando: true, ver: c.ver + 1 });
   try {
     const sandboxPolicy = pol.sandbox === 'read-only' ? { type: 'readOnly', networkAccess: false } : undefined;
     const r = await s.pedir('turn/start', { threadId: id, input, approvalPolicy: pol.approvalPolicy, ...(sandboxPolicy && { sandboxPolicy }) });
@@ -162,17 +225,17 @@ async function enviar({ id, caminho, texto, imagens = [], modo = 'auto', assumir
 }
 function responder({ id, pedido, permitir, sempre }) {
   const c = conversas.get(id), q = c?.pedidos.get(pedido);
-  if (!q || !srv) throw new Error('Este pedido já foi respondido.');
-  srv.escrever({ id: q.rpc, result: { decision: permitir ? (sempre ? 'acceptForSession' : 'accept') : 'decline' } });
+  if (!q) throw new Error('Este pedido já foi respondido.');
+  c.srv.escrever({ id: q.rpc, result: { decision: permitir ? (sempre ? 'acceptForSession' : 'accept') : 'decline' } });
   c.pedidos.delete(pedido); c.ver++;
   return { ok: true };
 }
 async function parar(id) {
   const c = conversas.get(id);
-  if (!c?.turno || !srv) throw new Error('Esta conversa não está rodando por aqui.');
-  await srv.pedir('turn/interrupt', { threadId: id, turnId: c.turno });
+  if (!c?.turno) throw new Error('Esta conversa não está rodando por aqui.');
+  await c.srv.pedir('turn/interrupt', { threadId: id, turnId: c.turno });
   return { ok: true };
 }
-function pararTudo() { srv?.proc.kill(); }
+function pararTudo() { for (const s of abertos) s.proc.kill(); }
 
-module.exports = { listar, ler, versao, enviar, responder, parar, pararTudo, conversas };
+module.exports = { listar, ler, versao, enviar, responder, parar, pararTudo, conversas, verContas, trocarConta, conferirConta, entrarConta, remotoGeral, iniciar };

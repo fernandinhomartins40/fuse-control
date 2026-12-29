@@ -30,7 +30,7 @@ function comparar(antes, agora, t = Date.now()) {
     const a = antes.get(c.id);
     const desde = a?.estado === 'trabalhando' || a?.estado === 'esperando' ? a.desde : t;
     if (a && a.estado !== c.estado && !(t - (vistas.get(c.id) || 0) < 20_000)) {
-      const nome = c.ia === 'codex' ? 'Codex' : 'Claude';
+      const nome = { codex: 'Codex', antigravity: 'Antigravity' }[c.ia] || 'Claude';
       const projeto = path.win32.basename(c.pasta || '') || 'computador';
       const url = '/vscode';
       if (c.estado === 'esperando') avisos.push({ titulo: `${nome} espera você`, texto: `Projeto ${projeto}: precisa da sua permissão ou resposta.`, url, chave: `ia:${c.id}:espera`, janela: 120_000 });
@@ -42,10 +42,10 @@ function comparar(antes, agora, t = Date.now()) {
   return avisos;
 }
 
-function vigiar(mandar, codex) {
+function vigiar(mandar, outras) {
   const antes = new Map();
   setInterval(() => {
-    const lista = [...doClaude(), ...codex().map((c) => ({ ia: 'codex', ...c }))];
+    const lista = [...doClaude(), ...outras()];
     for (const a of comparar(antes, lista)) mandar(a).catch(() => {});
   }, 4000).unref();
 }

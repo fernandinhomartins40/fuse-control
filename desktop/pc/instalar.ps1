@@ -11,10 +11,11 @@ if (-not $node) {
 $destino = Join-Path $casa 'pc'
 New-Item -ItemType Directory -Force $destino | Out-Null
 Copy-Item (Join-Path $PSScriptRoot '*.js') $destino -Force
-# O login de cada conta do Claude: só o usuário lê.
-$logins = Join-Path $casa 'logins'
-New-Item -ItemType Directory -Force $logins | Out-Null
-icacls $logins /inheritance:r /grant:r "$($env:USERNAME):(OI)(CI)F" | Out-Null
+# O login de cada conta do Claude e do Codex: só o usuário lê.
+foreach ($logins in (Join-Path $casa 'logins'), (Join-Path $casa 'logins-codex')) {
+  New-Item -ItemType Directory -Force $logins | Out-Null
+  icacls $logins /inheritance:r /grant:r "$($env:USERNAME):(OI)(CI)F" | Out-Null
+}
 
 $nome = 'Fuse VS Code'
 # conhost --headless: roda sem abrir janela preta.

@@ -109,6 +109,7 @@ GET /super/usuarios/csv
 GET /super/usuarios/:id
 PATCH /super/usuarios/:id
 POST /super/usuarios/:id/forcar-senha
+POST /super/usuarios/:id/senha
 POST /super/usuarios/:id/bloquear
 POST /super/usuarios/:id/desbloquear
 POST /super/usuarios/:id/papel

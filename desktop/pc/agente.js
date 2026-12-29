@@ -43,6 +43,7 @@ const METODOS = {
   remoto: (a) => claude.remoto(a),
   ajustes: (a) => claude.ajustes({ ...a, caminho: a.id ? '' : pc.pasta(a.projeto) }),
   ajustar: (a) => claude.ajustar({ ...a, caminho: a.id ? '' : pc.pasta(a.projeto) }),
+  contas: () => claude.verContas(), trocarConta: (a) => claude.trocarConta(a), conferirConta: () => claude.conferirConta(),
   parar: ({ ia, id }) => IA(ia).parar(id),
   pararTudo() { claude.pararTudo(); codex.pararTudo(); pc.pararTudo(); return { ok: true }; },
 };
@@ -76,7 +77,7 @@ async function ligar() {
       falhas = 0;
     } catch (e) {
       if (!falhas++) log(`sem painel: ${e.message}`);
-      await dormir(Math.min(30_000, 1000 * falhas));
+      await dormir(Math.min(5000, 1000 * falhas));
     }
   }
 }

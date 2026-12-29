@@ -118,15 +118,12 @@
 
   // ---- Conta em uso: à vista na lista, no projeto e na conversa; um toque leva à troca ----
   let contas = null; // última leitura, para a faixa abrir já preenchida
-  async function lerContas() {
-    const r = await fetch('/remoto/contas', { cache: 'no-store' }); if (r.redirected) { location.reload(); throw new Error('sem login'); }
-    contas = await r.json(); return contas;
-  }
+  async function lerContas() { contas = await api('contas'); return contas; }
   const irContas = () => ir('contas', { de: location.hash });
   function faixaConta() {
     const nome = h('b'), email = h('small');
     const b = h('button', { type: 'button', class: 'vs-item', onclick: irContas }, ic('users'), h('span', {}, nome, email), h('em', {}, 'Trocar'));
-    const pintar = () => { const a = contas?.contas.find((x) => x.email === contas.atual); nome.textContent = a?.name || contas?.atual || 'Conta do Claude'; email.textContent = a?.name ? a.email : 'conta em uso'; };
+    const pintar = () => { const a = contas?.contas.find((x) => x.email === contas.atual); nome.textContent = a?.nome || contas?.atual || 'Conta do Claude'; email.textContent = a?.nome ? a.email : 'conta em uso'; };
     pintar(); lerContas().then(pintar, () => {});
     return h('div', { class: 'vs-lista vs-conta' }, b);
   }
@@ -645,33 +642,40 @@
     corpo.append(h('div', {}, h('label', {}, 'Nome da pasta'), nome), seletor(pegar('vs-onde') || 'C:\\FuseDev', (p) => { const b = btn('Clonar aqui', () => fazer(b, async () => { const r = await api('clonar', { repo, caminho: p, nome: nome.value }); ir('t', { d: r.caminho, id: r.tarefa, novo: '1' }); }), { cls: 'forte' }); return b; }));
   }
 
-  // ---- Contas do Claude (a mesma troca que já existe em Computador) ----
+  // ---- Contas do Claude: a escolhida abre o próximo Claude daqui; o VS Code do computador fica como está ----
+  const LIMITE = { session: 'nas 5 horas', weekly_all: 'na semana' };
   function telaContas(q) {
     const eu = vez, corpo = rola(), de = q.get('de') || '';
     tela({ titulo: 'Contas do Claude', corpo, volta: () => { if (/^#\/(p|c)?\?/.test(de)) location.hash = de; else ir(''); } });
-    const comando = (e) => post('/remoto/comando', { events: [e] });
-    let indo = null, recado = ''; // indo: troca pedida, até o computador confirmar
-    const pintar = async () => {
-      const c = await lerContas(); if (eu !== vez) return;
-      if (!c.contas.length && !c.perfis.length) return corpo.replaceChildren(h('p', { class: 'vs-vazio' }, 'O computador ainda não informou as contas.'));
-      const longe = Date.now() - (c.at || 0) > 180_000; // o computador avisa a cada minuto
-      if (indo && c.atual === indo.email) { recado = aviso(`Pronto, agora está em uso: ${c.atual}.`, false); indo = null; }
-      else if (indo && Date.now() - indo.em > 90_000) { recado = aviso('O computador não confirmou a troca. Veja se ele está ligado e tente de novo.', true); indo = null; }
-      corpo.replaceChildren(...[indo ? aviso('Trocando de conta no computador…', false) : longe ? aviso('O computador está desligado ou sem internet. Não dá para trocar agora.', true) : recado,
-        c.login?.estado && aviso(c.login.msg, c.login.estado === 'erro'),
-        h('div', { class: 'vs-lista' }, c.contas.map((x) => h('button', { type: 'button', class: 'vs-item', disabled: Boolean(indo) || longe || x.email === c.atual, onclick: async () => {
-          if (!confirm(`Trocar para ${x.email}?\n\nAs conversas daqui continuam na conta nova, a partir da próxima mensagem.\n\nTodas as janelas do VS Code do computador recarregam, e o que estiver trabalhando nelas para.`)) return;
-          indo = { email: x.email, em: Date.now() };
-          try { await comando({ t: 'conta', email: x.email }); } catch (e) { indo = null; recado = aviso(e.message, true); }
-          pintar().catch(() => {});
-        } }, h('i', { class: `vs-ponto ${x.email === c.atual ? 'aberta' : ''}` }), h('span', {}, h('b', {}, x.name || x.email), h('small', {}, `${x.email}${x.email === c.atual ? ' · em uso' : ''}`))))),
-        !longe && c.perfis.length && h('details', { class: 'vs-acoes' }, h('summary', {}, ic('chevron-right'), h('span', {}, 'Entrar em outra conta')), c.perfis.map((p) => h('button', { type: 'button', class: 'vs-item', onclick: async () => {
-          await comando({ t: 'conta_login', perfil: p.perfil });
+    let recado = null, trocando = false, antigo = null; // antigo: o Fuse Remoto, que sabe entrar numa conta nova
+    const pintar = () => {
+      if (eu !== vez || !contas) return;
+      const novos = (antigo?.perfis || []).filter((p) => !contas.contas.some((x) => x.email === p.email));
+      corpo.replaceChildren(...[recado,
+        antigo?.login?.estado && aviso(antigo.login.msg, antigo.login.estado === 'erro'),
+        h('div', { class: 'vs-lista' }, contas.contas.map((x) => h('button', { type: 'button', class: 'vs-item', disabled: trocando || x.email === contas.atual, onclick: () => trocar(x.email) },
+          h('i', { class: `vs-ponto ${x.email === contas.atual ? 'aberta' : ''}` }), h('span', {}, h('b', {}, x.nome || x.email), h('small', {}, [x.email, x.email === contas.atual && 'em uso aqui', x.email === contas.vscode && 'no VS Code'].filter(Boolean).join(' · ')))))),
+        h('p', { class: 'vs-trilha' }, 'Um toque troca. Vale para as conversas daqui, a partir da próxima mensagem. Quem está trabalhando termina na conta em que começou, e o VS Code do computador não muda.'),
+        novos.length && h('details', { class: 'vs-acoes' }, h('summary', {}, ic('chevron-right'), h('span', {}, 'Entrar em outra conta')), novos.map((p) => h('button', { type: 'button', class: 'vs-item', onclick: async () => {
+          await post('/remoto/comando', { events: [{ t: 'conta_login', perfil: p.perfil }] });
           if (confirm('A autorização abre no Chrome do computador e você precisa tocar em Autorizar lá.\n\nVer a tela do computador agora?')) location.href = '/remoto';
         } }, h('span', {}, h('b', {}, p.nome || p.email), h('small', {}, p.email)))))].filter(Boolean));
     };
+    async function trocar(email) {
+      trocando = true; recado = aviso('Trocando…', false); pintar();
+      try { contas = await api('trocarConta', { email }); recado = aviso(`Pronto, em uso: ${email}. Conferindo os limites…`, false); } catch (e) { recado = aviso(e.message); trocando = false; return pintar(); }
+      trocando = false; pintar();
+      let r;
+      try { r = await api('conferirConta'); } catch { r = null; }
+      if (contas.atual !== email) return; // já trocou de novo
+      const usos = (r?.limites || []).filter((l) => LIMITE[l.tipo]).map((l) => `${Math.round(l.porcento)}% usado ${LIMITE[l.tipo]}`).join(', ');
+      recado = r?.ok ? aviso(`Em uso: ${email}. Funcionando${usos ? `: ${usos}` : ''}.`, false) : aviso(`Troquei para ${email}, mas o Claude não confirmou os limites dela. Se a próxima mensagem falhar, a conta pode estar sem plano ou precisar entrar de novo.`);
+      pintar();
+    }
+    const antigas = () => fetch('/remoto/contas', { cache: 'no-store' }).then((r) => r.json()).then((r) => { antigo = r; }, () => {});
     corpo.append(carregando());
-    (async () => { while (eu === vez) { if (!document.hidden && !corpo.querySelector('details[open]')) await pintar().catch(() => {}); await dormir(indo ? 2000 : 4000); } })();
+    lerContas().then(pintar, (e) => { if (eu === vez) corpo.replaceChildren(aviso(e.message), btn('Tentar de novo', () => telaContas(q))); });
+    (async () => { while (eu === vez) { if (!document.hidden && !trocando && !corpo.querySelector('details[open]')) { await antigas(); if (contas) await lerContas().then(pintar, () => {}); } await dormir(5000); } })();
   }
   function telaMais() {
     const corpo = rola();

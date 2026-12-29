@@ -1,10 +1,11 @@
 // Conversas do Claude Code: lê as que já existem (as mesmas do VS Code) e continua ou começa conversas pelo celular.
-// Usa o claude.exe que vem com o plugin do VS Code, com o login atual do computador.
+// Usa o CLI do Claude (o instalado, ou o que vem com o plugin do VS Code), com a conta escolhida na tela Programar.
 const { spawn } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const contas = require('./contas');
 
 const CASA = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 const PROJETOS = path.join(CASA, 'projects');
@@ -26,6 +27,8 @@ function escolher(id, mudou) {
 }
 
 function executavel() {
+  const instalado = path.join(os.homedir(), '.local', 'bin', 'claude.exe'); // o CLI oficial se atualiza sozinho e não depende do VS Code
+  if (fs.existsSync(instalado)) return instalado;
   const ext = path.join(os.homedir(), '.vscode', 'extensions');
   const v = (n) => n.match(/(\d+)\.(\d+)\.(\d+)/).slice(1).map(Number);
   const achadas = fs.readdirSync(ext).filter((n) => /^anthropic\.claude-code-\d+\.\d+\.\d+/.test(n) && fs.existsSync(path.join(ext, n, 'resources/native-binary/claude.exe')));
@@ -33,7 +36,6 @@ function executavel() {
   if (!achadas.length) throw new Error('Não achei o Claude Code no VS Code deste computador.');
   return path.join(ext, achadas.at(-1), 'resources/native-binary/claude.exe');
 }
-const contaAtual = () => { try { return JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude.json'), 'utf8')).oauthAccount?.emailAddress || null; } catch { return null; } };
 
 // ---- Quais conversas estão abertas agora (o próprio Claude anota em ~/.claude/sessions) ----
 function abertas() {
@@ -238,7 +240,8 @@ function ambiente() {
   const env = { ...process.env };
   for (const k of Object.keys(env)) if (/^(CLAUDECODE|CLAUDE_|ANTHROPIC_|ELECTRON_|VSCODE_)/i.test(k)) delete env[k];
   env.CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING = '1'; // guarda os arquivos antes de cada mensagem, para poder voltar
-  if (process.env.CLAUDE_CONFIG_DIR) env.CLAUDE_CONFIG_DIR = process.env.CLAUDE_CONFIG_DIR;
+  const dir = contas.preparar() || process.env.CLAUDE_CONFIG_DIR;
+  if (dir) env.CLAUDE_CONFIG_DIR = dir;
   return env;
 }
 const escrever = (p, o) => { if (p.proc.stdin.writable) p.proc.stdin.write(`${JSON.stringify(o)}\n`); };
@@ -258,7 +261,7 @@ function abrir({ id, caminho, modo, modelo, retomar, copiaDe }) {
   else if (retomar) args.push('--resume', id);
   else args.push('--session-id', id);
   const proc = spawn(executavel(), args, { cwd: caminho, env: ambiente(), windowsHide: true });
-  const p = { id, proc, caminho, modo, modelo, conta: contaAtual(), trabalhando: false, parcial: '', erro: '', agora: null, remoto: '', remotoErro: '', pedidos: new Map(), respostas: new Map(), ver: 1, ultimo: Date.now() };
+  const p = { id, proc, caminho, modo, modelo, conta: contas.marca(), trabalhando: false, parcial: '', erro: '', agora: null, remoto: '', remotoErro: '', pedidos: new Map(), respostas: new Map(), ver: 1, ultimo: Date.now() };
   vivos.set(id, p);
   let resto = '', erros = '';
   proc.stdout.setEncoding('utf8');
@@ -287,12 +290,16 @@ function ligarRemoto(p) {
   p.pedidoRemoto = crypto.randomUUID();
   escrever(p, { type: 'control_request', request_id: p.pedidoRemoto, request: { subtype: 'remote_control', enabled: true } });
 }
+// Quem está no meio de um trabalho, ou esperando resposta do dono, termina na conta em que começou.
+const outraConta = (p) => !p.trabalhando && !p.pedidos.size && p.conta !== contas.marca();
 // A pasta onde a conversa nasceu manda: o Claude procura o histórico por ela.
 const pastaDaConversa = (f) => linhas(trecho(f, 0, Math.min(fs.statSync(f).size, 262144))).find((x) => x.cwd)?.cwd;
 // Devolve a conversa ligada; se estava fechada, abre sem mandar mensagem. Sem `id`, começa uma vazia na pasta.
 function garantir({ id, caminho, modo = 'auto', modelo = '' }) {
   const p = vivos.get(id);
-  if (p && !p.morto) return p;
+  if (p && !p.morto && !outraConta(p)) return p;
+  if (p && !arquivoDe(id)) { encerrar(p); return abrir({ id, caminho: p.caminho, modo: p.modo, modelo: p.modelo }); } // ainda sem mensagem
+  if (p) encerrar(p);
   if (!MODOS.includes(modo) || !MODELO.test(modelo)) throw new Error('modo inválido');
   if (!id) return abrir({ id: crypto.randomUUID(), caminho, modo, modelo });
   const f = arquivoDe(id), a = abertas().get(id);
@@ -309,6 +316,7 @@ function remoto({ ligar = true, ...a }) {
   return { ok: true };
 }
 
+const limitesDe = (u) => (u.rate_limits?.limits || []).map((l) => ({ tipo: l.kind, porcento: l.percent, volta: Date.parse(l.resets_at) || null, de: l.scope?.model?.display_name || '' }));
 // ---- Ajustes: o que o menu "/" do VS Code mostra ----
 const LER = {
   abrir: () => null, // só deixa a conversa ligada
@@ -323,7 +331,7 @@ const LER = {
   },
   async contexto(p) { const c = await pedir(p, { subtype: 'get_context_usage' }); return { usado: c.totalTokens, total: c.maxTokens, porcento: c.percentage }; },
   // skip_behaviors: sem isso ele varre todas as conversas do computador e passa de 45 s.
-  async uso(p) { const u = await pedir(p, { subtype: 'get_usage', skip_behaviors: true }); return { limites: (u.rate_limits?.limits || []).map((l) => ({ tipo: l.kind, porcento: l.percent, volta: Date.parse(l.resets_at) || null, de: l.scope?.model?.display_name || '' })) }; },
+  async uso(p) { return { limites: limitesDe(await pedir(p, { subtype: 'get_usage', skip_behaviors: true })) }; },
   async comandos(p) { return ((await p.inicio).commands || []).filter((c) => !/^(__|workflow-launch|heapdump$|clear$|color$|focus$)/.test(c.name)).map((c) => ({ nome: c.name, sobre: String(c.description || '').slice(0, 200), pede: String(c.argumentHint || '') })); },
   async ajudantes(p) { return ((await p.inicio).agents || []).map((a) => ({ nome: a.name, sobre: String(a.description || '').slice(0, 300) })); },
   async mcp(p) { return ((await pedir(p, { subtype: 'mcp_status' })).mcpServers || []).map((m) => ({ nome: m.name, estado: m.status, erro: String(m.error || '').slice(0, 200), ferramentas: m.tools?.length || 0 })); },
@@ -403,7 +411,7 @@ function enviar({ id, caminho, texto, imagens = [], modo = 'auto', modelo = '', 
   if (String(texto || '').trim()) content.push({ type: 'text', text: String(texto) });
   if (!content.length) throw new Error('Escreva a mensagem.');
   let p = id && !copia ? vivos.get(id) : null, vazia = false; // vazia: aberta pelos ajustes, ainda sem mensagem
-  if (p && (p.morto || (!p.trabalhando && p.conta !== contaAtual()))) { vazia = !arquivoDe(id); encerrar(p); p = null; }
+  if (p && (p.morto || outraConta(p))) { vazia = !arquivoDe(id); encerrar(p); p = null; }
   if (!p) {
     const existe = id && arquivoDe(id);
     if (id && !existe && !vazia) throw new Error('Não achei esta conversa no computador.');
@@ -441,8 +449,43 @@ function parar(id) {
   controle(p, { subtype: 'interrupt' });
   return { ok: true };
 }
+// ---- Conta em uso ----
+const verContas = () => ({ atual: contas.atual(), vscode: contas.doVscode(), contas: contas.lista(), ocupadas: [...vivos.values()].filter((p) => p.trabalhando || p.pedidos.size).length });
+function trocarConta({ email }) {
+  contas.escolher(String(email || ''));
+  for (const p of [...vivos.values()]) if (outraConta(p)) encerrar(p); // reabre na conta nova na próxima mensagem
+  return verContas();
+}
+// Abre o Claude sem mandar mensagem, para renovar o login e ver se a conta responde. Não gasta uso.
+async function conferirConta() {
+  const proc = spawn(executavel(), ['--output-format', 'stream-json', '--input-format', 'stream-json', '--verbose', '--strict-mcp-config', '--setting-sources='], { cwd: os.homedir(), env: ambiente(), windowsHide: true });
+  const p = { proc, respostas: new Map() }, email = contas.atual();
+  let resto = '';
+  proc.stdout.setEncoding('utf8');
+  proc.stdout.on('data', (d) => {
+    const partes = (resto + d).split('\n');
+    resto = partes.pop();
+    for (const l of partes) { let m; try { m = JSON.parse(l); } catch { continue; } if (m.type === 'control_response') p.respostas.get(m.response?.request_id)?.(m.response); }
+  });
+  proc.stderr.on('data', () => {}); proc.stdin.on('error', () => {});
+  const caiu = () => { for (const r of [...p.respostas.values()]) r(null); };
+  proc.on('error', caiu); proc.on('close', caiu);
+  try {
+    await pedir(p, { subtype: 'initialize' }, 30_000);
+    let limites = [];
+    for (let i = 0; i < 4 && !limites.length; i++) { // com o login vencido, a primeira resposta vem antes de ele renovar
+      if (i) await new Promise((r) => setTimeout(r, 1500));
+      limites = limitesDe(await pedir(p, { subtype: 'get_usage', skip_behaviors: true }, 15_000));
+    }
+    return { email, ok: limites.length > 0, limites };
+  } finally {
+    contas.sincronizarTudo();
+    proc.stdin.end(); setTimeout(() => { if (proc.exitCode === null) proc.kill(); }, 8000).unref();
+  }
+}
+setInterval(contas.sincronizarTudo, 60_000).unref();
 function encerrar(p) { p.saindo = true; vivos.delete(p.id); p.proc.stdin.end(); setTimeout(() => { if (p.proc.exitCode === null) p.proc.kill(); }, 8000).unref(); }
 function pararTudo() { for (const p of [...vivos.values()]) { controle(p, { subtype: 'interrupt' }); encerrar(p); } }
 setInterval(() => { for (const p of [...vivos.values()]) if (!p.trabalhando && !p.pedidos.size && Date.now() - p.ultimo > (p.remoto ? OCIOSO_REMOTO : OCIOSO)) encerrar(p); }, 60_000).unref();
 
-module.exports = { listar, ler, versao, enviar, remoto, ajustes, ajustar, pedaco, trechoArquivo, responder, parar, pararTudo, abertas, mensagens, pastaDe, vivos, contaAtual };
+module.exports = { listar, ler, versao, enviar, remoto, ajustes, ajustar, pedaco, trechoArquivo, responder, parar, pararTudo, abertas, mensagens, pastaDe, vivos, verContas, trocarConta, conferirConta };

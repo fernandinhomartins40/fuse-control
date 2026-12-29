@@ -5,8 +5,8 @@ const crypto = require('crypto');
 const express = require('express');
 
 // Método -> prazo em ms. Só estes chegam ao PC.
-const METODOS = { projetos: 30e3, pastas: 20e3, criarPasta: 20e3, repos: 60e3, clonar: 20e3, abrirVscode: 20e3, arquivos: 20e3, lerArquivo: 30e3, salvarArquivo: 20e3, buscar: 40e3, disco: 40e3, pedacoDisco: 60e3, gitEstado: 40e3, gitDiff: 40e3, gitCommit: 60e3, gitEnviar: 40e3, gitReceber: 20e3, terminal: 20e3, lerTarefa: 40e3, tarefas: 20e3, pararTarefa: 20e3, conversas: 60e3, conversa: 60e3, enviar: 60e3, responder: 20e3, remoto: 20e3, pedaco: 60e3, ajustes: 60e3, ajustar: 60e3, parar: 40e3, pararTudo: 20e3 };
-const REGISTRAR = new Set(['criarPasta', 'clonar', 'abrirVscode', 'salvarArquivo', 'gitCommit', 'gitEnviar', 'gitReceber', 'terminal', 'enviar', 'remoto', 'ajustar', 'parar', 'pararTudo']);
+const METODOS = { projetos: 30e3, pastas: 20e3, criarPasta: 20e3, repos: 60e3, clonar: 20e3, abrirVscode: 20e3, arquivos: 20e3, lerArquivo: 30e3, salvarArquivo: 20e3, buscar: 40e3, disco: 40e3, pedacoDisco: 60e3, gitEstado: 40e3, gitDiff: 40e3, gitCommit: 60e3, gitEnviar: 40e3, gitReceber: 20e3, terminal: 20e3, lerTarefa: 40e3, tarefas: 20e3, pararTarefa: 20e3, conversas: 60e3, conversa: 60e3, enviar: 60e3, responder: 20e3, remoto: 20e3, pedaco: 60e3, ajustes: 60e3, ajustar: 60e3, contas: 20e3, trocarConta: 20e3, conferirConta: 100e3, parar: 40e3, pararTudo: 20e3 };
+const REGISTRAR = new Set(['criarPasta', 'clonar', 'abrirVscode', 'salvarArquivo', 'gitCommit', 'gitEnviar', 'gitReceber', 'terminal', 'enviar', 'remoto', 'ajustar', 'trocarConta', 'parar', 'pararTudo']);
 const state = { at: 0, fila: [], espera: null, pendentes: new Map() };
 
 function agentOk(req) {
@@ -106,7 +106,7 @@ module.exports = (app, ctx) => {
     if (!online()) return res.json({ ok: false, desligado: true, erro: 'O computador está desligado ou sem internet.' });
     const a = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
     // Registra o que foi feito e onde, nunca o texto das conversas nem dos comandos.
-    if (REGISTRAR.has(metodo)) audit({ action: `vscode.${metodo}`, target: String(a.projeto || a.caminho || a.id || '').slice(0, 200) || null });
+    if (REGISTRAR.has(metodo)) audit({ action: `vscode.${metodo}`, target: String(a.projeto || a.caminho || a.id || a.email || '').slice(0, 200) || null });
     res.json(await pedir(metodo, a));
   });
 };

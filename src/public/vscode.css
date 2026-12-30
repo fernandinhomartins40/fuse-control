@@ -108,3 +108,16 @@ body{background:var(--night);color:var(--night-text);overscroll-behavior:none}
 .vs-conta em,.vs-contas em{font-style:normal;font-weight:600;font-size:14px;color:var(--azul);flex:none}
 .vs-conta{flex:none;margin-bottom:12px}
 .vs a.vs-btn{text-decoration:none;color:#fff}
+
+/* Usar o computador: cartões das janelas e a janela na tela toda */
+.vs-jcartoes{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:18px 12px}.vs-jcartoes>.vs-vazio,.vs-jcartoes>.vs-aviso,.vs-jcartoes>.vs-btn{grid-column:1/-1}
+.vs .vs-jcartao{display:block;padding:0;background:none;text-align:left;min-width:0}.vs-jfoto{display:grid;place-items:center;aspect-ratio:4/3;border-radius:16px;overflow:hidden;background:var(--caixa);color:var(--fraco)}.vs-jfoto img{width:100%;height:100%;object-fit:cover;object-position:top}.vs-jfoto .vs-jicone{width:44px;height:44px}
+.vs-jcartao b{display:block;margin:8px 4px 0;font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.vs-jcartao:active .vs-jfoto{opacity:.7}
+.vs .vs-jpalco{position:relative;flex:1;width:100%;max-width:none;margin:0;padding:0;min-height:0;overflow:hidden;background:#000;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}
+.vs-jpalco>img{display:block;max-width:100%;max-height:100%;margin:0 auto;transform-origin:0 0;pointer-events:none}.vs-jpalco>img[hidden]{display:none}
+.vs-jest{position:absolute;inset:0;display:grid;place-items:center;margin:0;color:var(--fraco)}.vs-jest[hidden]{display:none}
+.vs-jrec{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);width:max-content;max-width:88%;margin:0;padding:10px 16px;border-radius:14px;background:rgba(16,22,47,.95);font-size:14.5px;text-align:center}.vs-jrec:empty{display:none}
+.vs-jtoque{position:absolute;width:36px;height:36px;margin:-18px 0 0 -18px;border-radius:50%;background:rgba(127,155,255,.45);pointer-events:none}
+.vs-jpe{flex:none;padding-bottom:env(safe-area-inset-bottom);background:#0a0f24}.vs-jbarra{display:flex;justify-content:space-around;padding:4px 0}.vs .vs-jbarra button{display:grid;justify-items:center;gap:3px;min-width:84px;padding:7px 10px;border-radius:14px;color:var(--fraco);font-size:12.5px;text-align:center}.vs .vs-jbarra [aria-pressed=true]{background:var(--caixa2);color:#fff}
+.vs-jescreve{padding:8px 10px 2px}.vs-jescreve[hidden]{display:none}.vs-jteclas{display:flex;gap:7px;overflow-x:auto;scrollbar-width:none;padding-bottom:8px}.vs .vs-jteclas button{flex:none;min-width:46px;min-height:42px;padding:0 13px;border-radius:11px;background:var(--caixa2);font-size:14.5px;text-align:center}
+.vs-jlinha{display:flex;gap:8px;align-items:center}.vs-jlinha textarea{flex:1;min-width:0;resize:none;background:var(--caixa);border:1px solid var(--linha);border-radius:17px;padding:12px 15px;font-size:16px;line-height:1.4;min-height:48px;outline:0}.vs-jlinha textarea:focus{border-color:var(--azul)}.vs-jfecha b,.vs-jfecha svg{color:var(--erro)}

@@ -145,7 +145,7 @@
         h('span', {}, h('b', {}, p.nome), h('small', {}, [p.esperando ? 'precisa de você' : p.trabalhando ? `${p.trabalhando} trabalhando agora` : p.abertas ? 'aberto no computador' : ha(p.em), p.ramo].filter(Boolean).join(' · '))), ic('chevron-right'))) : [h('p', { class: 'vs-vazio' }, 'Nenhum projeto com esse nome.')]));
     };
     const busca = h('input', { class: 'vs-campo', type: 'search', placeholder: 'Procurar projeto', 'aria-label': 'Procurar projeto', oninput: pintar });
-    tela({ titulo: 'Programar', sub: 'Seus projetos no computador', acoes: [icBtn('hard-drive', 'Arquivos do computador', () => ir('disco')), icBtn('ellipsis', 'Mais opções', () => ir('mais'))], corpo: rola(faixaConta(), btn('Novo projeto', () => ir('novo'), { icone: 'plus', cls: 'forte' }), busca, onde) });
+    tela({ titulo: 'Programar', sub: 'Seus projetos no computador', acoes: [icBtn('monitor', 'Usar o computador', () => ir('pc')), icBtn('hard-drive', 'Arquivos do computador', () => ir('disco')), icBtn('ellipsis', 'Mais opções', () => ir('mais'))], corpo: rola(faixaConta(), btn('Novo projeto', () => ir('novo'), { icone: 'plus', cls: 'forte' }), busca, onde) });
     carregar(onde, async () => { todos = (await api('projetos')).projetos; pintar(); return lista; });
   }
 
@@ -724,12 +724,165 @@
     tela({ titulo: 'Mais opções', corpo, volta: () => ir('') });
     const link = (href, icone, t, s) => h('a', { class: 'vs-item', href, style: 'display:flex;align-items:center;gap:12px;padding:10px 14px;min-height:62px;text-decoration:none' }, ic(icone), h('span', {}, h('b', {}, t), h('small', {}, s)));
     const des = btn('Desligar o acesso agora', () => { if (confirm('Sair do painel em todos os aparelhos, inclusive neste?\n\nO que foi começado pelo celular para. O VS Code do computador continua normal.\n\nPara entrar de novo você vai precisar da senha e do código do autenticador. Não faça isso se estiver sem ele.')) fazer(des, async () => { await post('/vscode/desligar', {}); location.href = '/'; }); }, { icone: 'log-out', cls: 'perigo' });
-    corpo.append(h('div', { class: 'vs-lista' }, link('#/disco', 'hard-drive', 'Arquivos do computador', 'Baixar no celular ou enviar pelo WhatsApp'), link('/projetos', 'folder', 'Painel de projetos', 'As telas do Fuseco no computador'), link('/remoto', 'monitor', 'Ver a tela do computador', 'O monitor de sempre'), link('/', 'arrow-left', 'Voltar ao painel', 'Fuse Control')), des);
+    corpo.append(h('div', { class: 'vs-lista' }, link('#/pc', 'monitor', 'Usar o computador', 'Abrir programas e usar as janelas, sem mouse'), link('#/disco', 'hard-drive', 'Arquivos do computador', 'Baixar no celular ou enviar pelo WhatsApp'), link('/projetos', 'folder', 'Painel de projetos', 'As telas do Fuseco no computador'), link('/remoto', 'monitor', 'Tela inteira do computador', 'Com mouse, como antes'), link('/', 'arrow-left', 'Voltar ao painel', 'Fuse Control')), des);
   }
 
-  const TELAS = { '': telaProjetos, p: telaProjeto, c: telaConversa, arquivo: telaArquivo, diff: telaDiff, t: telaTarefa, novo: telaNovo, clonar: telaClonar, contas: telaContas, mais: telaMais, disco: telaDisco, levar: telaLevar };
+  // ---- Usar o computador como se fosse um celular: cartões das janelas abertas e a janela na tela toda, por gestos ----
+  function telaPc() {
+    const eu = vez, onde = h('div'), cartoes = h('div', { class: 'vs-jcartoes' }), achados = h('div', { class: 'vs-lista' });
+    let progs = null;
+    const abrir = (b, p) => fazer(b, async () => { const s = b.querySelector('small'); s.textContent = 'Abrindo…'; try { const r = await api('abrirPrograma', { id: p.id }); if (eu !== vez) return; if (r.janela) ir('janela', { id: r.janela }); else { busca.value = ''; procurar(); ler(); } } finally { s.textContent = ''; } });
+    async function procurar() {
+      const q = busca.value.trim().toLowerCase();
+      if (!q) return onde.replaceChildren(cartoes);
+      if (!progs) { onde.replaceChildren(carregando('Procurando…')); try { progs = (await api('programas')).programas; } catch (e) { return onde.replaceChildren(aviso(e.message)); } if (busca.value.trim().toLowerCase() !== q) return procurar(); }
+      const v = progs.filter((p) => p.nome.toLowerCase().includes(q)).sort((a, b) => b.nome.toLowerCase().startsWith(q) - a.nome.toLowerCase().startsWith(q)).slice(0, 30);
+      achados.replaceChildren(...v.map((p) => h('button', { type: 'button', class: 'vs-item', onclick: (e) => abrir(e.currentTarget, p) }, h('span', {}, h('b', {}, p.nome), h('small')))));
+      onde.replaceChildren(v.length ? achados : h('p', { class: 'vs-vazio' }, 'Nenhum programa com esse nome.'));
+    }
+    const busca = h('input', { class: 'vs-campo', type: 'search', placeholder: 'Abrir um programa', 'aria-label': 'Abrir um programa', oninput: procurar });
+    async function ler() {
+      if (!cartoes.children.length) cartoes.replaceChildren(carregando());
+      let l; try { l = (await api('janelas')).janelas; } catch (e) { if (eu === vez) cartoes.replaceChildren(aviso(e.message), btn('Tentar de novo', ler)); return; }
+      if (eu !== vez) return;
+      const fotos = l.map((j) => ({ j, foto: h('span', { class: 'vs-jfoto' }, j.icone ? h('img', { class: 'vs-jicone', src: `data:image/png;base64,${j.icone}`, alt: '' }) : ic('monitor')) }));
+      cartoes.replaceChildren(...(l.length ? fotos.map(({ j, foto }) => h('button', { type: 'button', class: 'vs-jcartao', onclick: () => ir('janela', { id: j.id }) }, foto, h('b', {}, j.titulo))) : [h('p', { class: 'vs-vazio' }, 'Nenhuma janela aberta.')]));
+      for (const { j, foto } of fotos) if (!j.minimizada && eu === vez) try { const r = await api('verJanela', { id: j.id, larg: 420 }); foto.replaceChildren(h('img', { src: `data:image/jpeg;base64,${r.imagem}`, alt: '' })); } catch { /* fica o ícone */ }
+    }
+    onde.append(cartoes);
+    tela({ titulo: 'Computador', corpo: rola(busca, onde), volta: () => ir('') });
+    ler();
+  }
+
+  function telaJanela(q) {
+    const eu = vez, id = q.get('id');
+    let marca = '', acabou = false, acorda = null, rapido = 0, z = 1, tx = 0, ty = 0, ajuste = pegar('vs-jajuste') !== 'nao';
+    const img = h('img', { alt: 'Janela do computador', draggable: 'false' }), est = h('p', { class: 'vs-jest', role: 'status' }, 'Abrindo…'), recado = h('p', { class: 'vs-jrec', role: 'status' });
+    const palco = h('main', { class: 'vs-jpalco' }, img, est, recado);
+    img.hidden = true;
+    let some = null;
+    const dizer = (t) => { recado.textContent = t; clearTimeout(some); some = setTimeout(() => { recado.textContent = ''; }, 3500); };
+    async function agir(metodo, args) {
+      rapido = Date.now() + 4000;
+      try { const r = await api(metodo, { id, ...args }); acorda?.(); return r; } catch (e) { if (eu === vez && !acabou) dizer(e.message); return null; }
+    }
+    const medida = () => ({ w: palco.clientWidth, h: palco.clientHeight });
+    const caber = () => (ajuste ? agir('janela', { acao: 'caber', ...medida() }) : null);
+
+    // A imagem se refaz sozinha: depressa logo depois de um toque, devagar quando nada acontece.
+    (async () => {
+      await dormir(0); // a tela precisa estar montada para dizer o tamanho dela
+      if (!ajuste || !await caber()) await agir('janela', { acao: 'focar' });
+      let falhas = 0;
+      while (eu === vez && !acabou) {
+        if (!document.hidden) try {
+          const r = await api('verJanela', { id, marca, larg: Math.min(2000, Math.round(palco.clientWidth * Math.min(3, devicePixelRatio || 1) * (z > 1.3 ? 1.6 : 1))) });
+          if (eu !== vez) return;
+          falhas = 0;
+          if (!r.igual) { marca = r.marca; img.src = `data:image/jpeg;base64,${r.imagem}`; img.hidden = false; est.hidden = true; raiz.querySelector('.vs-topo h1').textContent = r.titulo || 'Janela'; }
+        } catch (e) {
+          if (eu !== vez) return;
+          if (/já fechou/.test(e.message)) { acabou = true; return ir('pc'); }
+          if (++falhas > 1) dizer(e.message);
+        }
+        await new Promise((r) => { const t = setTimeout(r, falhas ? 3000 : Date.now() < rapido ? 250 : 1200); acorda = () => { clearTimeout(t); r(); }; });
+      }
+    })();
+
+    // ---- Gestos: toque, toque duplo, segurar (botão direito), arrastar (rolar) e pinça (aumentar) ----
+    const aplicar = () => {
+      const lim = (v, tam, max) => (tam * z <= max ? 0 : Math.min(0, Math.max(max - tam * z, v)));
+      tx = lim(tx, img.offsetWidth, palco.clientWidth); ty = lim(ty, img.offsetHeight, palco.clientHeight);
+      img.style.transform = `translate(${tx}px,${ty}px) scale(${z})`;
+    };
+    const ponto = (x, y) => { const c = img.getBoundingClientRect(); return { x: (x - c.left) / c.width, y: (y - c.top) / c.height }; };
+    const dentro = (p) => p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1;
+    async function tocar(x, y, como = '') {
+      const p = ponto(x, y); if (img.hidden || !dentro(p)) return;
+      const c = palco.getBoundingClientRect(), m = h('i', { class: 'vs-jtoque', style: `left:${x - c.left}px;top:${y - c.top}px` });
+      palco.append(m); setTimeout(() => m.remove(), 450);
+      const r = await agir('tocarJanela', { ...p, como });
+      if (r?.campo && eu === vez) teclado(true); // tocou num campo de texto: o teclado vem sozinho
+    }
+    let rolando = 0, mandando = false;
+    async function rolar(dy, x, y) { // um pedido por vez; o que o dedo andou enquanto isso vai junto no próximo
+      rolando += dy; const p = ponto(x, y);
+      if (mandando || !dentro(p)) return;
+      mandando = true;
+      while (Math.abs(rolando) >= 1 && eu === vez) { const n = Math.trunc(rolando); rolando -= n; await agir('rolarJanela', { dy: n, ...p }); }
+      mandando = false;
+    }
+    let g = null, ultimo = 0;
+    const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY), meio = (t) => [(t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2];
+    palco.addEventListener('touchstart', (e) => {
+      e.preventDefault(); clearTimeout(g?.segura);
+      if (e.touches.length > 1) { g = { pinca: dist(e.touches), z0: z, m: meio(e.touches) }; return; }
+      const t = e.touches[0]; g = { x: t.clientX, y: t.clientY, x0: t.clientX, y0: t.clientY };
+      g.segura = setTimeout(() => { if (g && !g.andou) { g.feito = true; navigator.vibrate?.(20); tocar(g.x0, g.y0, 'direito'); } }, 550);
+    }, { passive: false });
+    palco.addEventListener('touchmove', (e) => {
+      e.preventDefault(); if (!g) return;
+      if (g.pinca && e.touches.length > 1) {
+        const [mx, my] = meio(e.touches), c = palco.getBoundingClientRect(), novo = Math.min(5, Math.max(1, g.z0 * dist(e.touches) / g.pinca)), k = novo / z, bx = img.offsetLeft, by = img.offsetTop;
+        tx = (mx - c.left - bx) - (g.m[0] - c.left - bx - tx) * k; ty = (my - c.top - by) - (g.m[1] - c.top - by - ty) * k; z = novo; g.m = [mx, my]; return aplicar();
+      }
+      if (g.pinca) return;
+      const t = e.touches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
+      if (!g.andou && Math.hypot(t.clientX - g.x0, t.clientY - g.y0) < 10) return;
+      g.andou = true; clearTimeout(g.segura); g.x = t.clientX; g.y = t.clientY;
+      if (z > 1.02) { tx += dx; ty += dy; aplicar(); } else rolar(dy / 32, g.x0, g.y0);
+    }, { passive: false });
+    palco.addEventListener('touchend', (e) => {
+      e.preventDefault(); clearTimeout(g?.segura);
+      if (g && !g.pinca && !g.andou && !g.feito && e.touches.length === 0) { const duplo = Date.now() - ultimo < 320; ultimo = duplo ? 0 : Date.now(); tocar(g.x0, g.y0, duplo ? 'duplo' : ''); }
+      if (!e.touches.length) g = null;
+    }, { passive: false });
+    palco.addEventListener('click', (e) => tocar(e.clientX, e.clientY)); // no computador, com mouse
+    palco.addEventListener('contextmenu', (e) => { e.preventDefault(); tocar(e.clientX, e.clientY, 'direito'); });
+    palco.addEventListener('wheel', (e) => { e.preventDefault(); rolar(-e.deltaY / 100, e.clientX, e.clientY); }, { passive: false });
+
+    // ---- Teclado: aparece quando precisa ----
+    const campo = h('textarea', { rows: '1', placeholder: 'Escreva aqui', 'aria-label': 'Texto para a janela', enterkeyhint: 'send', onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); mandar(true); } } });
+    const envia = icBtn('arrow-up', 'Escrever na janela', () => mandar(false), 'vs-manda');
+    const mandar = (enter) => fazer(envia, async () => { const texto = campo.value; if (texto && !await agir('escreverJanela', { texto })) return; campo.value = ''; if (enter) await agir('escreverJanela', { tecla: 'enter' }); });
+    const tecla = (k, n) => h('button', { type: 'button', onpointerdown: (e) => e.preventDefault(), onclick: () => agir('escreverJanela', { tecla: k }) }, n);
+    const escreve = h('div', { class: 'vs-jescreve' }, h('div', { class: 'vs-jteclas' }, [['enter', 'Enter'], ['backspace', 'Apagar'], ['ctrl+a', 'Tudo'], ['ctrl+c', 'Copiar'], ['ctrl+v', 'Colar'], ['ctrl+z', 'Desfazer'], ['esc', 'Esc'], ['tab', 'Tab'], ['up', '↑'], ['down', '↓'], ['left', '←'], ['right', '→']].map(([k, n]) => tecla(k, n))), h('div', { class: 'vs-jlinha' }, campo, envia));
+    escreve.hidden = true;
+    function teclado(on) { escreve.hidden = !on; bt.setAttribute('aria-pressed', String(on)); if (on) campo.focus({ preventScroll: true }); else campo.blur(); }
+
+    // ---- Folhas: os botões da janela por nome, e o resto ----
+    function folha(titulo, ...f) {
+      const cx = h('dialog', { class: 'vs-folha', 'aria-label': titulo, onclose: () => cx.remove(), onclick: (e) => { if (e.target === cx) cx.close(); } }, h('header', { class: 'vs-topo' }, h('div', {}, h('h1', {}, titulo)), icBtn('x', 'Fechar', () => cx.close())), h('div', { class: 'vs-rola' }, ...f));
+      raiz.append(cx); cx.showModal(); return cx;
+    }
+    function botoes() {
+      const lista = h('div', { class: 'vs-lista' }, carregando());
+      let itens = [];
+      const pintar = () => { const t = filtro.value.trim().toLowerCase(), v = itens.filter((x) => x.nome.toLowerCase().includes(t)); lista.replaceChildren(...(v.length ? v.map((x) => h('button', { type: 'button', class: 'vs-item', onclick: async () => { cx.close(); const r = await agir('usarControle', { i: x.i, nome: x.nome, como: x.tipo === 'item' ? 'duplo' : '' }); if (r && x.tipo === 'campo') teclado(true); } }, h('span', {}, h('b', {}, x.nome)))) : [h('p', { class: 'vs-vazio' }, itens.length ? 'Nada com esse nome.' : 'Este programa não informa os botões dele. Toque direto na imagem.')])); };
+      const filtro = h('input', { class: 'vs-campo', type: 'search', placeholder: 'Procurar', 'aria-label': 'Procurar botão', oninput: pintar }), cx = folha('Botões desta janela', filtro, lista);
+      api('controlesJanela', { id }).then((r) => { itens = r.itens; pintar(); }, (e) => lista.replaceChildren(h('p', { class: 'vs-vazio' }, e.message)));
+    }
+    function mais() {
+      const op = (n, icone, fn, cls = '') => h('button', { type: 'button', class: `vs-item ${cls}`, onclick: () => { cx.close(); fn(); } }, ic(icone), h('span', {}, h('b', {}, n)));
+      const cx = folha('Esta janela', h('div', { class: 'vs-lista' },
+        op(ajuste ? 'Usar no tamanho do computador' : 'Ajustar ao celular', 'maximize', async () => { ajuste = !ajuste; guardar('vs-jajuste', ajuste ? '' : 'nao'); z = 1; tx = ty = 0; aplicar(); if (ajuste) await caber(); else await agir('janela', { acao: 'soltar' }); }),
+        op('Salvar', 'circle-check', () => agir('escreverJanela', { tecla: 'ctrl+s' })), op('Procurar na janela', 'search', async () => { await agir('escreverJanela', { tecla: 'ctrl+f' }); teclado(true); }),
+        op('Tela inteira do computador', 'monitor', () => { location.href = '/remoto'; }), op('Fechar programa', 'x', fechar, 'vs-jfecha')));
+    }
+    async function fechar() {
+      const r = await agir('janela', { acao: 'fechar' });
+      if (r?.fechou) { acabou = true; return ir('pc'); }
+      if (r && confirm('O programa não fechou. Ele pode estar perguntando se quer salvar: veja na tela.\n\nFechar à força? O que não foi salvo se perde.') && await agir('janela', { acao: 'forcar' })) { acabou = true; ir('pc'); }
+    }
+    const pe = (icone, nome, fn) => h('button', { type: 'button', onclick: fn }, ic(icone), nome), bt = pe('keyboard', 'Teclado', () => teclado(escreve.hidden));
+    tela({ titulo: 'Abrindo…', corpo: palco, pe: h('div', { class: 'vs-jpe' }, escreve, h('nav', { class: 'vs-jbarra', 'aria-label': 'Comandos da janela' }, bt, pe('sliders', 'Botões', botoes), pe('ellipsis', 'Mais', mais))), volta: () => ir('pc') });
+    aoSair = () => { if (!acabou) api('janela', { id, acao: 'soltar' }).catch(() => {}); }; // volta ao tamanho de antes
+  }
+
+  const TELAS = { '': telaProjetos, p: telaProjeto, c: telaConversa, arquivo: telaArquivo, diff: telaDiff, t: telaTarefa, novo: telaNovo, clonar: telaClonar, contas: telaContas, mais: telaMais, disco: telaDisco, levar: telaLevar, pc: telaPc, janela: telaJanela };
+  let aoSair = null; // o que a tela aberta precisa desfazer
   function rota() {
-    vez++; calar();
+    vez++; calar(); aoSair?.(); aoSair = null;
     const [, nome = '', q = ''] = location.hash.match(/^#\/?([a-z]*)\??(.*)$/) || [];
     (TELAS[nome] || telaProjetos)(new URLSearchParams(q));
   }

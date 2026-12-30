@@ -18,6 +18,7 @@ const claude = require('./claude');
 const codex = require('./codex');
 const antigravity = require('./antigravity');
 const pc = require('./pc');
+const jan = require('./janelas');
 const avisos = require('./avisos');
 const IA = (n) => { const m = Object.hasOwn(IAS, n) && IAS[n]; if (!m) throw new Error('IA desconhecida.'); return m; };
 const IAS = { claude, codex, antigravity };
@@ -31,6 +32,7 @@ const METODOS = {
   disco: pc.disco, pedacoDisco: pc.pedacoDisco,
   gitEstado: pc.gitEstado, gitDiff: pc.gitDiff, gitCommit: pc.gitCommit, gitEnviar: pc.gitEnviar, gitReceber: pc.gitReceber,
   terminal: pc.terminal, lerTarefa: pc.lerTarefa, tarefas: pc.listarTarefas, pararTarefa: pc.pararTarefa,
+  janelas: jan.janelas, janela: jan.janela, verJanela: jan.verJanela, controlesJanela: jan.controlesJanela, usarControle: jan.usarControle, tocarJanela: jan.tocarJanela, rolarJanela: jan.rolarJanela, escreverJanela: jan.escreverJanela, programas: jan.programas, abrirPrograma: jan.abrirPrograma,
   // Uma IA por vez: o Codex demora uns segundos para ligar e não segura a lista do Claude.
   conversas: ({ projeto, ia }) => IA(ia).listar(pc.pasta(projeto)),
   // Espera até 15 s por novidade: a resposta aparece no celular enquanto é escrita.
@@ -48,7 +50,7 @@ const METODOS = {
   ajustar: (a) => claude.ajustar({ ...a, caminho: a.id ? '' : pc.pasta(a.projeto) }),
   contas: daConta('verContas'), trocarConta: daConta('trocarConta'), conferirConta: daConta('conferirConta'), entrarConta: daConta('entrarConta'), continuar: daConta('continuar'), paradas: daConta('paradas'), remotoGeral: daConta('remotoGeral'),
   parar: ({ ia, id }) => IA(ia).parar(id),
-  pararTudo() { claude.pararTudo(); codex.pararTudo(); antigravity.pararTudo(); pc.pararTudo(); return { ok: true }; },
+  pararTudo() { claude.pararTudo(); codex.pararTudo(); antigravity.pararTudo(); pc.pararTudo(); jan.pararTudo(); return { ok: true }; },
 };
 
 // Uma mensagem por vez em cada conversa, e a mesma mensagem mandada de novo (a resposta se perdeu no caminho) não vira outra.

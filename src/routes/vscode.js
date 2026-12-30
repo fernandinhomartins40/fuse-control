@@ -5,8 +5,8 @@ const crypto = require('crypto');
 const express = require('express');
 
 // Método -> prazo em ms. Só estes chegam ao PC.
-const METODOS = { projetos: 30e3, pastas: 40e3, criarPasta: 40e3, repos: 60e3, clonar: 40e3, abrirVscode: 40e3, arquivos: 40e3, lerArquivo: 30e3, salvarArquivo: 40e3, buscar: 40e3, disco: 40e3, pedacoDisco: 60e3, gitEstado: 40e3, gitDiff: 40e3, gitCommit: 60e3, gitEnviar: 40e3, gitReceber: 40e3, terminal: 40e3, lerTarefa: 40e3, tarefas: 40e3, pararTarefa: 40e3, conversas: 60e3, conversa: 60e3, enviar: 60e3, responder: 40e3, remoto: 40e3, pedaco: 60e3, ajustes: 60e3, ajustar: 60e3, contas: 40e3, trocarConta: 40e3, conferirConta: 100e3, entrarConta: 60e3, continuar: 60e3, paradas: 40e3, remotoGeral: 80e3, parar: 40e3, pararTudo: 40e3 };
-const REGISTRAR = new Set(['criarPasta', 'clonar', 'abrirVscode', 'salvarArquivo', 'gitCommit', 'gitEnviar', 'gitReceber', 'terminal', 'enviar', 'remoto', 'ajustar', 'trocarConta', 'entrarConta', 'continuar', 'remotoGeral', 'parar', 'pararTudo']);
+const METODOS = { projetos: 30e3, pastas: 40e3, criarPasta: 40e3, repos: 60e3, clonar: 40e3, abrirVscode: 40e3, arquivos: 40e3, lerArquivo: 30e3, salvarArquivo: 40e3, buscar: 40e3, disco: 40e3, pedacoDisco: 60e3, gitEstado: 40e3, gitDiff: 40e3, gitCommit: 60e3, gitEnviar: 40e3, gitReceber: 40e3, terminal: 40e3, lerTarefa: 40e3, tarefas: 40e3, pararTarefa: 40e3, conversas: 60e3, conversa: 60e3, enviar: 60e3, responder: 40e3, remoto: 40e3, pedaco: 60e3, ajustes: 60e3, ajustar: 60e3, contas: 40e3, trocarConta: 40e3, conferirConta: 100e3, entrarConta: 60e3, continuar: 60e3, paradas: 40e3, remotoGeral: 80e3, parar: 40e3, pararTudo: 40e3, janelas: 40e3, janela: 40e3, verJanela: 40e3, controlesJanela: 60e3, usarControle: 40e3, tocarJanela: 40e3, rolarJanela: 40e3, escreverJanela: 80e3, programas: 50e3, abrirPrograma: 60e3 };
+const REGISTRAR = new Set(['criarPasta', 'clonar', 'abrirVscode', 'salvarArquivo', 'gitCommit', 'gitEnviar', 'gitReceber', 'terminal', 'enviar', 'remoto', 'ajustar', 'trocarConta', 'entrarConta', 'continuar', 'remotoGeral', 'parar', 'pararTudo', 'janela', 'abrirPrograma']);
 const state = { at: 0, fila: [], espera: null, pendentes: new Map(), lote: 0, entregue: [] };
 
 function agentOk(req) {
@@ -63,7 +63,7 @@ module.exports = (app, ctx) => {
   // ---- Dono, no celular ----
   const pagina = (corpo, scripts = []) => views.page('VS Code, Fuse Control', `<link rel="stylesheet" href="${views.asset('vscode.css')}">${corpo}`, { app: false, scripts });
 
-  const ICONES = ['arrow-left', 'arrow-up', 'chevron-right', 'plus', 'search', 'folder', 'file', 'folder-git-2', 'terminal', 'messages', 'git-branch', 'square', 'x', 'image', 'monitor', 'external-link', 'users', 'ellipsis', 'rocket', 'circle-check', 'triangle-alert', 'log-out', 'pencil', 'copy', 'plug', 'mic', 'sliders', 'download', 'hard-drive', 'share-2'];
+  const ICONES = ['arrow-left', 'arrow-up', 'chevron-right', 'plus', 'search', 'folder', 'file', 'folder-git-2', 'terminal', 'messages', 'git-branch', 'square', 'x', 'image', 'monitor', 'external-link', 'users', 'ellipsis', 'rocket', 'circle-check', 'triangle-alert', 'log-out', 'pencil', 'copy', 'plug', 'mic', 'sliders', 'download', 'hard-drive', 'share-2', 'keyboard', 'maximize'];
 
   // Arquivo que o Claude mandou na conversa, ou qualquer um dos discos (`caminho`): vem do PC em pedaços e passa direto, sem ficar guardado aqui.
   // Aceita Range, que é como o celular toca vídeo.

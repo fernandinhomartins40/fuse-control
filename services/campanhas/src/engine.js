@@ -680,14 +680,15 @@ wa.onOutgoing = (clientKey, m) => {
 wa.onIncoming = (clientKey, m) => {
   try {
     const userId = numeros.ownerOf(clientKey);
-    // Número de atendimento: quem responde é a IA (atendimento.js).
-    if (require('./atendimento').onIncoming(userId, clientKey, m)) return;
+    const atend = require('./atendimento');
+    // Número só do atendimento: quem responde é a IA (atendimento.js).
+    if (atend.isAttendanceKey(userId, clientKey) && atend.onIncoming(userId, clientKey, m)) return;
     if (!REPLY_TYPES.has(m?.type)) return;
     const c = store.contactByPhone(userId, String(m.phone || ''));
-    if (!c) return;
+    if (!c) return void atend.onIncoming(userId, clientKey, m); // outro WhatsApp em que a IA também responde
     store.registerReply(userId, c);
     const saiu = c.opted_out || isOptOut(m.body, store.getConfig(userId).optoutWords);
-    if (!saiu) require('./atendimento').onCampaignReply(userId, clientKey, m, c);
+    if (!saiu && !atend.onCampaignReply(userId, clientKey, m, c)) atend.onIncoming(userId, clientKey, m);
     if (!c.opted_out && isOptOut(m.body, store.getConfig(userId).optoutWords)) {
       store.optOut(userId, c.id);
       store.closeBlockedItems(userId);

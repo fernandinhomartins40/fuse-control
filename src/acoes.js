@@ -49,11 +49,12 @@ module.exports = function acoes(ctx, { env = process.env, pc = require('./routes
     return Array.isArray(p) ? p[0] : p;
   }
 
+  const ordem = (c) => ({ alta: 0, media: 1, baixa: 2 })[c.triagem?.nivel] ?? 1;
   const ler = {
     mensagens_esperando: {
-      description: 'Pessoas esperando resposta no WhatsApp, Instagram e Messenger: id da conversa, nome e última mensagem.',
+      description: 'Pessoas esperando resposta no WhatsApp, Instagram e Messenger, da mais prioritária para a menos: id da conversa, nome, última mensagem, prioridade e o que a pessoa quer.',
       inputSchema: obj({}),
-      run: async () => (await campanhas('caixa')).conversas.filter((c) => c.espera).slice(0, 20).map((c) => ({ id: c.id, nome: c.nome || 'sem nome', canal: CANAL[c.canal], ultima: c.texto.slice(0, 300), quando: new Date(c.ts * 1000).toISOString(), motivo: c.motivo || undefined })),
+      run: async () => (await campanhas('caixa')).conversas.filter((c) => c.espera).sort((a, b) => ordem(a) - ordem(b)).slice(0, 20).map((c) => ({ id: c.id, nome: c.nome || 'sem nome', canal: CANAL[c.canal], ultima: c.texto.slice(0, 300), quando: new Date(c.ts * 1000).toISOString(), motivo: c.motivo || undefined, prioridade: c.triagem?.nivel, quer: c.triagem?.resumo || undefined })),
     },
     ver_mensagens: {
       description: 'Últimas mensagens de uma conversa (id de mensagens_esperando).',

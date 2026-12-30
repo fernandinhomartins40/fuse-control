@@ -1,6 +1,7 @@
 // Módulo Campanhas: fork do Zap Fuse rodando como serviço próprio (services/campanhas).
 // - /campanhas/*            -> proxy para o serviço, só com sessão do painel; o painel assina X-Fuse-Auth (SSO).
 // - /campanhas/u|pub|hooks  -> links públicos (descadastro, mídia para a Meta, webhooks): sem login e sem SSO.
+// - /internal/ia            -> o serviço busca aqui a chave da Fusai (tela Chaves), para a IA ler e responder mensagens.
 // - /internal/audiences     -> o serviço busca aqui os usuários dos apps integrados (mesmo segredo).
 const http = require('http');
 const sso = require('../sso');
@@ -19,6 +20,10 @@ module.exports = function campanhas(app, ctx, env = process.env) {
   const connectorApps = () => connector.appsWithConnector(inGroup(ctx.apps, 'startups'));
 
   const internalOnly = (req, res, next) => (sso.verify(secret, req.get('x-fuse-auth')) ? next() : res.status(401).json({ error: 'não autorizado' }));
+
+  app.get('/internal/ia', internalOnly, (req, res) => {
+    res.set('Cache-Control', 'no-store').json({ chave: process.env.FUSAI_API_KEY || process.env.FUSECO_FUSAI_KEY || '' });
+  });
 
   app.get('/internal/audiences', internalOnly, (req, res) => {
     res.json({ apps: connectorApps().map((a) => ({ id: a.id, name: a.name })) });

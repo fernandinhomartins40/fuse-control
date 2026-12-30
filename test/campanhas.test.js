@@ -127,3 +127,14 @@ test('tela do Zap Fuse só usa endereços relativos (um "/api" absoluto sairia d
     assert.doesNotMatch(fs.readFileSync(path.join(dir, f), 'utf8'), /["'`(=]\/(api|auth|mcp|vendor)\b/, f);
   }
 });
+
+test('chave da Fusai: só sai pela rede interna, com o segredo', async () => {
+  const { base, close } = await setup();
+  const antes = process.env.FUSAI_API_KEY;
+  process.env.FUSAI_API_KEY = 'fai_live_x';
+  try {
+    assert.strictEqual((await fetch(`${base}/internal/ia`)).status, 401);
+    assert.strictEqual((await fetch(`${base}/internal/ia`, { headers: { 'x-test-login': '1' } })).status, 401);
+    assert.deepStrictEqual(await (await fetch(`${base}/internal/ia`, { headers: { 'X-Fuse-Auth': sso.sign(SECRET) } })).json(), { chave: 'fai_live_x' });
+  } finally { if (antes === undefined) delete process.env.FUSAI_API_KEY; else process.env.FUSAI_API_KEY = antes; close(); }
+});

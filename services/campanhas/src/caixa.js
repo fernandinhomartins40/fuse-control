@@ -7,6 +7,7 @@ const numeros = require('./numeros');
 const conversas = require('./conversas');
 const atend = require('./atendimento');
 const avisos = require('./avisos');
+const triagem = require('./triagem');
 
 const sql = db.raw;
 sql.exec(`
@@ -22,6 +23,7 @@ sql.exec(`
 const DIA = 86400;
 const agora = () => Math.floor(Date.now() / 1000);
 const VALE = 14 * DIA; // depois disso, conversa sem resposta não aparece mais como "esperando"
+const NOME_TIPO = { image: 'imagem', video: 'vídeo', audio: 'áudio', ptt: 'áudio', document: 'documento', sticker: 'figurinha', location: 'localização', vcard: 'contato', poll: 'enquete' };
 const REDE = { instagram: 'ig', facebook: 'fb' };
 const feito = (uid) => new Map(sql.prepare('SELECT id, ts FROM caixa_feito WHERE user_id = ?').all(uid).map((r) => [r.id, r.ts]));
 
@@ -29,7 +31,7 @@ function numerosDe(uid) {
   const cfg = atend.config(uid);
   return numeros.SLOTS.filter((s) => s === '1' || numeros.isOn(uid, s)).map((slot) => {
     const c = numeros.client(uid, slot);
-    return { slot, chave: String(numeros.key(uid, slot)), nome: numeros.LABEL[slot], telefone: c.me || null, ligado: c.state === 'ready', protegido: numeros.isProtected(uid, c), ia: cfg.on && cfg.slot === slot };
+    return { slot, chave: String(numeros.key(uid, slot)), nome: numeros.LABEL[slot], telefone: c.me || null, ligado: c.state === 'ready', protegido: numeros.isProtected(uid, c), ia: atend.atende(uid, slot), atendimento: cfg.slot === slot };
   });
 }
 
@@ -37,15 +39,16 @@ function lista(uid) {
   const out = [], ja = feito(uid), t = agora();
   const daIa = new Map(atend.listConvs(uid, { limit: 1000 }).map((c) => [c.phone, c]));
   const nums = numerosDe(uid);
+  const tri = triagem.de(uid);
   for (const n of nums) {
     for (const c of conversas.chats(n.chave, { limit: 300 })) {
       const id = `wa~${n.slot}~${c.chat}`;
       const dela = c.group ? null : daIa.get(c.phone);
-      const conv = dela && (dela.slot ? dela.slot === n.slot : n.ia) ? dela : null; // resposta de campanha: a IA atende no número que mandou
+      const conv = dela && (dela.campaign_id || n.ia) && (dela.slot ? dela.slot === n.slot : n.atendimento) ? dela : null; // resposta de campanha: a IA atende no número que mandou
       const pendente = !c.group && !n.protegido && !c.last_me && t - c.ts < VALE && (ja.get(id) || 0) < c.ts;
       out.push({ id, canal: 'wa', conta: n.nome, nome: c.name, telefone: c.phone, texto: c.last_body || '', tipo: c.last_type, meu: !!c.last_me, ts: c.ts, novas: c.unread || 0, grupo: c.group,
-        // Com a IA ligada neste número, só espera o dono quem ela passou para a equipe.
-        espera: conv ? conv.human && pendente : pendente, ia: !!conv && !conv.human, motivo: conv?.human ? conv.reason || null : null, atendimento: conv?.id || null, produto: conv?.product || null });
+        // Com a IA ligada neste número, só espera o dono quem ela passou para a equipe ou deixou 10 minutos sem resposta.
+        espera: conv ? (conv.human || t - c.ts > 600) && pendente : pendente, ia: !!conv && !conv.human, motivo: conv?.human ? conv.reason || null : null, atendimento: conv?.id || null, produto: conv?.product || null });
     }
   }
   for (const d of sql.prepare('SELECT d.*, a.name AS conta, a.username FROM dm_threads d JOIN social_accounts a ON a.user_id = d.user_id AND a.ext_id = d.account WHERE d.user_id = ?').all(uid)) {
@@ -53,9 +56,13 @@ function lista(uid) {
     out.push({ id, canal: REDE[d.network], conta: d.username ? `@${d.username}` : d.conta, nome: d.name, telefone: null, texto: d.last_text, tipo: 'chat', meu: !!d.last_me, ts: d.ts, novas: 0, grupo: false,
       espera: !d.last_me && t - d.ts < VALE && (ja.get(id) || 0) < d.ts, ia: false, motivo: null });
   }
+  for (const c of out) {
+    const x = c.espera && tri.get(c.id);
+    c.triagem = x ? { nivel: x.nivel, tipo: x.tipo, resumo: x.resumo, fazer: x.fazer, antiga: x.ts !== c.ts } : null;
+  }
   out.sort((a, b) => b.ts - a.ts);
   const cfg = atend.config(uid);
-  return { conversas: out, numeros: nums.map(({ chave, ...n }) => n), ia: { ligada: cfg.on, numero: numeros.LABEL[cfg.slot] || null, temChave: cfg.hasKey }, contas: saude(uid) };
+  return { conversas: out, numeros: nums.map(({ chave, ...n }) => n), ia: { ligada: cfg.on, numero: numeros.LABEL[cfg.slot] || null, temChave: cfg.hasKey }, triagem: triagem.resumo(uid), contas: saude(uid) };
 }
 const esperando = (uid) => lista(uid).conversas.filter((c) => c.espera);
 
@@ -87,6 +94,13 @@ async function abrir(uid, id) {
   const ultima = msgs.findLast((m) => !m.meu)?.ts || 0;
   const pode = agora() - ultima < DIA;
   return { item, mensagens: msgs, podeEnviar: pode, porque: pode ? null : 'A Meta só deixa responder até 24 horas depois da última mensagem da pessoa. Responda pelo aplicativo.' };
+}
+
+// Últimas falas para a triagem. Do Instagram e do Messenger só a última fica guardada.
+function falas(uid, c) {
+  const p = partes(c.id);
+  if (p.canal !== 'wa') return [{ meu: false, texto: c.texto || '[imagem ou arquivo]' }];
+  return conversas.messages(String(numeros.key(uid, p.conta)), p.alvo, { limit: 10 }).map((m) => ({ meu: m.from_me, texto: `${m.type === 'chat' ? '' : `[${NOME_TIPO[m.type] || 'arquivo'}] `}${m.body}` }));
 }
 
 // Texto para Instagram e Messenger (o WhatsApp tem a própria rota, que também leva arquivos).
@@ -168,4 +182,7 @@ function iniciar() {
   setInterval(todos, 5 * 60_000).unref();
 }
 
-module.exports = { lista, esperando, abrir, responderDireto, resolver, sugerir, sincronizar, saude, iniciar };
+// Os WhatsApps da conta para a tela da IA (bloqueio: motivo para não poder responder pessoas por ele).
+const numerosTela = (uid) => numerosDe(uid).map(({ chave, ...n }) => ({ ...n, escolhido: atend.config(uid).slots.includes(n.slot), bloqueio: numeros.blockedReason(numeros.client(uid, n.slot), { person: true }) }));
+
+module.exports = { numeros: numerosTela, falas, lista, esperando, abrir, responderDireto, resolver, sugerir, sincronizar, saude, iniciar };

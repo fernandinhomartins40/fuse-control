@@ -533,9 +533,10 @@ const brandIdOf = (uid) => (ref) => { const s = String(ref).trim().toLowerCase()
 app.get('/api/atendimento', (req, res) => {
   const uid = req.user.id;
   const c = atend.config(uid);
-  res.json({ config: { ...c, connected: wa.get(`${uid}-${c.slot}`).state === 'ready' }, stats: atend.stats(uid, 30), products: atend.products(uid, { all: true }),
+  res.json({ numeros: caixa.numeros(uid), config: { ...c, connected: wa.get(`${uid}-${c.slot}`).state === 'ready' }, stats: atend.stats(uid, 30), products: atend.products(uid, { all: true }),
     brands: studio.brands(uid).map((b) => ({ id: b.id, name: b.name })), convs: atend.listConvs(uid, { limit: 200 }) });
 });
+app.get('/api/atendimento/saude', wrap(async (req, res) => res.json(await atend.situacao(req.user.id))));
 app.post('/api/atendimento/config', wrap(async (req, res) => res.json(atend.saveConfig(req.user.id, req.body || {}) && atend.config(req.user.id))));
 app.post('/api/atendimento/produtos', wrap(async (req, res) => res.json(atend.saveProduct(req.user.id, req.body || {}, brandIdOf(req.user.id)))));
 app.delete('/api/atendimento/produtos/:id', wrap(async (req, res) => res.json({ removed: atend.removeProduct(req.user.id, Number(req.params.id)) })));
@@ -686,10 +687,9 @@ async function groupNames(key) {
 }
 app.get('/api/conversas', (req, res) => {
   const uid = req.user.id;
-  const att = atend.config(uid);
   res.json({ numbers: numerosMod.SLOTS.filter((s) => s === '1' || numerosMod.isOn(uid, s)).map((s) => {
     const c = wa.get(numerosMod.key(uid, s));
-    return { slot: s, label: numerosMod.LABEL[s], state: c.state, me: c.me || null, attendance: att.on && att.slot === s };
+    return { slot: s, label: numerosMod.LABEL[s], state: c.state, me: c.me || null, attendance: atend.atende(uid, s) };
   }) });
 });
 app.get('/api/conversas/:slot/chats', wrap(async (req, res) => {
@@ -718,9 +718,8 @@ app.post('/api/conversas/:slot/enviar', mediaUpload.array('files', 1), wrap(asyn
   const c = wa.get(key);
   const isGroup = chat.endsWith('@g.us');
   // Mandado pelo painel no número de atendimento conta como resposta da equipe.
-  const att = atend.config(uid);
-  if (att.on && req.params.slot === att.slot && !isGroup) {
-    const conv = atend.listConvs(uid, { limit: 5000 }).find((x) => x.phone === chat.split('@')[0]);
+  if (!isGroup) {
+    const conv = atend.listConvs(uid, { limit: 5000 }).find((x) => x.phone === chat.split('@')[0] && (x.slot || atend.config(uid).slot) === req.params.slot && (x.campaign_id || atend.atende(uid, req.params.slot)));
     if (conv && text.trim() && !files.length) return res.json(await atend.humanReply(uid, conv.id, text));
   }
   const r = await c.sendMessage({ chatId: isGroup ? chat : undefined, phone: isGroup ? undefined : chat.split('@')[0], template: text, files, extras: { preview: true } });
@@ -735,12 +734,18 @@ app.get('/api/conversas/arquivo/:id', (req, res) => {
 
 // ---- Caixa única (tela /mensagens do painel): WhatsApp, Instagram Direct e Messenger ----
 const caixa = require('./caixa');
+const triagem = require('./triagem');
 app.get('/api/caixa', wrap(async (req, res) => {
   if (req.query.atualizar) await caixa.sincronizar(req.user.id, { forcar: true });
   else caixa.sincronizar(req.user.id).catch((err) => console.error('[caixa]', err.message));
   res.json(caixa.lista(req.user.id));
 }));
 app.get('/api/caixa/conversa', wrap(async (req, res) => res.json(await caixa.abrir(req.user.id, String(req.query.id || '')))));
+app.post('/api/caixa/triagem', wrap(async (req, res) => {
+  triagem.salvar(req.user.id, req.body || {});
+  triagem.rodar(req.user.id, { forcar: true }).catch((err) => console.error('[triagem]', err.message));
+  res.json(triagem.resumo(req.user.id));
+}));
 app.post('/api/caixa/sugerir', wrap(async (req, res) => res.json(await caixa.sugerir(req.user.id, String(req.body?.id || ''), req.body?.pedido))));
 app.post('/api/caixa/responder', wrap(async (req, res) => res.json(await caixa.responderDireto(req.user.id, String(req.body?.id || ''), req.body?.texto))));
 app.post('/api/caixa/resolver', wrap(async (req, res) => res.json(caixa.resolver(req.user.id, String(req.body?.id || ''), req.body?.desfazer !== true))));
@@ -938,6 +943,8 @@ app.get('/api/history', (req, res) => res.json({ history: db.history(req.user.id
 if (require.main === module) {
   outreach.start();
   caixa.iniciar();
+  require('./chave').iniciar();
+  triagem.iniciar();
   engine.start();
 
   app.listen(PORT, () => {

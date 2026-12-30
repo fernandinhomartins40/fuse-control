@@ -40,7 +40,7 @@ module.exports = (app, ctx) => {
     },
     FUSAI_API_KEY: {
       name: 'Assistente', of: 'do assistente',
-      why: 'Liga a conversa e a análise automática do assistente, usando a IA da sua própria Fusai.',
+      why: 'Liga o assistente e a IA das Mensagens (separar prioridades, sugerir e responder), usando a sua própria Fusai.',
       steps: [
         `Abra ${ext('https://www.fusai.com.br/app/projetos', 'seus projetos na Fusai')} e entre na sua conta.`,
         'Crie um projeto chamado <b>Fuse Control</b> (ou abra um que já tenha).',
@@ -48,7 +48,7 @@ module.exports = (app, ctx) => {
         'Confira se a conta tem crédito: cada conversa gasta alguns centavos.',
         'Cole no campo abaixo e clique em Testar e salvar.',
       ],
-      note: 'O assistente só recebe números dos apps, avisos e domínios. Nomes, e-mails e telefones dos seus usuários não são enviados. A análise automática roda até 4 vezes por dia.',
+      note: 'O assistente só recebe números dos apps, avisos e domínios. Já a IA das Mensagens envia para a Fusai o texto das conversas que esperam resposta, com o nome da pessoa. O telefone protegido fica de fora.',
       test: () => [`${assistant.URL_API}/models`, { Accept: 'application/json' }],
       after: () => assistant.analyze(db, ctx.loadState()),
     },

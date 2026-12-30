@@ -1,5 +1,5 @@
 // Mensagens: quem está esperando resposta no WhatsApp, no Instagram e no Messenger, numa tela só.
-// A IA só sugere o texto; quem envia é sempre o dono, no botão de enviar.
+// A IA lê quem espera, separa por prioridade e sugere o texto. Responder sozinha, só nos números que o dono ligar.
 (() => {
   const raiz = document.getElementById('msg');
   const h = (tag, props = {}, ...filhos) => {
@@ -30,36 +30,80 @@
     return d;
   }
 
-  let dados = null, filtro = 'espera', busca = '', aberta = null, fechar = () => {};
+  const TIPOS = { parceria: 'Parceria', venda: 'Quer comprar', cliente: 'Cliente', problema: 'Problema', pagamento: 'Pagamento', fornecedor: 'Fornecedor', imprensa: 'Imprensa', pessoal: 'Pessoal', propaganda: 'Propaganda', automatica: 'Automática' };
+  let dados = null, filtro = 'espera', canal = '', verBaixas = false, busca = '', aberta = null, fechar = () => {};
   const erro = (t) => h('p', { class: 'notice critical', role: 'alert' }, t);
 
   // ---------- Lista ----------
   const campoBusca = h('input', { type: 'search', placeholder: 'Procurar nome, número ou texto', 'aria-label': 'Procurar conversa', oninput: () => { busca = campoBusca.value; desenhar(); } });
-  const corpoLista = h('div', { class: 'msg-lista' });
+  const corpoLista = h('div', { class: 'msg-corpo' });
   const abas = h('div', { class: 'msg-abas', role: 'group', 'aria-label': 'Mostrar' });
   const faixa = h('div');
-  const cabeca = h('div', { class: 'head' }, h('div', {}, h('h1', {}, 'Mensagens'), h('p', { id: 'msg-sub' })), h('button', { type: 'button', class: 'ghost', onclick: () => { location.hash = 'ia'; } }, ic('bot'), 'Atendimento por IA'));
+  const cabeca = h('div', { class: 'head msg-topo' }, h('div', {}, h('h1', {}, 'Mensagens'), h('p', { id: 'msg-sub' })), h('button', { type: 'button', class: 'ghost', 'aria-label': 'Ajustes da IA', onclick: () => { location.hash = 'ia'; } }, ic('sliders'), h('span', {}, 'Ajustes da IA')));
+  const canais = h('div', { class: 'msg-canais', role: 'group', 'aria-label': 'De qual conta' });
+  const canalDe = (c) => (c.canal === 'wa' ? `wa~${c.id.split('~')[1]}` : c.canal);
+
+  // Uma linha da lista. Com a leitura da IA, mostra o que a pessoa quer e o próximo passo.
+  function linha(c) {
+    const t = c.espera && c.triagem;
+    const texto = c.motivo ? `Pediu você: ${c.motivo}` : `${c.meu ? 'Você: ' : ''}${c.texto || TIPO[c.tipo] || 'Mensagem'}`;
+    return h('a', { class: 'msg-item', href: `#${encodeURIComponent(c.id)}`, 'aria-current': aberta === c.id ? 'true' : null },
+      h('span', { class: `msg-foto ${c.canal}` }, c.grupo ? ic('users') : nome(c).replace(/^[+(]/, '').charAt(0).toUpperCase()),
+      h('span', {}, h('b', {}, nome(c)), h('small', { class: t?.resumo ? 'msg-quer' : '' }, t?.resumo || texto), t?.fazer && t.nivel !== 'baixa' && h('small', { class: 'msg-fazer' }, t.fazer),
+        h('em', {}, TIPOS[t?.tipo] && h('i', { class: `msg-tipo ${t.nivel}` }, TIPOS[t.tipo]), c.canal === 'wa' ? c.conta : `${CANAL[c.canal]}, ${c.conta}`)),
+      h('span', {}, h('small', {}, hora(c.ts)), c.espera ? h('i', { class: `msg-ponto ${t?.nivel || ''}`, title: 'Esperando você' }) : ''));
+  }
+  const secao = (titulo, itens, extra) => itens.length ? [h('div', { class: 'msg-secao' }, h('h2', {}, titulo), h('span', {}, String(itens.length)), extra), h('div', { class: 'msg-lista' }, itens.map(linha))] : [];
+  function porPrioridade(l) {
+    const n = (x) => l.filter((c) => (c.triagem?.nivel || 'media') === x), baixas = n('baixa');
+    const limpar = h('button', { type: 'button', class: 'ghost small', onclick: async (e) => {
+      if (!confirm(`Marcar ${baixas.length === 1 ? 'esta conversa' : `estas ${baixas.length} conversas`} como resolvida${baixas.length === 1 ? '' : 's'}? Se a pessoa escrever de novo, ela volta.`)) return;
+      e.target.disabled = true;
+      try { for (const c of baixas) await api('caixa/resolver', { id: c.id }); } catch (x) { alert(x.message); }
+      carregar();
+    } }, 'Resolver todas');
+    return [
+      ...secao('Atenda primeiro', n('alta')), ...secao(dados.triagem.ligada ? 'Precisam de resposta' : 'Esperando você', n('media')),
+      ...(baixas.length ? [h('details', { class: 'msg-baixas', open: verBaixas, ontoggle: (e) => { verBaixas = e.target.open; } }, h('summary', {}, `Podem esperar (${baixas.length})`), h('div', { class: 'msg-limpar' }, h('span', { class: 'muted' }, 'Propaganda, mensagens automáticas e conversas encerradas.'), limpar), h('div', { class: 'msg-lista' }, baixas.map(linha)))] : []),
+    ];
+  }
+  // O que a IA está fazendo agora, em uma frase.
+  function situacaoIa() {
+    const t = dados.triagem, lendo = dados.conversas.filter((c) => c.espera && (!c.triagem || c.triagem.antiga)).length;
+    const lidos = dados.numeros.filter((n) => n.ligado && !n.protegido).length, resp = dados.numeros.filter((n) => n.ia).map((n) => n.nome);
+    const [classe, texto] = !dados.ia.temChave ? ['critical', 'A IA está parada: falta a chave da Fusai.']
+      : !t.ligada ? ['', 'A separação por prioridade está desligada.']
+        : t.erro ? ['critical', `A IA parou de ler: ${t.erro}.`]
+          : t.limite ? ['', 'A IA chegou ao limite de leituras de hoje. Amanhã ela continua.']
+            : ['', lendo ? `A IA está lendo ${lendo === 1 ? '1 conversa' : `${lendo} conversas`}…` : `A IA acompanha ${lidos === 1 ? '1 WhatsApp' : `${lidos} WhatsApps`} e separa o que é prioridade.`];
+    return h('p', { class: `msg-estado ${classe}` }, ic('sparkles'), h('span', {}, texto, ' ', !dados.ia.temChave ? h('a', { href: '/chaves#FUSAI_API_KEY' }, 'Colocar a chave') : resp.length ? `Responde sozinha no ${resp.join(', ')}.` : 'Ela não responde ninguém sozinha.'));
+  }
 
   function desenhar() {
     if (!dados) return;
-    const todas = dados.conversas;
-    const grupos = { espera: todas.filter((c) => c.espera), pessoas: todas.filter((c) => !c.grupo), ia: todas.filter((c) => c.ia), grupos: todas.filter((c) => c.grupo) };
-    const rotulos = { espera: 'Esperando você', pessoas: 'Todas', ia: 'Com a IA', grupos: 'Grupos' };
-    document.getElementById('msg-sub').textContent = grupos.espera.length ? `${grupos.espera.length === 1 ? '1 pessoa espera' : `${grupos.espera.length} pessoas esperam`} a sua resposta.` : 'Ninguém esperando resposta agora.';
-    abas.replaceChildren(...Object.keys(rotulos).filter((k) => k !== 'ia' || dados.ia.ligada).map((k) => h('button', { type: 'button', 'aria-pressed': String(filtro === k), onclick: () => { filtro = k; desenhar(); } }, rotulos[k], k === 'espera' && grupos.espera.length ? h('b', {}, String(grupos.espera.length)) : '')));
+    const doCanal = (c) => !canal || canalDe(c) === canal;
+    const todas = dados.conversas.filter(doCanal);
+    const grupos = { espera: todas.filter((c) => c.espera), parceria: todas.filter((c) => c.espera && c.triagem?.tipo === 'parceria'), pessoas: todas.filter((c) => !c.grupo), ia: todas.filter((c) => c.ia), grupos: todas.filter((c) => c.grupo) };
+    const rotulos = { espera: 'Para você', parceria: 'Parcerias', pessoas: 'Todas', ia: 'Com a IA', grupos: 'Grupos' };
+    const altas = grupos.espera.filter((c) => c.triagem?.nivel === 'alta').length;
+    document.getElementById('msg-sub').textContent = altas ? `${altas === 1 ? '1 conversa é prioridade' : `${altas} conversas são prioridade`}, de ${grupos.espera.length} esperando você.` : grupos.espera.length ? `${grupos.espera.length === 1 ? '1 pessoa espera' : `${grupos.espera.length} pessoas esperam`} a sua resposta.` : 'Ninguém esperando resposta agora.';
+    abas.replaceChildren(...Object.keys(rotulos).filter((k) => (k !== 'ia' || dados.ia.ligada || grupos.ia.length) && (k !== 'parceria' || grupos.parceria.length || filtro === k)).map((k) => h('button', { type: 'button', 'aria-pressed': String(filtro === k), onclick: () => { filtro = k; desenhar(); } }, rotulos[k], ['espera', 'parceria'].includes(k) && grupos[k].length ? h('b', {}, String(grupos[k].length)) : '')));
+    // Cada conta com quantas pessoas esperam nela.
+    const contas = [...dados.numeros.filter((n) => !n.protegido || n.ligado).map((n) => [`wa~${n.slot}`, n.nome, n.telefone ? fone(n.telefone) : '']), ...['ig', 'fb'].filter((k) => dados.conversas.some((c) => c.canal === k)).map((k) => [k, CANAL[k], ''])];
+    canais.hidden = contas.length < 2;
+    canais.replaceChildren(...[['', 'Todas as contas', ''], ...contas].map(([k, rotulo, tel]) => { const n = dados.conversas.filter((c) => c.espera && (!k || canalDe(c) === k)).length; return h('button', { type: 'button', 'aria-pressed': String(canal === k), onclick: () => { canal = k; desenhar(); } }, h('span', {}, rotulo, tel && h('small', {}, tel)), n ? h('b', {}, String(n)) : ''); }));
     const fora = dados.numeros.filter((n) => !n.ligado && !n.protegido);
     const semDirect = dados.contas.filter((c) => c.semMensagens), vencidas = dados.contas.filter((c) => c.vencida);
     faixa.replaceChildren(...[
+      situacaoIa(),
       fora.length && h('p', { class: 'notice' }, `${fora.map((n) => n.nome).join(', ')} ${fora.length === 1 ? 'está desligado' : 'estão desligados'}: mensagens novas não chegam. `, h('a', { href: '/campanhas/#hoje' }, 'Ver conexões')),
       semDirect.length && h('details', { class: 'msg-dica' }, h('summary', {}, `Falta liberar o Direct de ${semDirect.map((c) => c.nome).join(' e ')}`), h('p', {}, 'No aplicativo do Instagram dessa conta: Configurações, Mensagens e respostas aos stories, Controles de mensagens, Ferramentas conectadas, e ligue "Permitir acesso às mensagens".')),
       vencidas.length && h('details', { class: 'msg-dica' }, h('summary', {}, `${vencidas.length} ${vencidas.length === 1 ? 'conta' : 'contas'} da Meta sem acesso`), h('p', {}, `${vencidas.map((c) => c.nome).join(', ')}. O Facebook encerrou a conexão delas. ${vencidas.some((c) => c.posts) ? 'Há postagens esperando nelas. ' : 'Nenhuma postagem depende delas agora. '}`, h('a', { href: '/campanhas/#ajustes' }, 'Conectar de novo'))),
     ].filter(Boolean));
     const s = busca.trim().toLowerCase(), so = s.replace(/\D/g, '');
     const lista = (s ? todas : grupos[filtro]).filter((c) => !s || nome(c).toLowerCase().includes(s) || c.texto.toLowerCase().includes(s) || (so.length > 3 && String(c.telefone || '').includes(so))).slice(0, 200);
-    corpoLista.replaceChildren(...(lista.length ? lista.map((c) => h('a', { class: 'msg-item', href: `#${encodeURIComponent(c.id)}` },
-      h('span', { class: `msg-foto ${c.canal}` }, c.grupo ? ic('users') : nome(c).replace(/^[+(]/, '').charAt(0).toUpperCase()),
-      h('span', {}, h('b', {}, nome(c)), h('small', {}, c.motivo ? `Pediu você: ${c.motivo}` : `${c.meu ? 'Você: ' : ''}${c.texto || TIPO[c.tipo] || 'Mensagem'}`), h('em', {}, c.canal === 'wa' ? c.conta : `${CANAL[c.canal]}, ${c.conta}`)),
-      h('span', {}, h('small', {}, hora(c.ts)), c.espera ? h('i', { class: 'msg-ponto', title: 'Esperando você' }) : ''))) : [h('p', { class: 'msg-vazio' }, s ? 'Nada encontrado.' : filtro === 'espera' ? 'Tudo respondido.' : 'Nenhuma conversa aqui.')]));
+    corpoLista.replaceChildren(...(!lista.length ? [h('div', { class: 'msg-lista' }, h('p', { class: 'msg-vazio' }, s ? 'Nada encontrado.' : filtro === 'espera' ? 'Tudo respondido.' : 'Nenhuma conversa aqui.'))]
+      : !s && filtro === 'espera' ? porPrioridade(lista) : [h('div', { class: 'msg-lista' }, lista.map(linha))]));
   }
   async function carregar(forcar) {
     try { dados = await api(`caixa${forcar ? '?atualizar=1' : ''}`); desenhar(); } catch (e) { if (!dados) corpoLista.replaceChildren(erro(e.message)); }
@@ -97,6 +141,7 @@
     raiz.append(caixa);
     document.documentElement.classList.add('msg-aberta');
     campo.addEventListener('input', crescer);
+    desenhar();
     let ultima = '', item = null, vivo = true, quieto = false;
 
     async function ler(primeira) {
@@ -108,7 +153,9 @@
         sub.textContent = item ? [item.canal !== 'wa' && CANAL[item.canal], item.conta, item.nome && item.telefone ? fone(item.telefone) : ''].filter(Boolean).join(', ') : '';
         resolvida.hidden = !item?.espera;
         form.hidden = !d.podeEnviar;
+        const t = item?.espera && item.triagem;
         daIa.replaceChildren(...[
+          t?.resumo && h('div', { class: 'msg-leitura' }, h('p', {}, TIPOS[t.tipo] && h('i', { class: `msg-tipo ${t.nivel}` }, TIPOS[t.tipo]), t.resumo), t.fazer && h('small', {}, t.fazer)),
           !d.podeEnviar && h('p', {}, d.porque),
           item?.atendimento && h('p', {}, item.ia ? 'A IA está respondendo esta pessoa. ' : 'Com você: a IA está quieta aqui. ', h('button', { type: 'button', class: 'ghost small', onclick: async (e) => { e.target.disabled = true; try { await api(`atendimento/conversas/${item.atendimento}/situacao`, { para: item.ia ? 'equipe' : 'ia' }); await ler(); } catch (x) { nota.textContent = x.message; e.target.disabled = false; } } }, item.ia ? 'Assumir' : 'Devolver para a IA')),
         ].filter(Boolean));
@@ -152,7 +199,7 @@
     }
     ler(true);
     const t = setInterval(() => { if (!document.hidden && !quieto) ler(); }, id.startsWith('wa') ? 5000 : 20000);
-    fechar = () => { vivo = false; clearInterval(t); calar(); caixa.remove(); document.documentElement.classList.remove('msg-aberta'); aberta = null; fechar = () => {}; };
+    fechar = () => { vivo = false; clearInterval(t); calar(); caixa.remove(); document.documentElement.classList.remove('msg-aberta'); aberta = null; fechar = () => {}; desenhar(); };
   }
 
   // ---------- Atendimento por IA: ensaio, base e o botão de ligar ----------
@@ -160,12 +207,12 @@
   async function telaIa() {
     fechar();
     raiz.replaceChildren(h('p', { class: 'muted' }, 'Abrindo…'));
-    let d;
-    try { d = await api('atendimento'); } catch (e) { return raiz.replaceChildren(erro(e.message)); }
+    let d, caixa;
+    try { [d, caixa] = await Promise.all([api('atendimento'), api('caixa')]); } catch (e) { return raiz.replaceChildren(erro(e.message)); }
     if (location.hash !== '#ia') return;
     const c = d.config, ativos = d.products.filter((p) => p.active), faltando = ativos.filter((p) => !p.faq.trim());
     const saida = h('div', { class: 'msg-ensaio' });
-    const estado = h('p', { class: 'muted', role: 'status' });
+    const estado = h('p', { id: 'msg-ia-estado', class: 'msg-aviso', role: 'status' });
     const produto = h('select', { 'aria-label': 'Produto' }, h('option', { value: '' }, 'Sem dizer o produto'), ...ativos.map((p) => h('option', { value: String(p.id) }, p.name)));
     const livre = h('input', { placeholder: 'Escreva como se fosse um cliente', 'aria-label': 'Mensagem de teste' });
     const cartao = (pergunta) => { const r = h('div', { class: 'card' }, h('b', {}, pergunta), h('p', { class: 'muted' }, 'Pensando…')); saida.prepend(r); return r; };
@@ -176,20 +223,38 @@
         alvo.lastChild.replaceWith(h('div', {}, h('p', {}, r.resposta || '(sem resposta)'), r.humano && h('p', { class: 'warning' }, `Chamaria você: ${r.motivo || 'precisa de uma pessoa'}`)));
       } catch (e) { alvo.lastChild.replaceWith(h('p', { class: 'critical' }, e.message)); }
     }
-    const ligar = h('button', { type: 'button', class: c.on ? 'ghost' : '', onclick: async () => {
-      if (!c.on && !confirm(`Ligar o atendimento? A IA passa a responder sozinha quem escrever no WhatsApp ${c.slot}.`)) return;
-      try { await api('atendimento/config', { on: !c.on }); telaIa(); } catch (e) { estado.textContent = e.message; }
-    } }, c.on ? 'Desligar a IA' : 'Ligar a IA');
+    const t = caixa.triagem;
+    const salvar = async (botao, url, corpo, feito) => { botao.disabled = true; try { await api(url, corpo); await telaIa(); const e = document.getElementById('msg-ia-estado'); if (e) e.textContent = feito; } catch (e) { estado.textContent = e.message; estado.scrollIntoView({ block: 'center' }); botao.disabled = false; } };
+    // Testa a IA de verdade: a resposta pode demorar alguns segundos.
+    const saude = h('p', { class: 'msg-saude' }, c.hasKey ? 'Testando a IA…' : h('span', { class: 'critical' }, 'Falta a chave da Fusai. '), !c.hasKey && h('a', { href: '/chaves#FUSAI_API_KEY' }, 'Colocar a chave'));
+    if (c.hasKey) api('atendimento/saude').then((r) => saude.replaceChildren(h('span', { class: r.ok ? 'ok' : 'critical' }, r.ok ? 'A IA está funcionando.' : `${r.erro}.`), c.chavePropria ? ' Usa uma chave própria das campanhas. ' : ' Usa a chave da Fusai do painel. ',
+      c.chavePropria ? h('button', { type: 'button', class: 'ghost small', onclick: (e) => salvar(e.target, 'atendimento/config', { key: '' }, 'Agora a IA usa a chave do painel.') }, 'Usar a do painel') : !r.ok && h('a', { href: '/chaves#FUSAI_API_KEY' }, 'Ver a chave'))).catch((e) => saude.replaceChildren(h('span', { class: 'critical' }, e.message)));
+    const regras = h('textarea', { rows: 4, 'aria-label': 'O que é prioridade para você' }, t.regras);
+    const caixas = d.numeros.filter((n) => !n.protegido).map((n) => ({ n, marca: h('input', { type: 'checkbox', checked: n.escolhido }) }));
+    const escolhidos = () => caixas.filter((x) => x.marca.checked).map((x) => x.n);
+    const ligar = h('button', { type: 'button', onclick: (e) => {
+      const l = escolhidos();
+      if (!l.length) { estado.textContent = 'Escolha pelo menos um WhatsApp.'; return estado.scrollIntoView({ block: 'center' }); }
+      if (!confirm(`A IA vai responder sozinha quem escrever no ${l.map((n) => n.nome).join(', ')}.${l.some((n) => n.atendimento) ? ` O ${l.find((n) => n.atendimento).nome} deixa de mandar campanhas enquanto isso.` : ''} Confirma?`)) return;
+      salvar(e.target, 'atendimento/config', { on: true, slots: l.map((n) => n.slot) }, 'Pronto: a IA responde nesses números.');
+    } }, c.on ? 'Salvar números' : 'Ligar respostas');
     raiz.replaceChildren(
       h('a', { class: 'back', href: '#' }, ic('arrow-left'), 'Mensagens'),
-      h('div', { class: 'head' }, h('div', {}, h('h1', {}, 'Atendimento por IA'), h('p', {}, c.on ? `Ligado no WhatsApp ${c.slot}. A IA responde e chama você quando precisa.` : 'Desligado. Ninguém recebe resposta da IA.')), ligar),
+      h('div', { class: 'head' }, h('div', {}, h('h1', {}, 'Ajustes da IA'), saude)),
       estado,
-      !c.connected && h('p', { class: 'notice' }, `O WhatsApp ${c.slot} não está conectado agora. `, h('a', { href: '/campanhas/#hoje' }, 'Ver conexões')),
-      !c.hasKey && h('p', { class: 'notice critical' }, 'Falta a chave da Fusai nos ajustes do atendimento. Sem ela a IA não responde.'),
+      h('section', {}, h('div', { class: 'sec-head' }, h('h2', {}, 'Separar por prioridade'), h('span', {}, t.ligada ? 'Ligado' : 'Desligado')), h('div', { class: 'card' },
+        h('p', { class: 'muted' }, 'A IA lê quem está esperando em todas as contas conectadas e coloca primeiro o que precisa de você. Ela não responde ninguém aqui.'),
+        h('label', {}, 'O que é prioridade para você', regras),
+        h('div', { class: 'msg-botoes' }, h('button', { type: 'button', onclick: (e) => salvar(e.target, 'caixa/triagem', { ligada: true, regras: regras.value }, 'Salvo. A IA está lendo as conversas de novo.') }, t.ligada ? 'Salvar' : 'Ligar'),
+          t.ligada && h('button', { type: 'button', class: 'ghost', onclick: (e) => salvar(e.target, 'caixa/triagem', { ligada: false }, 'Separação por prioridade desligada.') }, 'Desligar')))),
+      h('section', {}, h('div', { class: 'sec-head' }, h('h2', {}, 'Responder sozinha'), h('span', {}, c.on ? 'Ligado' : 'Desligado')), h('div', { class: 'card' },
+        h('p', { class: 'muted' }, 'A IA responde dúvidas com o que sabe dos produtos. Parcerias, propostas, reclamações e assuntos pessoais ela deixa para você. Se você já estiver conversando com a pessoa, ela não entra.'),
+        caixas.map(({ n, marca }) => h('label', { class: 'msg-numero' }, marca, h('span', {}, h('b', {}, n.nome), h('small', {}, [n.telefone && fone(n.telefone), n.ligado ? 'conectado' : 'desconectado', n.atendimento && 'enquanto a IA responde nele, não manda campanhas'].filter(Boolean).join(', ')), n.bloqueio && h('small', { class: 'warning' }, `${n.bloqueio}.`)))),
+        h('div', { class: 'msg-botoes' }, ligar, c.on && h('button', { type: 'button', class: 'ghost', onclick: (e) => salvar(e.target, 'atendimento/config', { on: false }, 'Pronto: a IA não responde mais ninguém sozinha.') }, 'Desligar respostas')))),
       h('section', {}, h('div', { class: 'sec-head' }, h('h2', {}, 'Ensaio')), h('div', { class: 'card' }, h('p', { class: 'muted' }, 'Veja o que a IA responderia. Nada é enviado a ninguém.'), h('label', {}, 'Produto', produto),
         h('div', { class: 'chips' }, h('button', { type: 'button', onclick: async (e) => { e.target.disabled = true; for (const p of PERGUNTAS) await testar(p); e.target.disabled = false; } }, 'Testar as 8 perguntas mais comuns')),
         h('form', { class: 'msg-teste', onsubmit: (e) => { e.preventDefault(); if (livre.value.trim()) { testar(livre.value.trim()); livre.value = ''; } } }, livre, h('button', {}, 'Testar'))), saida),
-      h('section', {}, h('div', { class: 'sec-head' }, h('h2', {}, 'O que a IA sabe'), h('span', {}, `${ativos.length} produtos`)), faltando.length ? h('div', { class: 'card' }, h('p', {}, `Sem dúvidas frequentes: ${faltando.map((p) => p.name).join(', ')}.`), h('p', { class: 'muted' }, 'A IA já sabe preço e pagamento deles; o que ela não souber, passa para você.')) : h('p', { class: 'muted' }, 'Todos os produtos têm preço e dúvidas frequentes.'),
+      h('section', {}, h('div', { class: 'sec-head' }, h('h2', {}, 'O que a IA sabe'), h('span', {}, `${ativos.length} produtos`)), faltando.length ? h('div', { class: 'card' }, h('p', {}, `Sem dúvidas frequentes: ${faltando.map((p) => p.name).join(', ')}.`), h('p', { class: 'muted' }, 'A IA já sabe preço e pagamento deles; o que ela não souber, passa para você.')) : h('p', { class: 'muted' }, ativos.length ? 'Todos os produtos têm preço e dúvidas frequentes.' : 'Nenhum produto cadastrado ainda: a IA passaria quase tudo para você.'),
         h('p', {}, h('a', { class: 'btn ghost', href: '/campanhas/#atendimento' }, 'Mudar produtos e horário'))));
   }
 
@@ -197,12 +262,12 @@
   function rota() {
     const a = decodeURIComponent(location.hash.slice(1));
     if (a === 'ia') return telaIa();
-    if (!raiz.contains(corpoLista)) { fechar(); raiz.replaceChildren(cabeca, faixa, campoBusca, abas, corpoLista); }
+    if (!raiz.contains(corpoLista)) { fechar(); raiz.replaceChildren(cabeca, faixa, canais, abas, campoBusca, corpoLista); }
     if (/^(wa|ig|fb)~/.test(a)) { if (a !== aberta) abrir(a); } else fechar();
     carregar();
   }
   window.addEventListener('hashchange', rota);
-  setInterval(() => { if (!document.hidden && !aberta && location.hash !== '#ia' && dados) carregar(); }, 15_000);
+  setInterval(() => { if (!document.hidden && location.hash !== '#ia' && dados) carregar(); }, 15_000);
   raiz.replaceChildren();
   rota();
 })();

@@ -30,7 +30,7 @@ function daMensagem(client, m) {
   const userId = numeros.ownerOf(client);
   const slot = numeros.SLOTS.find((s) => String(numeros.key(userId, s)) === String(client)) || '1';
   if (numeros.isProtected(userId, numeros.client(userId, slot))) return; // telefone pessoal, que só cuida dos grupos
-  if (require('./atendimento').isAttendanceKey(userId, client)) return; // ali a IA responde e chama quando precisa
+  if (require('./atendimento').atende(userId, slot)) return; // ali a IA responde e chama quando precisa
   avisar({ tipo: 'cliente', titulo: `${m.name || `+${m.chat.split('@')[0]}`} escreveu`, texto: String(m.body || TIPO[m.type] || 'Mensagem').slice(0, 180), url: `/mensagens#${encodeURIComponent(`wa~${slot}~${m.chat}`)}`, chave: `msg:${client}:${m.chat}`, janela: 20 * MIN });
 }
 

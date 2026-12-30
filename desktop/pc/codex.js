@@ -17,10 +17,13 @@ const PREF = path.join(process.env.FUSE_PC_CASA || path.join(process.env.APPDATA
 const querRemoto = () => { try { return JSON.parse(fs.readFileSync(PREF, 'utf8')).ligado !== false; } catch { return true; } };
 const conversas = new Map(); // threadId -> estado ao vivo
 
+// O CLI oficial (npm i -g @openai/codex) não depende do VS Code; sem ele, vale o que vem com o plugin.
 function executavel() {
+  const cli = path.join(process.env.APPDATA || '', 'npm/node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe');
+  if (fs.existsSync(cli)) return cli;
   const ext = path.join(os.homedir(), '.vscode', 'extensions');
-  const achadas = fs.readdirSync(ext).filter((n) => /^openai\.chatgpt-/.test(n)).map((n) => path.join(ext, n, 'bin/windows-x86_64/codex.exe')).filter((f) => fs.existsSync(f)).sort((a, b) => fs.statSync(a).mtimeMs - fs.statSync(b).mtimeMs);
-  if (!achadas.length) throw new Error('Não achei o Codex no VS Code deste computador.');
+  const achadas = !fs.existsSync(ext) ? [] : fs.readdirSync(ext).filter((n) => /^openai\.chatgpt-/.test(n)).map((n) => path.join(ext, n, 'bin/windows-x86_64/codex.exe')).filter((f) => fs.existsSync(f)).sort((a, b) => fs.statSync(a).mtimeMs - fs.statSync(b).mtimeMs);
+  if (!achadas.length) throw new Error('Não achei o Codex neste computador.');
   return achadas.at(-1);
 }
 const vivo = (id) => { if (!conversas.has(id)) conversas.set(id, { trabalhando: false, turno: null, parcial: '', erro: '', itens: new Map(), pedidos: new Map(), ver: 1, carregada: false }); return conversas.get(id); };
@@ -220,7 +223,7 @@ async function enviar({ id, caminho, texto, imagens = [], modo = 'auto', assumir
   if (c?.trabalhando && c.turno) { await c.srv.pedir('turn/steer', { threadId: id, expectedTurnId: c.turno, input }); return { id }; }
   const s = await servidor();
   if (id && !c?.carregada) {
-    if (situacao(id, arquivos.get(id)) === 'trabalhando_pc' && !assumir) return { precisa: 'assumir' };
+    if (situacao(id, arquivos.get(id)) === 'trabalhando_pc' && !assumir) throw new Error('Esta conversa está trabalhando no VS Code do computador. Espere ela terminar para escrever por aqui.');
     await s.pedir('thread/resume', { threadId: id, ...pol });
   }
   if (!id) id = (await s.pedir('thread/start', { cwd: caminho, ...pol })).thread.id;

@@ -40,7 +40,7 @@ const METODOS = {
     while (versao && await m.versao(id) === versao) { if (Date.now() > ate) return { igual: true }; await dormir(300); }
     return m.ler(id, Math.min(Math.max(Number(limite) || 60, 20), 1000));
   },
-  enviar: (a) => IA(a.ia).enviar({ ...a, caminho: a.id ? a.projeto : pc.pasta(a.projeto) }),
+  enviar: (a) => enviar(a),
   responder: (a) => IA(a.ia).responder(a),
   pedaco: (a) => claude.pedaco(a),
   remoto: (a) => claude.remoto(a),
@@ -50,6 +50,25 @@ const METODOS = {
   parar: ({ ia, id }) => IA(ia).parar(id),
   pararTudo() { claude.pararTudo(); codex.pararTudo(); antigravity.pararTudo(); pc.pararTudo(); return { ok: true }; },
 };
+
+// Uma mensagem por vez em cada conversa, e a mesma mensagem mandada de novo (a resposta se perdeu no caminho) não vira outra.
+const feitas = new Map(), filas = new Map();
+function enviar(a) {
+  const { chave, ...resto } = a, ia = resto.ia || 'claude';
+  const k = chave ? `${ia}:${chave}` : !resto.id && `${ia}:${resto.projeto}:${resto.texto}`; // sem chave (Fuseco), só conversa nova repetida
+  const antes = k && feitas.get(k);
+  if (antes) return antes;
+  const onde = `${ia}:${resto.id || resto.projeto}`;
+  const r = (filas.get(onde) || Promise.resolve()).then(() => IA(ia).enviar({ ...resto, caminho: resto.id ? resto.projeto : pc.pasta(resto.projeto) }));
+  const fim = r.catch(() => {});
+  filas.set(onde, fim); fim.then(() => { if (filas.get(onde) === fim) filas.delete(onde); });
+  if (k) {
+    feitas.set(k, r);
+    const esquecer = () => { if (feitas.get(k) === r) feitas.delete(k); };
+    r.then((x) => { if (x?.precisa) esquecer(); else setTimeout(esquecer, chave ? 30 * 60_000 : 60_000).unref(); }, esquecer);
+  }
+  return r;
+}
 
 async function atender(p) {
   try {
@@ -70,13 +89,23 @@ async function ligar() {
   avisos.vigiar((a) => fetch(`${PAINEL}/api/pc/aviso`, { method: 'POST', headers: { ...cab, 'Content-Type': 'application/json' }, body: JSON.stringify(a), signal: AbortSignal.timeout(15_000) }),
     () => Object.entries({ codex, antigravity }).flatMap(([ia, m]) => [...m.conversas].map(([id, c]) => ({ ia, id, pasta: c.pasta || '', estado: c.pedidos.size ? 'esperando' : c.trabalhando ? 'trabalhando' : 'parada' }))));
   codex.iniciar();
-  let falhas = 0;
+  // Se este programa travar por alguns segundos, fica anotado: ajuda a separar da internet.
+  let bateu = Date.now();
+  setInterval(() => { const d = Date.now() - bateu - 1000; if (d > 3000) log(`o programa ficou parado ${Math.round(d / 1000)} s`); bateu = Date.now(); }, 1000).unref();
+  let falhas = 0, lote = 0;
+  const vistos = new Set();
   log('ligado');
   for (;;) {
     try {
-      const r = await fetch(`${PAINEL}/api/pc/pedidos`, { headers: cab, signal: AbortSignal.timeout(35_000) });
+      const r = await fetch(`${PAINEL}/api/pc/pedidos?espera=10&lote=${lote}`, { headers: cab, signal: AbortSignal.timeout(lote ? 16_000 : 35_000) }); // painel antigo (sem lote) segura 20 s
       if (!r.ok) throw new Error(`painel respondeu ${r.status}`);
-      for (const p of (await r.json()).pedidos || []) atender(p).then(responder);
+      const j = await r.json();
+      lote = j.lote || 0;
+      for (const p of j.pedidos || []) {
+        if (vistos.has(p.id)) continue; // entregue duas vezes
+        vistos.add(p.id); if (vistos.size > 500) vistos.delete(vistos.values().next().value);
+        atender(p).then(responder);
+      }
       if (falhas) log('voltou');
       falhas = 0;
     } catch (e) {

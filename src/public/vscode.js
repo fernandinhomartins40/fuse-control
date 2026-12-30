@@ -42,7 +42,9 @@
     return r.json();
   }
   async function api(metodo, args = {}) {
-    const r = await post('/vscode/api', { metodo, args });
+    let r = await post('/vscode/api', { metodo, args });
+    // Ligação que piscou: o pedido nem saiu do painel, então pode repetir sem risco.
+    for (let i = 0; r.desligado && i < 4; i++) { await dormir(3000); r = await post('/vscode/api', { metodo, args }); }
     if (!r.ok) throw Object.assign(new Error(r.erro || 'Não deu certo.'), { desligado: r.desligado });
     return r.dados;
   }
@@ -330,13 +332,17 @@
       if (id) { nos.clear(); msgs.replaceChildren(); }
       id = novo; versao = null; msgs.querySelector('.vs-vazio')?.remove(); girar();
     }
+    let tentativa = null; // a mesma mensagem mandada de novo leva a mesma chave, e o computador não faz duas vezes
     async function enviar(extra = {}) {
       calar();
       const texto = extra.texto ?? campo.value, imagens = extra.texto ? [] : fotos.map(({ tipo, dados }) => ({ tipo, dados }));
       if (!texto.trim() && !imagens.length) return campo.focus();
-      const r = await api('enviar', { ia, id: id || undefined, projeto: d, texto, imagens, modo: modo.value, modelo, ...extra });
-      if (r.precisa === 'copia') { if (confirm('Esta conversa está trabalhando agora no VS Code do computador.\n\nQuer continuar numa cópia dela? A original segue sem mudança.')) await enviar({ ...extra, copia: true }); return; }
-      if (r.precisa === 'assumir') { if (confirm('Esta conversa também está aberta no VS Code do computador.\n\nPode continuar por aqui. Quando voltar ao computador, feche a aba dela e abra de novo pelo histórico antes de escrever, para o VS Code ver o que foi feito pelo celular.')) await enviar({ ...extra, assumir: true }); return; }
+      const marca = `${id}|${texto}|${imagens.length}`;
+      if (tentativa?.marca !== marca) tentativa = { marca, chave: Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('') };
+      const r = await api('enviar', { ia, id: id || undefined, projeto: d, texto, imagens, modo: modo.value, modelo, chave: tentativa.chave, ...extra });
+      if (r.precisa === 'parar') { if (confirm('Esta conversa está trabalhando agora no VS Code do computador.\n\nQuer parar o que ela faz lá e continuar por aqui? O comando que estiver rodando é interrompido.\n\nPara deixar terminar, toque em Cancelar e mande depois.')) await enviar({ ...extra, pararLa: true }); return; }
+      if (r.precisa === 'assumir') { if (confirm('Esta conversa também está aberta no VS Code do computador.\n\nAo continuar por aqui, ela fecha lá, para não ficar em dois lugares. No computador, abra de novo pelo histórico.')) await enviar({ ...extra, assumir: true }); return; }
+      tentativa = null;
       if (!extra.texto) { campo.value = ''; crescer(); guardar(rascunho, ''); fotos = []; pintarFotos(); }
       indo = { texto, em: Date.now() };
       seguir(r.id);
@@ -698,7 +704,7 @@
     }
     const verParadas = () => (ia === 'claude' ? api('paradas', { ia }).then((x) => { paradas = x; pintar(); }, () => {}) : null);
     function seguirParada(x) {
-      if (x.situacao === 'no_pc' && !confirm('Esta conversa também está aberta no VS Code do computador.\n\nPode continuar por aqui. Quando voltar ao computador, feche a aba dela e abra de novo pelo histórico.')) return;
+      if (x.situacao === 'no_pc' && !confirm('Esta conversa também está aberta no VS Code do computador.\n\nAo continuar por aqui, ela fecha lá, para não ficar em dois lugares. No computador, abra de novo pelo histórico.')) return;
       agir('Continuando…', async () => { const r = await api('continuar', { ia, id: x.id }); ir('c', { ia, id: r.id, p: x.projeto }); });
     }
     async function trocar(email) {

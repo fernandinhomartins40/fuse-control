@@ -1,6 +1,6 @@
 // Conversas do Claude Code: lê as que já existem (as mesmas do VS Code) e continua ou começa conversas pelo celular.
 // Usa o CLI do Claude (o instalado, ou o que vem com o plugin do VS Code), com a conta escolhida na tela Programar.
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -14,6 +14,7 @@ const MODOS = ['default', 'acceptEdits', 'auto', 'plan'];
 const MODELO = /^[a-z0-9.[\]-]{0,60}$/i;
 const ESFORCOS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const OCIOSO = 15 * 60_000;
+const OCIOSO_VAZIA = 5 * 60_000; // aberta só para ver os ajustes, sem nenhuma mensagem
 const OCIOSO_REMOTO = 4 * 3600_000; // com o Remote Control ligado, a conversa some do app do Claude se o processo fechar
 const vivos = new Map(); // id da conversa -> processo que este programa abriu
 
@@ -50,11 +51,26 @@ function abertas() {
       process.kill(s.pid, 0); // lança erro se o processo já saiu
       const nossa = [...vivos.values()].some((p) => p.proc.pid === s.pid);
       const antes = mapa.get(s.sessionId);
-      if (!antes || antes.nossa || s.status !== 'idle') mapa.set(s.sessionId, { pid: s.pid, cwd: s.cwd, status: s.status, nome: s.name, nossa });
+      if (!antes || antes.nossa || s.status !== 'idle') mapa.set(s.sessionId, { pid: s.pid, cwd: s.cwd, status: s.status, nome: s.name, desde: s.startedAt || 0, nossa });
     } catch { /* processo fechou ou arquivo sendo escrito */ }
   }
   return mapa;
 }
+
+// ---- Uma conversa, um processo ----
+const processos = () => new Promise((ok, no) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress'], { windowsHide: true, timeout: 20_000, maxBuffer: 64e6 }, (e, out) => { try { if (e) throw e; ok(JSON.parse(out)); } catch (x) { no(x); } }));
+// Comando que a conversa deixou rodando (um render, um servidor). Os programas de MCP não contam.
+const temComando = (pid, lista) => lista.some((p) => p.ParentProcessId === pid && (/^bash\.exe$/i.test(p.Name) || /chcp\.com/i.test(p.CommandLine || '')));
+const comandoRodando = async (pid) => { try { return temComando(pid, await processos()); } catch { return true; } }; // na dúvida, não fecha
+// Fecha o processo de fora com tudo o que ele abriu, e só volta quando ele saiu mesmo.
+async function fecharDeFora(id, pid) {
+  const p = (await processos()).find((x) => x.ProcessId === pid);
+  if (p && !/^claude\.exe$/i.test(p.Name)) throw new Error('Não consegui identificar a sessão aberta no computador.');
+  if (p) await new Promise((ok) => execFile('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 15_000 }, () => ok()));
+  for (let i = 0; i < 20; i++) { const a = abertas().get(id); if (!a || a.nossa || a.pid !== pid) return; await new Promise((r) => setTimeout(r, 250)); }
+  throw new Error('A sessão do VS Code não fechou. Feche a aba dela no computador e tente de novo.');
+}
+const deFora = (id) => { const a = abertas().get(id); return a && !a.nossa ? a : null; };
 
 // ---- Leitura do histórico ----
 const pastaDe = (caminho) => path.join(PROJETOS, path.resolve(caminho).replace(/[^a-zA-Z0-9]/g, '-'));
@@ -196,8 +212,8 @@ function listar(caminho, limite = 40) {
   const d = pastaDe(caminho);
   let nomes = [];
   try { nomes = fs.readdirSync(d).filter((n) => n.endsWith('.jsonl') && UUID.test(n.slice(0, -6))); } catch { /* projeto sem conversas */ }
-  const ab = abertas();
-  const lista = nomes.map((n) => ({ f: path.join(d, n), id: n.slice(0, -6) })).map((x) => ({ ...x, t: fs.statSync(x.f).mtimeMs })).sort((a, b) => b.t - a.t).slice(0, limite)
+  const ab = abertas(), esc = escolhas();
+  const lista = nomes.map((n) => ({ f: path.join(d, n), id: n.slice(0, -6) })).filter((x) => ab.has(x.id) || vivos.has(x.id) || !destino(x.id, esc)).map((x) => ({ ...x, t: fs.statSync(x.f).mtimeMs })).sort((a, b) => b.t - a.t).slice(0, limite)
     .map(({ f, id }) => { onde.set(id, f); const m = meta(f); return { ia: 'claude', id, titulo: ab.get(id)?.nome || m.titulo, em: m.em, situacao: situacao(id, ab) }; })
     .filter((c) => c.titulo);
   for (const [id, p] of vivos) if (!lista.some((c) => c.id === id) && pastaDe(p.caminho).toLowerCase() === d.toLowerCase()) lista.unshift({ ia: 'claude', id, titulo: 'Nova conversa', em: Date.now(), situacao: situacao(id, ab) });
@@ -211,7 +227,8 @@ function versao(id) {
 }
 function ler(id, limite = 60) {
   const f = arquivoDe(id), p = vivos.get(id);
-  if (!f && !p && seguiu.has(id)) return { ...ler(seguiu.get(id), limite), seguiu: seguiu.get(id) };
+  const foi = !p && destino(id);
+  if (!f && foi) return { ...ler(foi, limite), seguiu: foi };
   if (!f && !p) throw new Error('Não achei esta conversa no computador.');
   const v = versao(id);
   let msgs = [], temMais = false;
@@ -233,7 +250,7 @@ function ler(id, limite = 60) {
     const u = msgs.findLast((m) => m.de === 'acao' && !m.pronta) || msgs.at(-1);
     agora = { texto: u?.de === 'acao' && !u.pronta ? u.fazendo : 'Pensando', ms: u?.em ? Math.max(0, Date.now() - u.em) : 0 };
   }
-  return { versao: v, seguiu: seguiu.get(id) || '', limite: Boolean(p?.limite), agora, remoto: p?.remoto || '', remotoErro: p?.remotoErro || '', titulo: (f && meta(f).titulo) || 'Nova conversa', situacao: sit, mensagens: msgs, temMais, parcial: p?.parcial || '', erro: p?.erro || '', modo: p?.modo || null, pedidos: p ? [...p.pedidos.values()].map((q) => q.publico) : [] };
+  return { versao: v, seguiu: foi || '', limite: Boolean(p?.limite), agora, remoto: p?.remoto || '', remotoErro: p?.remotoErro || '', titulo: (f && meta(f).titulo) || 'Nova conversa', situacao: sit, mensagens: msgs, temMais, parcial: p?.parcial || '', erro: p?.erro || '', modo: p?.modo || null, pedidos: p ? [...p.pedidos.values()].map((q) => q.publico) : [] };
 }
 
 // ---- Conversar ----
@@ -262,7 +279,7 @@ function abrir({ id, caminho, modo, modelo, retomar, copiaDe }) {
   else if (retomar) args.push('--resume', id);
   else args.push('--session-id', id);
   const proc = spawn(executavel(), args, { cwd: caminho, env: ambiente(), windowsHide: true });
-  const p = { id, proc, caminho, modo, modelo, conta: contas.marca(), trabalhando: false, parcial: '', erro: '', agora: null, remoto: '', remotoErro: '', pedidos: new Map(), respostas: new Map(), ver: 1, ultimo: Date.now() };
+  const p = { id, proc, caminho, modo, modelo, conta: contas.marca(), trabalhando: false, parcial: '', erro: '', agora: null, remoto: '', remotoErro: '', pedidos: new Map(), respostas: new Map(), ver: 1, desde: Date.now(), ultimo: Date.now() };
   vivos.set(id, p);
   let resto = '', erros = '';
   proc.stdout.setEncoding('utf8');
@@ -281,11 +298,10 @@ function abrir({ id, caminho, modo, modelo, retomar, copiaDe }) {
   p.inicio.catch(() => {});
   const e = { ...(copiaDe && escolhas()[copiaDe]), ...escolhas()[id] };
   if (e.esforco || e.estilo) controle(p, { subtype: 'apply_flag_settings', settings: { ...(e.esforco && { effortLevel: e.esforco }), ...(e.estilo && { outputStyle: e.estilo }) } });
-  if (!e.semRemoto) ligarRemoto(p);
+  if (!e.semRemoto && (retomar || copiaDe)) ligarRemoto(p); // conversa vazia só aparece no app do Claude depois da primeira mensagem
   return p;
 }
-// O mesmo pedido que o plugin do VS Code faz: a conversa aparece no app do Claude. Se ela também está aberta no VS Code,
-// é a mesma do app: esta ligação assume e a do VS Code se afasta sozinha.
+// O mesmo pedido que o plugin do VS Code faz: a conversa aparece no app do Claude.
 function ligarRemoto(p) {
   p.remotoErro = '';
   p.pedidoRemoto = crypto.randomUUID();
@@ -297,21 +313,21 @@ const outraConta = (p) => !p.trabalhando && !p.pedidos.size && p.conta !== conta
 const pastaDaConversa = (f) => linhas(trecho(f, 0, Math.min(fs.statSync(f).size, 262144))).find((x) => x.cwd)?.cwd;
 // Devolve a conversa ligada; se estava fechada, abre sem mandar mensagem. Sem `id`, começa uma vazia na pasta.
 function garantir({ id, caminho, modo = 'auto', modelo = '' }) {
+  if (id && !vivos.has(id)) id = destino(id) || id;
   const p = vivos.get(id);
   if (p && !p.morto && !outraConta(p)) return p;
   if (p && !arquivoDe(id)) { encerrar(p); return abrir({ id, caminho: p.caminho, modo: p.modo, modelo: p.modelo }); } // ainda sem mensagem
   if (p) encerrar(p);
   if (!MODOS.includes(modo) || !MODELO.test(modelo)) throw new Error('modo inválido');
-  if (!id) return abrir({ id: crypto.randomUUID(), caminho, modo, modelo });
-  const f = arquivoDe(id), a = abertas().get(id);
+  if (!id) return [...vivos.values()].find((v) => !v.morto && !v.mandou && !outraConta(v) && !arquivoDe(v.id) && path.resolve(v.caminho) === path.resolve(caminho)) || abrir({ id: crypto.randomUUID(), caminho, modo, modelo });
+  const f = arquivoDe(id);
   if (!f) throw new Error('Não achei esta conversa no computador.');
-  if (a && !a.nossa && a.status !== 'idle') throw new Error('Esta conversa está trabalhando no VS Code do computador. Espere ela terminar.');
+  if (deFora(id)) throw new Error('Esta conversa está aberta no VS Code do computador. Para usar isto por aqui, mande uma mensagem nela: ela passa para o celular.');
   return abrir({ id, caminho: pastaDaConversa(f), modo, modelo, retomar: true });
 }
 function remoto({ ligar = true, ...a }) {
-  const antes = vivos.get(a.id);
-  escolher(a.id, { semRemoto: !ligar });
-  const p = garantir(a);
+  const antes = vivos.get(a.id), p = garantir(a);
+  escolher(p.id, { semRemoto: !ligar });
   if (ligar) { if (p === antes) ligarRemoto(p); } else { controle(p, { subtype: 'remote_control', enabled: false }); p.pedidoRemoto = null; p.remoto = ''; p.remotoErro = ''; }
   p.ver++;
   return { ok: true };
@@ -374,13 +390,25 @@ const agora = (p, texto) => { if (p.agora?.texto === texto) return false; p.agor
 // ---- Parou no limite de uso: a troca de conta faz continuar ----
 const CONTINUE = 'O limite de uso acabou e a conta foi trocada. Continue de onde parou.';
 const eLimite = (erro, t) => (!erro || erro === 'rate_limit') && /^You.ve hit your .{0,40}limit/i.test(String(t || '').trim());
-const seguiu = new Map(); // conversa -> a cópia que continuou no lugar dela
-function continuar({ id }) {
+// Conversa -> a cópia que continuou no lugar dela. Fica gravado: quem escreve na antiga cai na que continuou, em vez de abrir as duas.
+// Se a antiga andou depois disso (pelo VS Code), ela volta a valer.
+function destino(id, esc = escolhas()) {
+  let foi = '';
+  for (let i = 0, s; i < 10 && (s = esc[foi || id]?.seguiu); i++) {
+    let mexeu = 0; try { mexeu = fs.statSync(arquivoDe(foi || id)).mtimeMs; } catch { /* apagada */ }
+    if (mexeu > s.em + 60_000 || !(vivos.has(s.id) || arquivoDe(s.id))) break;
+    foi = s.id;
+  }
+  return foi;
+}
+async function continuar({ id }) {
   const p = vivos.get(id);
   if (p?.trabalhando) return { id };
-  return enviar({ id, texto: CONTINUE, modo: p?.modo || 'auto', modelo: p?.modelo || '', assumir: true });
+  const r = await enviar({ id, texto: CONTINUE, modo: p?.modo || 'auto', modelo: p?.modelo || '', assumir: true });
+  if (r.precisa) throw new Error('Esta conversa está com um trabalho rodando no VS Code do computador. Espere ele terminar.');
+  return r;
 }
-const tentar = (id) => { try { continuar({ id }); return true; } catch (e) { const p = vivos.get(id); if (p) { p.erro = e.message; p.ver++; } return false; } };
+const tentar = (id) => continuar({ id }).catch((e) => { const p = vivos.get(id); if (p) { p.erro = e.message; p.ver++; } });
 // O Claude prende a conversa à conta em que ela nasceu. Quando recusa, ele mesmo manda seguir numa cópia, e às vezes repetir a mensagem.
 function recusou(p) {
   const r = p.recusa; p.recusa = '';
@@ -388,18 +416,18 @@ function recusou(p) {
   const refez = (p.refez || 0) + 1;
   if (r === 'repetir') { p.refez = refez; mandar(p, p.mandou); return true; }
   const n = abrir({ id: crypto.randomUUID(), caminho: p.caminho, modo: p.modo, modelo: p.modelo, retomar: true, copiaDe: p.id });
-  n.refez = refez; seguiu.set(p.id, n.id); p.erro = '';
+  n.refez = refez; escolher(p.id, { seguiu: { id: n.id, em: Date.now() } }); p.erro = '';
   mandar(n, p.mandou); encerrar(p);
   return true;
 }
 // Conversas de qualquer projeto que terminaram no aviso de limite nos últimos dias, inclusive as do VS Code.
 function paradas() {
-  const out = [], desde = Date.now() - 3 * 86400_000, ab = abertas();
+  const out = [], desde = Date.now() - 3 * 86400_000, ab = abertas(), esc = escolhas();
   for (const d of fs.existsSync(PROJETOS) ? fs.readdirSync(PROJETOS) : []) {
     let nomes = []; try { nomes = fs.readdirSync(path.join(PROJETOS, d)); } catch { continue; }
     for (const n of nomes) {
       const id = n.slice(0, -6), f = path.join(PROJETOS, d, n);
-      if (!n.endsWith('.jsonl') || !UUID.test(id) || seguiu.has(id)) continue;
+      if (!n.endsWith('.jsonl') || !UUID.test(id) || destino(id, esc)) continue;
       try {
         const st = fs.statSync(f); if (st.mtimeMs < desde) continue;
         const l = linhas(trecho(f, Math.max(0, st.size - 131072), Math.min(st.size, 131072)));
@@ -455,25 +483,28 @@ function receber(p, m) {
   p.ver++;
 }
 
-function enviar({ id, caminho, texto, imagens = [], modo = 'auto', modelo = '', assumir = false, copia = false }) {
+// `assumir`: traz para cá a conversa que está parada no VS Code. `pararLa`: traz mesmo trabalhando, e o que rodava lá para.
+async function enviar({ id, caminho, texto, imagens = [], modo = 'auto', modelo = '', assumir = false, pararLa = false }) {
   if (!MODOS.includes(modo) || !MODELO.test(modelo)) throw new Error('modo inválido');
   const content = imagens.slice(0, 6).filter((i) => /^image\/(jpeg|png|webp|gif)$/.test(i?.tipo) && typeof i.dados === 'string').map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.tipo, data: i.dados } }));
   if (String(texto || '').trim()) content.push({ type: 'text', text: String(texto) });
   if (!content.length) throw new Error('Escreva a mensagem.');
-  let p = id && !copia ? vivos.get(id) : null, vazia = false; // vazia: aberta pelos ajustes, ainda sem mensagem
+  if (id && !vivos.has(id)) id = destino(id) || id;
+  const fora = id && deFora(id);
+  if (fora) {
+    if (!pararLa && (fora.status !== 'idle' || await comandoRodando(fora.pid))) return { precisa: 'parar' };
+    if (!pararLa && !assumir) return { precisa: 'assumir' };
+    await fecharDeFora(id, fora.pid);
+  }
+  let p = id ? vivos.get(id) : null, vazia = false; // vazia: aberta pelos ajustes, ainda sem mensagem
   if (p && (p.morto || outraConta(p))) { vazia = !arquivoDe(id); encerrar(p); p = null; }
   if (!p) {
     const existe = id && arquivoDe(id);
     if (id && !existe && !vazia) throw new Error('Não achei esta conversa no computador.');
-    if (existe && !copia) {
-      const a = abertas().get(id);
-      if (a && !a.nossa && a.status !== 'idle') return { precisa: 'copia' };
-      if (a && !a.nossa && !assumir) return { precisa: 'assumir' };
-    }
-    const novo = !id || copia ? crypto.randomUUID() : id;
+    const novo = id || crypto.randomUUID();
     const cwd = (existe && pastaDaConversa(existe)) || caminho;
     if (!fs.statSync(cwd).isDirectory()) throw new Error('A pasta não existe.');
-    p = abrir({ id: novo, caminho: cwd, modo, modelo, retomar: Boolean(existe), copiaDe: copia ? id : null });
+    p = abrir({ id: novo, caminho: cwd, modo, modelo, retomar: Boolean(existe) });
   }
   if (p.modelo !== modelo) { controle(p, { subtype: 'set_model', model: modelo || 'default' }); p.modelo = modelo; }
   if (p.modo !== modo) { controle(p, { subtype: 'set_permission_mode', mode: modo }); p.modo = modo; }
@@ -482,6 +513,7 @@ function enviar({ id, caminho, texto, imagens = [], modo = 'auto', modelo = '', 
   return { id: p.id };
 }
 function mandar(p, content) {
+  if (!p.mandou && !p.pedidoRemoto && !escolhas()[p.id]?.semRemoto) ligarRemoto(p);
   p.mandou = content;
   escrever(p, { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null });
   Object.assign(p, { trabalhando: true, limite: false, recusa: '', erro: '', ultimo: Date.now(), ver: p.ver + 1 });
@@ -509,7 +541,7 @@ const verContas = () => ({ atual: contas.atual(), vscode: contas.doVscode(), con
 function trocarConta({ email }) {
   contas.escolher(String(email || ''));
   let continuando = 0;
-  for (const p of [...vivos.values()]) if (outraConta(p)) { if (p.limite) continuando += tentar(p.id); else encerrar(p); } // as outras reabrem na conta nova na próxima mensagem
+  for (const p of [...vivos.values()]) if (outraConta(p)) { if (p.limite) { continuando++; tentar(p.id); } else encerrar(p); } // as outras reabrem na conta nova na próxima mensagem
   return { ...verContas(), continuando };
 }
 // Abre o Claude sem mandar mensagem, para renovar o login e ver se a conta responde. Não gasta uso.
@@ -542,6 +574,17 @@ async function conferirConta() {
 setInterval(contas.sincronizarTudo, 60_000).unref();
 function encerrar(p) { p.saindo = true; vivos.delete(p.id); p.proc.stdin.end(); setTimeout(() => { if (p.proc.exitCode === null) p.proc.kill(); }, 8000).unref(); }
 function pararTudo() { for (const p of [...vivos.values()]) { controle(p, { subtype: 'interrupt' }); encerrar(p); } }
-setInterval(() => { for (const p of [...vivos.values()]) if (!p.trabalhando && !p.pedidos.size && Date.now() - p.ultimo > (p.remoto ? OCIOSO_REMOTO : OCIOSO)) encerrar(p); }, 60_000).unref();
+// Fecha quem ficou parado, e quem foi reaberto depois no VS Code (vale o último lugar). Nunca com trabalho ou comando rodando.
+const prazo = (p) => (!p.mandou && !arquivoDe(p.id) ? OCIOSO_VAZIA : p.remoto ? OCIOSO_REMOTO : OCIOSO);
+async function faxina() {
+  const parado = (p) => vivos.get(p.id) === p && !p.trabalhando && !p.pedidos.size && !p.respostas.size;
+  const sobra = (p) => parado(p) && (Date.now() - p.ultimo > prazo(p) || deFora(p.id)?.desde > p.desde);
+  const cand = [...vivos.values()].filter(sobra);
+  if (!cand.length) return;
+  let lista; try { lista = await processos(); } catch { return; }
+  for (const p of cand) if (sobra(p) && !temComando(p.proc.pid, lista)) encerrar(p);
+}
+let limpando = false;
+setInterval(() => { if (limpando) return; limpando = true; faxina().finally(() => { limpando = false; }); }, 20_000).unref();
 
-module.exports = { listar, ler, versao, enviar, remoto, ajustes, ajustar, pedaco, trechoArquivo, responder, parar, pararTudo, abertas, mensagens, pastaDe, vivos, verContas, trocarConta, conferirConta, continuar, paradas, eLimite };
+module.exports = { listar, ler, versao, enviar, remoto, ajustes, ajustar, pedaco, trechoArquivo, responder, parar, pararTudo, abertas, mensagens, pastaDe, vivos, verContas, trocarConta, conferirConta, continuar, paradas, eLimite, destino, escolher, temComando, faxina };

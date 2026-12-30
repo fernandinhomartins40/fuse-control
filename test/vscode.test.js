@@ -162,3 +162,33 @@ test('conversa gravada no computador aparece na lista e abre', () => {
     assert.deepStrictEqual(JSON.parse(saida), [['oi'], ['oi']]);
   } finally { fs.rmSync(casa, { recursive: true, force: true }); }
 });
+
+test('entrega que se perdeu no caminho vai de novo, e a já respondida não', async (t) => {
+  process.env.REMOTE_TOKEN = 'r'.repeat(48);
+  const app = express(), rota = require('../src/routes/vscode');
+  rota(app, { views, db: null, requireLogin: (q, s, n) => n(), audit() {} });
+  const server = app.listen(0), base = `http://127.0.0.1:${server.address().port}`, headers = { Authorization: `Bearer ${'r'.repeat(48)}` };
+  t.after(() => { server.close(); server.closeAllConnections(); delete process.env.REMOTE_TOKEN; });
+  const buscar = (lote) => fetch(`${base}/api/pc/pedidos?espera=1&lote=${lote}`, { headers }).then((r) => r.json());
+  const antes = rota.state.lote, feito = rota.pedir('projetos', {}), a = await buscar(antes), b = await buscar(a.lote - 1);
+  assert.strictEqual(a.pedidos.length, 1);
+  assert.deepStrictEqual(b.pedidos, a.pedidos, 'a primeira entrega se perdeu');
+  await fetch(`${base}/api/pc/resposta`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: b.pedidos[0].id, ok: true, dados: 1 }) });
+  assert.deepStrictEqual(await feito, { ok: true, dados: 1 });
+  assert.deepStrictEqual((await buscar(b.lote - 1)).pedidos, []);
+});
+
+test('a mesma mensagem mandada duas vezes vira uma só, em qualquer IA', async () => {
+  const { atender } = require('../desktop/pc/agente'), codex = require('../desktop/pc/codex');
+  const antes = codex.enviar; let vezes = 0;
+  codex.enviar = async ({ texto }) => { await new Promise((r) => setTimeout(r, 20)); if (texto === 'falha' && !vezes++) throw new Error('caiu'); return { id: `n${++vezes}` }; };
+  try {
+    const manda = (args) => atender({ id: 1, metodo: 'enviar', args: { ia: 'codex', projeto: __dirname, ...args } }).then((r) => r.dados?.id || r.erro);
+    assert.deepStrictEqual(await Promise.all([manda({ texto: 'oi', chave: 'k1' }), manda({ texto: 'oi', chave: 'k1' })]), ['n1', 'n1']);
+    assert.strictEqual(await manda({ texto: 'oi', chave: 'k1' }), 'n1');
+    assert.strictEqual(await manda({ texto: 'oi', chave: 'k2' }), 'n2');
+    vezes = 0;
+    assert.strictEqual(await manda({ texto: 'falha', chave: 'k3' }), 'caiu');
+    assert.strictEqual(await manda({ texto: 'falha', chave: 'k3' }), 'n3', 'o que falhou pode ser tentado de novo');
+  } finally { codex.enviar = antes; }
+});

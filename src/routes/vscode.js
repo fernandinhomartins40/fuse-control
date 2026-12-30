@@ -5,16 +5,17 @@ const crypto = require('crypto');
 const express = require('express');
 
 // Método -> prazo em ms. Só estes chegam ao PC.
-const METODOS = { projetos: 30e3, pastas: 20e3, criarPasta: 20e3, repos: 60e3, clonar: 20e3, abrirVscode: 20e3, arquivos: 20e3, lerArquivo: 30e3, salvarArquivo: 20e3, buscar: 40e3, disco: 40e3, pedacoDisco: 60e3, gitEstado: 40e3, gitDiff: 40e3, gitCommit: 60e3, gitEnviar: 40e3, gitReceber: 20e3, terminal: 20e3, lerTarefa: 40e3, tarefas: 20e3, pararTarefa: 20e3, conversas: 60e3, conversa: 60e3, enviar: 60e3, responder: 20e3, remoto: 20e3, pedaco: 60e3, ajustes: 60e3, ajustar: 60e3, contas: 20e3, trocarConta: 20e3, conferirConta: 100e3, entrarConta: 60e3, continuar: 60e3, paradas: 40e3, remotoGeral: 80e3, parar: 40e3, pararTudo: 20e3 };
+const METODOS = { projetos: 30e3, pastas: 40e3, criarPasta: 40e3, repos: 60e3, clonar: 40e3, abrirVscode: 40e3, arquivos: 40e3, lerArquivo: 30e3, salvarArquivo: 40e3, buscar: 40e3, disco: 40e3, pedacoDisco: 60e3, gitEstado: 40e3, gitDiff: 40e3, gitCommit: 60e3, gitEnviar: 40e3, gitReceber: 40e3, terminal: 40e3, lerTarefa: 40e3, tarefas: 40e3, pararTarefa: 40e3, conversas: 60e3, conversa: 60e3, enviar: 60e3, responder: 40e3, remoto: 40e3, pedaco: 60e3, ajustes: 60e3, ajustar: 60e3, contas: 40e3, trocarConta: 40e3, conferirConta: 100e3, entrarConta: 60e3, continuar: 60e3, paradas: 40e3, remotoGeral: 80e3, parar: 40e3, pararTudo: 40e3 };
 const REGISTRAR = new Set(['criarPasta', 'clonar', 'abrirVscode', 'salvarArquivo', 'gitCommit', 'gitEnviar', 'gitReceber', 'terminal', 'enviar', 'remoto', 'ajustar', 'trocarConta', 'entrarConta', 'continuar', 'remotoGeral', 'parar', 'pararTudo']);
-const state = { at: 0, fila: [], espera: null, pendentes: new Map() };
+const state = { at: 0, fila: [], espera: null, pendentes: new Map(), lote: 0, entregue: [] };
 
 function agentOk(req) {
   const key = process.env.REMOTE_TOKEN || '';
   const got = String(req.get('authorization') || '').replace(/^Bearer /, '');
   return key.length >= 32 && got.length === key.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(key));
 }
-const online = () => Boolean(state.espera) || Date.now() - state.at < 25_000;
+// Uma ligação que trava leva até 16 s para o PC perceber e refazer: só é "desligado" depois de duas seguidas.
+const online = () => Boolean(state.espera) || Date.now() - state.at < 45_000;
 
 function pedir(metodo, args) {
   return new Promise((res) => {
@@ -36,11 +37,19 @@ module.exports = (app, ctx) => {
   const agente = (req, res, next) => (agentOk(req) ? next() : res.status(401).json({ error: 'chave inválida' }));
   app.get('/api/pc/pedidos', agente, (req, res) => {
     state.at = Date.now();
+    state.espera?.(true); // só um programa esperando por vez; a ligação antiga sai sem levar pedido
+    // O PC diz qual foi a última entrega que recebeu; a que se perdeu no caminho vai de novo.
+    if (req.query.lote !== undefined && Number(req.query.lote) !== state.lote) state.fila.unshift(...state.entregue.filter((p) => state.pendentes.has(p.id)));
+    state.entregue = [];
     let timer;
-    const reply = () => { clearTimeout(timer); if (state.espera === reply) state.espera = null; state.at = Date.now(); res.json({ pedidos: state.fila.splice(0) }); };
+    const reply = (vazia) => {
+      clearTimeout(timer); if (state.espera === reply) state.espera = null; state.at = Date.now();
+      if (vazia === true) return res.json({ pedidos: [], lote: state.lote });
+      state.entregue = state.fila.splice(0); state.lote++;
+      res.json({ pedidos: state.entregue, lote: state.lote });
+    };
     if (state.fila.length) return reply();
-    state.espera?.(); // só um programa esperando por vez
-    timer = setTimeout(reply, 20_000);
+    timer = setTimeout(() => reply(), Math.min(Math.max(Number(req.query.espera) || 20, 1), 20) * 1000);
     state.espera = reply;
     res.on('close', () => { clearTimeout(timer); if (state.espera === reply) state.espera = null; });
   });

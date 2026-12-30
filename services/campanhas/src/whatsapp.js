@@ -142,7 +142,8 @@ class WhatsAppClient {
   }
 
   message(m) {
-    if (m.id) {
+    // Resposta de um pedido nosso. Evento ("ev") também pode ter id: é o da mensagem do WhatsApp.
+    if (m.id && !m.ev) {
       const p = this.pending.get(m.id);
       this.pending.delete(m.id);
       return 'err' in m ? p?.reject(new Error(m.err)) : p?.resolve(m.ok);

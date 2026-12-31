@@ -47,6 +47,7 @@ const METODOS = {
   responder: (a) => IA(a.ia).responder(a),
   pedaco: (a) => anexos.pedaco(a, () => IA(a.ia || 'claude').ler(a.id, 1000)),
   receberArquivo: anexos.receber,
+  ditar: codex.ditar, podeDitar: codex.podeDitar,
   acaoInteira: async ({ ia, ...a }) => { const { cru, ...r } = await IA(ia).acaoInteira(a); return r; },
   remoto: (a) => claude.remoto(a),
   ajustes: (a) => claude.ajustes({ ...a, caminho: a.id ? '' : pc.pasta(a.projeto) }),

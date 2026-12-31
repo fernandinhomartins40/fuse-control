@@ -1,9 +1,9 @@
-// Ditado. Com a chave do ditado (tela Chaves), grava a fala inteira e só para quando a pessoa toca: pausa não corta nada.
-// Sem a chave, usa o reconhecimento do navegador, que para a cada pausa e pode perder palavras.
+// Ditado. Com o computador ligado (Codex) ou a chave do ditado (tela Chaves), grava a fala inteira e só para quando a pessoa toca: pausa não corta nada.
+// Sem nenhum dos dois, usa o reconhecimento do navegador, que para a cada pausa e pode perder palavras.
 // window.fuseMicrofone(botao, campo, mudou) liga o botão e devolve calar(), para chamar ao sair da tela (descarta).
 // calar.terminar() espera o texto entrar no campo, para chamar antes de enviar; devolve false se não deu para transcrever.
 (() => {
-  const LIMITE = 15 * 60; // segundos: microfone esquecido ligado para e transcreve
+  const LIMITE = 10 * 60; // segundos: microfone esquecido ligado para e transcreve
   let servico = null;
   const temServico = () => (servico ||= fetch('/voz').then((r) => r.json()).then((r) => r.ligada === true).catch(() => false).then((v) => { if (!v) servico = null; return v; }));
   const BLOQUEADO = 'O microfone está bloqueado para este site. Libere nas permissões do site, no navegador, e toque de novo.';

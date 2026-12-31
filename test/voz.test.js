@@ -16,7 +16,18 @@ test('ditado: só com login, manda o áudio inteiro, tira trecho sem fala e troc
   const manda = (tipo = 'audio/webm;codecs=opus', body = audio) => real(url, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': tipo }, body });
 
   assert.deepStrictEqual(await (await real(url)).json(), { ligada: false });
-  assert.match((await (await manda()).json()).erro, /Falta a chave/);
+  assert.match((await (await manda()).json()).erro, /computador está desligado/);
+  // Sem chave e com o computador ligado, quem transcreve é o Codex dele.
+  const vs = require('../src/routes/vscode'), app2 = express(), foram = [];
+  process.env.REMOTE_TOKEN = 'r'.repeat(48);
+  vs(app2, { views: require('../src/views'), db: null, requireLogin: (q, s, n) => n(), audit() {} });
+  const srv2 = app2.listen(0), pc = `http://127.0.0.1:${srv2.address().port}/api/pc`, chave = { Authorization: `Bearer ${'r'.repeat(48)}`, 'Content-Type': 'application/json' };
+  let vivo = true; t.after(() => { vivo = false; srv2.close(); srv2.closeAllConnections(); delete process.env.REMOTE_TOKEN; vs.state.at = 0; });
+  (async () => { while (vivo) for (const p of (await (await real(`${pc}/pedidos`, { headers: chave })).json()).pedidos) { foram.push(p); await real(`${pc}/resposta`, { method: 'POST', headers: chave, body: JSON.stringify({ id: p.id, ok: true, dados: p.metodo === 'podeDitar' ? { pode: true } : { texto: 'do Codex' } }) }); } })().catch(() => {});
+  await new Promise((r) => setTimeout(r, 100));
+  assert.deepStrictEqual(await (await real(url)).json(), { ligada: true });
+  assert.deepStrictEqual(await (await manda()).json(), { ok: true, texto: 'do Codex' });
+  assert.deepStrictEqual([foram.at(-1).metodo, foram.at(-1).args.tipo, Buffer.from(foram.at(-1).args.dados, 'base64').length], ['ditar', 'audio/webm', 300_000]);
   process.env.GROQ_API_KEY = 'gsk_teste';
   assert.deepStrictEqual(await (await real(url)).json(), { ligada: true });
 
@@ -26,7 +37,7 @@ test('ditado: só com login, manda o áudio inteiro, tira trecho sem fala e troc
   assert.deepStrictEqual([pedidos[1].f.get('file').size, pedidos[1].f.get('file').name, pedidos[1].f.get('language')], [300_000, 'fala.webm', 'pt']);
 
   respostas = [[401, {}]];
-  assert.match((await (await manda('audio/mp4')).json()).erro, /Cole uma nova/);
+  assert.deepStrictEqual(await (await manda('audio/mp4')).json(), { ok: true, texto: 'do Codex' }, 'chave vencida não deixa sem microfone');
   assert.strictEqual((await manda('text/html')).status, 400);
   assert.strictEqual((await manda('audio/webm', Buffer.alloc(0))).status, 400);
   logado = false;

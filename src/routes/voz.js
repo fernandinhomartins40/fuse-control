@@ -1,5 +1,7 @@
-// Ditado: o celular grava a fala inteira e manda para cá; a Groq (Whisper) devolve o texto. O áudio não é guardado no painel.
+// Ditado: o celular grava a fala inteira e manda para cá. Com a chave da Groq, o Whisper devolve o texto; sem ela (ou se ela falhar),
+// quem escreve é o Codex do computador, com a conta do dono. O áudio não é guardado.
 const express = require('express');
+const computador = require('./vscode');
 
 const URL_GROQ = 'https://api.groq.com/openai/v1/audio/transcriptions';
 const MODELOS = ['whisper-large-v3', 'whisper-large-v3-turbo']; // o segundo só entra se o primeiro bater no limite ou falhar
@@ -29,12 +31,22 @@ async function transcrever(audio, tipo) {
   return { ok: false, erro };
 }
 
+// Pergunta ao computador no máximo a cada 5 minutos; "não" vale por 30 s, para o ditado aparecer assim que ele ligar.
+let sabe = { pode: false, ate: 0 };
+async function peloComputador() {
+  if (!computador.online()) return false;
+  if (Date.now() > sabe.ate) { const r = await computador.pedir('podeDitar', {}); const pode = Boolean(r.ok && r.dados?.pode); sabe = { pode, ate: Date.now() + (pode ? 300_000 : 30_000) }; }
+  return sabe.pode;
+}
+
 module.exports = (app, { requireLogin }) => {
-  app.get('/voz', requireLogin, (req, res) => res.set('Cache-Control', 'no-store').json({ ligada: Boolean(process.env.GROQ_API_KEY) }));
+  app.get('/voz', requireLogin, async (req, res) => res.set('Cache-Control', 'no-store').json({ ligada: Boolean(process.env.GROQ_API_KEY) || await peloComputador() }));
   app.post('/voz', requireLogin, express.raw({ type: Object.keys(TIPOS), limit: '20mb' }), async (req, res) => {
     const tipo = String(req.get('content-type') || '').split(';')[0].trim().toLowerCase();
     if (!Object.hasOwn(TIPOS, tipo) || !Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ ok: false, erro: 'Gravação inválida.' });
-    if (!process.env.GROQ_API_KEY) return res.json({ ok: false, erro: 'Falta a chave do ditado na tela Chaves.' });
-    res.json(await transcrever(req.body, tipo));
+    const r = process.env.GROQ_API_KEY ? await transcrever(req.body, tipo) : { ok: false, erro: 'O computador está desligado ou sem internet, e é ele que transcreve.' };
+    if (r.ok || !await peloComputador()) return res.json(r);
+    const c = await computador.pedir('ditar', { tipo, dados: req.body.toString('base64') });
+    res.json(c.ok ? { ok: true, texto: String(c.dados?.texto || '') } : { ok: false, erro: c.erro });
   });
 };

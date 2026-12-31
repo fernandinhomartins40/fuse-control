@@ -54,7 +54,7 @@ module.exports = (app, ctx) => {
     },
     GROQ_API_KEY: {
       name: 'Ditado', of: 'do ditado',
-      why: 'Faz o microfone do Programar e das Mensagens ouvir a fala inteira, com pausas, e escrever com mais precisão.',
+      why: 'Opcional. O microfone já usa o Codex do seu computador; com esta chave ele fica mais rápido e funciona com o computador desligado.',
       steps: [
         `Abra ${ext('https://console.groq.com/keys', 'a página de chaves da Groq')} e entre com a sua conta Google. O plano grátis serve para começar.`,
         'Clique em <b>Create API Key</b> e, no nome, escreva <b>Fuse Control</b>.',

@@ -29,7 +29,7 @@ sql.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_posts_due ON posts(user_id, status, send_at);
 `);
-// Redes sociais: target "ig:<id>" / "fb:<id>"; format "story" só no Instagram (vazio = post normal/reels).
+// Redes sociais: target "ig:<id>" / "fb:<id>"; format "story", "teste" e "teste_manual" (Reels de teste) só no Instagram (vazio = post normal/reels).
 // link: endereço do post publicado na rede.
 // poll: enquete (JSON, ver poll.js) que sai logo depois do texto e das mídias. Só WhatsApp.
 // extras: opções nativas (JSON, ver nativo.js). wa_ids: mensagens enviadas [{ kind, id }] (editar, apagar, reagir, fixar).
@@ -68,7 +68,7 @@ function findGroup(groups, ref) {
 /*
  Valida e cria um lote. Nada é gravado se houver erro.
  data: { lote?, padrao?: { grupo?, para?, rede?, conta?, formato?, midia_primeiro? },
-        envios: [{ quando, grupo? | para? | rede?/redes? (instagram, facebook) + conta?, formato? ("story"), texto?, midias?: [], midia_primeiro? }] }
+        envios: [{ quando, grupo? | para? | rede?/redes? (instagram, facebook) + conta?, formato? ("story", "teste", "teste_manual"), texto?, midias?: [], midia_primeiro? }] }
  uploaded: Map nome -> item da biblioteca (arquivos enviados junto com o JSON)
  groups: lista de grupos do WhatsApp conectado, ou null se desconectado (aí o grupo é procurado pelo nome na hora do envio)
 */
@@ -135,7 +135,10 @@ async function importBatch(userId, data, { uploaded = new Map(), groups = null, 
         targets.push({ target: t, targetName: e.nome || null });
       } else { errors.push(`${n}: informe "rede", "grupo" ou "para" (ou um padrão em "padrao")`); continue; }
     }
-    const format = String(e.formato ?? def.formato ?? '').toLowerCase() === 'story' ? 'story' : null;
+    const pedido = String(e.formato ?? def.formato ?? '').trim().toLowerCase();
+    const format = ['story', 'teste', 'teste_manual'].includes(pedido) ? pedido : null;
+    // Escrito errado, um teste sairia como Reels normal para todos os seguidores.
+    if (!format && /test|trial/.test(pedido)) { errors.push(`${n}: formato "${pedido}" não existe; use "teste" ou "teste_manual"`); continue; }
 
     const ids = [];
     let bad = false;

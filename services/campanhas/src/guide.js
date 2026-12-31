@@ -50,7 +50,7 @@ Exemplo de dia completo no grupo:
 Instagram e Facebook (contas conectadas em Ajustes > Instagram e Facebook):
 - rede: "instagram" ou "facebook" no lugar de grupo/para. "redes": ["instagram", "facebook"] cria um post em cada.
 - conta: "@usuario" do Instagram ou o nome da Página, só se houver mais de uma conectada.
-- formato: "story" para story do Instagram (uma mídia só). Sem formato: 1 foto = post, 1 vídeo = Reels, 2 a 10 mídias = carrossel.
+- formato: "story" para story do Instagram (uma mídia só). "teste" para Reels de teste (um vídeo; só aparece a quem não segue a conta e vai aos seguidores sozinho se for bem) ou "teste_manual" (só vai pelo app do Instagram). A conta precisa ser profissional, pública e aceita pela Meta para testes. Sem formato: 1 foto = post, 1 vídeo = Reels, 2 a 10 mídias = carrossel.
 - texto vira a legenda (Instagram: até 2200 caracteres; aceita {periodo}).
 - Instagram: precisa de mídia; fotos só JPG, vídeos MP4/MOV. Facebook: texto sozinho, 1 a 10 fotos ou 1 vídeo (sem fotos junto).
 - Exemplo: { "quando": "2026-12-09 18:00", "redes": ["instagram", "facebook"], "texto": "Questão do dia!", "midias": ["questao-09.mp4"] }

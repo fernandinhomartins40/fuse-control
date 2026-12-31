@@ -50,7 +50,7 @@ Fluxo típico para conteúdo do dia (ex.: questões às 8h e respostas às 20h):
 Contatos: extrair_contatos (grupos/conversas/agenda, com etiquetas e campanha), listar_contatos com filtro (etiquetas, campanha, situação),
 etiquetar_contatos por filtro (ex.: todos da campanha 3 -> "campanha-natal"), listar_etiquetas, renomear_etiqueta. Use etiquetas para organizar origem e campanhas.
 Para redes sociais: listar_redes -> subir mídias -> agendar_lote com "rede": "instagram" e/ou "facebook" (ou "redes": [...]),
-"formato": "story" para story do Instagram; vídeo vira Reels. Instagram só aceita foto JPG e vídeo MP4/MOV e precisa de mídia.
+"formato": "story" para story do Instagram; vídeo vira Reels; "teste" = Reels de teste (só para quem não segue a conta). Instagram só aceita foto JPG e vídeo MP4/MOV e precisa de mídia.
 Campanhas por canal (além do WhatsApp): e-mail pelo Velomail (adicionar_emails -> criar_campanha_canal canal=email), Instagram Direct e Messenger
 (sincronizar_conversas -> criar_campanha_canal; a Meta só entrega a quem falou com a conta nas últimas 24h). E-mail de publicidade só para quem aceitou receber.
 Métricas: melhores_conteudos (o que engaja por formato, dia e hora) e metricas_posts/metricas_conta antes de sugerir conteúdo;
@@ -91,7 +91,7 @@ const ENQUETE = obj({
 const ENVIO = obj({
   quando: str('"AAAA-MM-DD HH:MM" (Brasília)'), grupo: str('Nome ou id do grupo'), para: str('Telefone com DDD'),
   rede: str('"instagram", "facebook" ou "status" (Status do WhatsApp) em vez de grupo/pessoa'), redes: arr(str(), 'Várias redes de uma vez: ["instagram","facebook"]'),
-  conta: str('@usuario do Instagram ou nome da Página, se houver mais de uma conectada'), formato: str('"story" (só Instagram); vazio = post/Reels'),
+  conta: str('@usuario do Instagram ou nome da Página, se houver mais de uma conectada'), formato: str('Só Instagram: "story"; "teste" = Reels de teste, mostrado só a quem não segue e que vai aos seguidores sozinho se for bem; "teste_manual" = teste que só vai aos seguidores pelo app do Instagram. Vazio = post/Reels'),
   texto: str('Aceita {periodo} e, para pessoas, {nome}'), midias: MIDIAS, midia_primeiro: bool(),
   enquete: { ...ENQUETE, description: 'Enquete ou quiz nativo do WhatsApp, enviado logo depois do texto e das mídias (só WhatsApp). Pode ir sozinho, sem texto.' },
   canal: str('Canal do WhatsApp (nome ou id de listar_canais) no lugar de grupo/para'),

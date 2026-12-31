@@ -1220,7 +1220,7 @@ function postActions(p) {
 function socialCard(p, net) {
   const time = p.send_at.slice(11);
   const first = p.media[0];
-  const kind = p.format === 'story' ? 'Story' : first?.kind === 'video' ? (net === 'Instagram' ? 'Reels' : 'Vídeo') : p.media.length > 1 ? (net === 'Instagram' ? 'Carrossel' : `${p.media.length} fotos`) : first ? 'Foto' : 'Texto';
+  const kind = p.format === 'story' ? 'Story' : /^teste/.test(p.format || '') ? 'Reels de teste' : first?.kind === 'video' ? (net === 'Instagram' ? 'Reels' : 'Vídeo') : p.media.length > 1 ? (net === 'Instagram' ? 'Carrossel' : `${p.media.length} fotos`) : first ? 'Foto' : 'Texto';
   const shot = first ? (first.kind === 'video' ? `<video src="${esc(first.url)}#t=0.5" preload="metadata" muted playsinline></video><span class="play" aria-hidden="true"><i class="fa-solid fa-play"></i></span>` : `<img src="${esc(first.url)}" alt="${esc(first.name)}" loading="lazy">`) : '';
   return `<article class="post-card social ${net === 'Instagram' ? 'ig' : 'fb'} ${p.status}">
     <header>

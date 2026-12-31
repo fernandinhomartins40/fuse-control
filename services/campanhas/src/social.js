@@ -223,6 +223,8 @@ function findAccount(userId, network, ref) {
 }
 
 // Regras de cada rede. Devolve o motivo de não poder ou null.
+// Reels de teste: a Meta mostra só a quem não segue a conta. "teste" vai aos seguidores sozinho se for bem; "teste_manual", só pelo app do Instagram.
+const TRIAL = { teste: 'SS_PERFORMANCE', teste_manual: 'MANUAL' };
 function check(network, files, format, text) {
   if (files.some((m) => m.kind !== 'image' && m.kind !== 'video')) return 'só fotos e vídeos podem ir para as redes';
   const imgs = files.filter((m) => m.kind === 'image');
@@ -233,9 +235,11 @@ function check(network, files, format, text) {
     if (vids.some((m) => !['video/mp4', 'video/quicktime'].includes(m.mime))) return 'o Instagram só aceita vídeos MP4 ou MOV';
     if (files.length > 10) return 'no máximo 10 mídias por post do Instagram (carrossel)';
     if (format === 'story' && files.length > 1) return 'um story leva uma mídia só';
+    if (TRIAL[format] && (files.length !== 1 || !vids.length)) return 'o Reels de teste leva um vídeo só, sem fotos';
     if (String(text).length > 2200) return 'a legenda do Instagram tem no máximo 2200 caracteres';
   } else {
     if (format === 'story') return 'story só no Instagram';
+    if (TRIAL[format]) return 'Reels de teste só no Instagram';
     if (vids.length && files.length > 1) return 'no Facebook, vídeo vai sozinho (sem fotos junto)';
     if (files.length > 10) return 'no máximo 10 fotos por post do Facebook';
     if (!files.length && !String(text).trim()) return 'post sem texto e sem mídia';
@@ -284,7 +288,7 @@ async function publishInstagram(userId, acc, files, caption, format) {
     container = await graph(`/${ig}/media`, { method: 'POST', token: tok, params: { media_type: 'STORIES', ...urlOf(files[0]) } });
   } else if (files.length === 1) {
     const m = files[0];
-    container = await graph(`/${ig}/media`, { method: 'POST', token: tok, params: { caption, ...(m.kind === 'video' ? { media_type: 'REELS', share_to_feed: 'true' } : {}), ...urlOf(m) } });
+    container = await graph(`/${ig}/media`, { method: 'POST', token: tok, params: { caption, ...(m.kind === 'video' ? { media_type: 'REELS', ...(TRIAL[format] ? { trial_params: JSON.stringify({ graduation_strategy: TRIAL[format] }) } : { share_to_feed: 'true' }) } : {}), ...urlOf(m) } });
   } else {
     const children = [];
     for (const m of files) {

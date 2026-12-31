@@ -4,6 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const anexos = require('./anexos');
+const perguntas = require('./perguntas');
 
 const EXE = process.env.FUSE_AGY || path.join(process.env.LOCALAPPDATA || os.homedir(), 'agy', 'bin', 'agy.exe');
 const GRAVADAS = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'conversations');
@@ -45,12 +46,14 @@ function servidor() {
   };
   proc.on('error', caiu); proc.on('close', caiu);
   srv = s;
-  s.pronto = s.pedir('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'fuse-control', title: 'Fuse Control', version: '1.0.0' } }).then(() => s);
+  s.pronto = s.pedir('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } }, clientInfo: { name: 'fuse-control', title: 'Fuse Control', version: '1.0.0' } }).then(() => s);
   s.pronto.catch(() => proc.kill());
   return s.pronto;
 }
 
 const NOME = { edit: ['Editou', 'Editando'], delete: ['Apagou', 'Apagando'], move: ['Moveu', 'Movendo'], execute: ['Comando', 'Rodando comando'], read: ['Leu', 'Lendo'], search: ['Procurou', 'Procurando'], fetch: ['Pesquisou na internet', 'Pesquisando na internet'], think: ['Pensou', 'Pensando'] };
+// O caminho pode vir como endereço: file:///C:/pasta%20x/a.png ou /C:/pasta/a.png.
+const noDisco = (p) => { let f = String(p).replace(/^file:\/\//i, ''); try { f = decodeURIComponent(f); } catch { /* tem % no nome */ } return path.normalize(f.replace(/^\/(?=[a-z]:)/i, '')); };
 const TIPO = { edit: 'editar', delete: 'editar', move: 'editar', execute: 'comando', read: 'ler', search: 'procurar', fetch: 'internet', think: 'pensar' };
 function acao(antes, u, max = 3000) {
   const x = { ...antes?.cru, ...Object.fromEntries(Object.entries(u).filter(([, v]) => v != null)) };
@@ -61,6 +64,7 @@ function acao(antes, u, max = 3000) {
   const mudou = partes.filter((c) => c.type === 'diff').map((c) => [c.path, c.oldText && `- ${c.oldText.split('\n').join('\n- ')}`, `+ ${String(c.newText || '').split('\n').join('\n+ ')}`].filter(Boolean).join('\n')).join('\n\n');
   const d = partes.filter((c) => c.type === 'diff'), conta = (t) => (t ? String(t).split('\n').length : 0);
   const imagens = partes.filter((c) => c.type === 'content' && c.content?.type === 'image').map((c) => anexos.imagem(c.content.mimeType, c.content.data)).filter(Boolean);
+  if (!imagens.length && x.kind === 'read' && /\.(png|jpe?g|gif|webp)$/i.test(arq || '') ) { const f = noDisco(arq); if (path.isAbsolute(f)) imagens.push(anexos.publico(f)); } // ele só informa o caminho
   return { id: x.toolCallId, de: 'acao', tipo: TIPO[x.kind] || 'outro', ...(d.length && { mais: d.reduce((n, c) => n + conta(c.newText), 0), menos: d.reduce((n, c) => n + conta(c.oldText), 0) }), ...(imagens.length && { imagens }), nome, fazendo: `${fazendo}${texto ? `: ${texto}` : ''}`, texto, detalhe: cortar(mudou || r.CommandLine || JSON.stringify(r, null, 1), max), saida: cortar(partes.filter((c) => c.type === 'content').map((c) => c.content?.text || '').join('\n'), max), pronta: ['completed', 'failed'].includes(x.status), erro: x.status === 'failed', em: antes?.em ?? 0, cru: x };
 }
 
@@ -69,6 +73,12 @@ function receber(s, m) {
   if (m.id != null && !m.method) { const e = s.espera.get(m.id); s.espera.delete(m.id); return m.error ? e?.falha(new Error(m.error.message || 'erro')) : e?.ok(m.result); }
   const q = m.params || {};
   if (m.id != null) {
+    if (m.method === 'elicitation/create' && m.params.requestedSchema?.properties && conversas.has(q.sessionId)) { // pergunta com opções
+      const c = vivo(q.sessionId);
+      c.pedidos.set(String(m.id), { rpc: m.id, schema: q.requestedSchema, publico: { id: String(m.id), sempre: false, perguntas: perguntas.deFormulario(q.requestedSchema) } });
+      c.ver++;
+      return;
+    }
     if (m.method !== 'session/request_permission' || !conversas.has(q.sessionId)) return s.escrever({ id: m.id, error: { code: -32601, message: 'não suportado no celular' } });
     const c = vivo(q.sessionId), a = acao(null, q.toolCall || {}), op = (k) => q.options?.find((o) => o.kind === k)?.optionId;
     const id = String(m.id);
@@ -77,6 +87,7 @@ function receber(s, m) {
     return;
   }
   const u = q.update, c = u && conversas.get(q.sessionId);
+  if (u?.sessionUpdate === 'available_commands_update') { s.comandos = u.availableCommands || []; return; }
   if (!c) return;
   const fim = c.itens.at(-1), em = c.lendo ? 0 : Date.now();
   if (u.sessionUpdate === 'agent_message_chunk') {
@@ -141,7 +152,8 @@ async function ler(id, limite = 60) {
     }), temMais: c.itens.length > limite, parcial: '', erro: c.erro, modo: c.modo, pedidos: [...c.pedidos.values()].map((p) => p.publico) };
 }
 
-async function enviar({ id, caminho, texto, imagens = [], modo = 'auto' }) {
+async function enviar({ id, caminho, texto, imagens = [], modo = 'auto', modelo = '' }) {
+  if (!/^[\w.:-]{0,60}$/.test(modelo)) throw new Error('modelo inválido');
   if (!Object.hasOwn(MODO, modo)) throw new Error('modo inválido');
   const prompt = imagens.slice(0, 6).filter((i) => /^image\/(jpeg|png|webp)$/.test(i?.tipo) && typeof i.dados === 'string').map((i) => ({ type: 'image', mimeType: i.tipo, data: i.dados }));
   const fotos = prompt.map((i) => anexos.imagem(i.mimeType, i.data)).filter(Boolean), t = String(texto || '').trim();
@@ -154,7 +166,7 @@ async function enviar({ id, caminho, texto, imagens = [], modo = 'auto' }) {
     const c = vivo(id);
     if (c.trabalhando) throw new Error('Espere o Antigravity terminar, ou toque em Parar.');
     Object.assign(c, { trabalhando: true, erro: '' });
-    try { if (c.modo !== modo) { await s.pedir('session/set_mode', { sessionId: id, modeId: MODO[modo] }); c.modo = modo; } } catch (e) { c.trabalhando = false; throw e; }
+    try { if (c.modo !== modo) { await s.pedir('session/set_mode', { sessionId: id, modeId: MODO[modo] }); c.modo = modo; } if (modelo && c.modelo !== modelo) { await s.pedir('session/set_model', { sessionId: id, modelId: modelo }); c.modelo = modelo; } } catch (e) { c.trabalhando = false; throw e; }
     c.itens.push({ id: `m${c.itens.length}`, de: 'voce', texto: t, anexos: fotos, em: Date.now() });
     c.ver++;
     s.pedir('session/prompt', { sessionId: id, prompt }, 0).then((r) => { if (r?.stopReason === 'cancelled') c.itens.push({ id: `m${c.itens.length}`, de: 'aviso', texto: 'Você interrompeu.', em: Date.now() }); else if (r?.stopReason && r.stopReason !== 'end_turn') c.erro = 'O Antigravity parou antes de terminar.'; }, (e) => { c.erro = erroDe(e); })
@@ -162,9 +174,10 @@ async function enviar({ id, caminho, texto, imagens = [], modo = 'auto' }) {
     return { id };
   } catch (e) { throw new Error(erroDe(e)); }
 }
-function responder({ id, pedido, permitir, sempre }) {
+function responder({ id, pedido, permitir, sempre, escolhas }) {
   const c = conversas.get(id), p = c?.pedidos.get(pedido);
   if (!p || !srv) throw new Error('Este pedido já foi respondido.');
+  if (p.schema) { srv.escrever({ id: p.rpc, result: permitir ? { action: 'accept', content: perguntas.conteudo(p.schema, escolhas) } : { action: 'decline' } }); c.pedidos.delete(pedido); c.ver++; return { ok: true }; }
   const optionId = permitir ? (sempre && p.sempre) || p.sim : p.nao;
   srv.escrever({ id: p.rpc, result: { outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } } });
   c.pedidos.delete(pedido); c.ver++;
@@ -174,9 +187,19 @@ function parar(id) {
   const c = conversas.get(id);
   if (!c?.trabalhando || !srv) throw new Error('Esta conversa não está rodando por aqui.');
   srv.escrever({ method: 'session/cancel', params: { sessionId: id } });
-  for (const p of c.pedidos.values()) srv.escrever({ id: p.rpc, result: { outcome: { outcome: 'cancelled' } } });
+  for (const p of c.pedidos.values()) srv.escrever({ id: p.rpc, result: p.schema ? { action: 'cancel' } : { outcome: { outcome: 'cancelled' } } });
   c.pedidos.clear(); c.ver++;
   return { ok: true };
+}
+// Modelos e comandos vêm junto com uma sessão; esta fica na pasta temporária e nunca recebe mensagem.
+async function ferramentas() {
+  const s = await servidor();
+  if (!s.modelos) {
+    const r = await s.pedir('session/new', { cwd: os.tmpdir(), mcpServers: [] });
+    s.modelos = (r.models?.availableModels || []).map((m) => ({ valor: m.modelId, nome: m.name, padrao: m.modelId === r.models.currentModelId, esforcos: [] }));
+    for (let i = 0; i < 15 && !s.comandos; i++) await new Promise((ok) => setTimeout(ok, 200));
+  }
+  return { modelos: s.modelos, comandos: (s.comandos || []).map((c) => ({ nome: c.name, usar: `/${c.name}`, sobre: c.description || '' })), conectores: null };
 }
 function acaoInteira({ id, acao: a }) {
   const i = conversas.get(id)?.itens.find((x) => x.id === a);
@@ -208,4 +231,4 @@ async function remotoGeral({ ligar }) {
   return verContas();
 }
 
-module.exports = { acaoInteira, listar, ler, versao, enviar, responder, parar, pararTudo, conversas, verContas, conferirConta, remotoGeral, limitesDe };
+module.exports = { ferramentas, receber, vivo, acaoInteira, listar, ler, versao, enviar, responder, parar, pararTudo, conversas, verContas, conferirConta, remotoGeral, limitesDe };

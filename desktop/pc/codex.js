@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 const contas = require('./contas-codex');
 const anexos = require('./anexos');
+const perguntas = require('./perguntas');
 
 const POLITICA = { // os mesmos nomes de modo do Claude, para a tela ser uma só
   default: { approvalPolicy: 'untrusted', sandbox: 'workspace-write' },
@@ -153,6 +154,7 @@ async function remotoGeral({ ligar, codigo }) {
 // Com o Remote Control ligado, o Codex fica aberto para o app do ChatGPT achar este computador.
 function iniciar() { if (querRemoto() && contas.atual()) try { servidor().catch(() => {}); } catch { /* sem Codex neste computador */ } }
 
+const soltarLivres = (c) => { for (const [k, x] of c.pedidos) if (x.livre) c.pedidos.delete(k); };
 function receber(s, m) {
   if (m.id != null && !m.method) {
     const e = s.espera.get(m.id);
@@ -168,22 +170,29 @@ function receber(s, m) {
   if (c && !c.srv) c.srv = s;
   if (m.id != null) {
     const item = c?.itens.get(q.itemId);
-    const pub = { id: String(m.id), sempre: true, perguntas: null };
+    const pub = { id: String(m.id), sempre: true, perguntas: null }, extra = {};
     if (m.method === 'item/commandExecution/requestApproval') Object.assign(pub, { nome: 'Comando', texto: q.reason || '', detalhe: q.command || item?.command || '' });
     else if (m.method === 'item/fileChange/requestApproval') Object.assign(pub, { nome: 'Alterar arquivos', texto: q.reason || '', detalhe: q.grantRoot ? `Escrever em ${q.grantRoot}` : (item?.changes || []).map((x) => `${x.path}\n${x.diff}`).join('\n\n') });
+    else if (m.method === 'item/tool/requestUserInput') { pub.perguntas = q.questions.map((x) => ({ header: x.header, question: x.question, options: x.options || [] })); extra.perguntas = q.questions; }
+    else if (m.method === 'item/permissions/requestApproval') { Object.assign(pub, { nome: 'Mais acesso', texto: q.reason || '', detalhe: JSON.stringify(q.permissions, null, 1) }); extra.permissoes = q.permissions; }
+    else if (m.method === 'mcpServer/elicitation/request' && q.requestedSchema?.properties) { pub.texto = `${q.serverName}: ${q.message}`; pub.perguntas = perguntas.deFormulario(q.requestedSchema); extra.schema = q.requestedSchema; if (!pub.perguntas.length) Object.assign(pub, { perguntas: null, nome: q.serverName, texto: q.message, sempre: false }); }
+    else if (m.method === 'mcpServer/elicitation/request' && q.mode === 'url') { Object.assign(pub, { nome: `Abrir página de ${q.serverName}`, texto: q.message, detalhe: '', link: q.url, sempre: false }); extra.schema = {}; }
     else return s.escrever({ id: m.id, error: { code: -32601, message: 'não suportado no celular' } });
     pub.detalhe = cortar(pub.detalhe, 6000);
-    c.pedidos.set(pub.id, { rpc: m.id, publico: pub }); c.ver++;
+    c.pedidos.set(pub.id, { rpc: m.id, publico: pub, ...extra }); c.ver++;
     return;
   }
   if (!c) return;
   if (m.method === 'turn/started') { c.trabalhando = true; c.turno = q.turn?.id; c.plano = null; c.itens.clear(); }
   else if (m.method === 'turn/plan/updated') c.plano = (q.plan || []).map((x) => ({ texto: x.step, estado: { completed: 'feita', inProgress: 'fazendo' }[x.status] || '' }));
-  else if (m.method === 'item/started' || m.method === 'item/completed') { c.itens.set(q.item.id, q.item); if (m.method === 'item/completed' && q.item.type === 'agentMessage') c.parcial = ''; }
+  else if (m.method === 'item/started' || m.method === 'item/completed') { c.itens.set(q.item.id, q.item); if (m.method === 'item/completed' && q.item.type === 'agentMessage') c.parcial = '';
+    // Pergunta com opções: vem marcada na mensagem, e a resposta volta como mensagem na mesma tarefa. Quem escreve por conta própria também responde.
+    if (m.method === 'item/completed' && q.item.questions?.length) c.pedidos.set(q.item.id, { livre: true, publico: { id: q.item.id, sempre: false, perguntas: q.item.questions.map((x) => ({ question: x.title, options: (x.options || []).map((o) => ({ label: o })) })) } });
+    if (q.item.type === 'userMessage') soltarLivres(c); }
   else if (m.method === 'item/agentMessage/delta') { if (c.parcialDe !== q.itemId) { c.parcialDe = q.itemId; c.parcial = ''; } c.parcial += q.delta || ''; }
   else if (m.method === 'serverRequest/resolved') c.pedidos.delete(String(q.requestId));
   else if (m.method === 'error') { if (!q.willRetry) { c.erro = q.error?.message || 'erro do Codex'; if (q.error?.codexErrorInfo === 'usageLimitExceeded') c.limite = true; } }
-  else if (m.method === 'turn/completed') { c.trabalhando = false; c.turno = null; c.parcial = ''; c.pedidos.clear(); if (q.turn?.error?.codexErrorInfo === 'usageLimitExceeded') c.limite = true; if (q.turn?.status === 'failed') c.erro = q.turn.error?.message || c.erro || 'O Codex parou com um erro.'; }
+  else if (m.method === 'turn/completed') { c.trabalhando = false; c.turno = null; c.parcial = ''; for (const [k, x] of c.pedidos) if (!x.livre) c.pedidos.delete(k); if (q.turn?.error?.codexErrorInfo === 'usageLimitExceeded') c.limite = true; if (q.turn?.status === 'failed') c.erro = q.turn.error?.message || c.erro || 'O Codex parou com um erro.'; }
   else return;
   c.ver++;
   if (s.velho) { if (!c.trabalhando) { c.carregada = false; if (c.limite) setImmediate(tentar, q.threadId); } fecharAntigos(); }
@@ -222,10 +231,12 @@ async function ler(id, limite = 60) {
   const texto = c?.parcial ? 'Escrevendo a resposta' : u ? u.fazendo : 'Pensando';
   if (c && c.agora?.texto !== texto) c.agora = { texto, desde: Date.now() };
   const agora = sit === 'trabalhando' || sit === 'trabalhando_pc' ? { texto, ms: c?.agora ? Date.now() - c.agora.desde : 0 } : null;
-  return { versao: v, limite: Boolean(c?.limite), agora, remoto: '', remotoErro: '', titulo: (t?.name || anexos.separar(t?.preview).texto || 'Nova conversa').replace(/\s+/g, ' ').slice(0, 120), situacao: sit, mensagens: msgs.slice(-limite), temMais: msgs.length > limite, parcial: c?.parcial || '', erro: c?.erro || '', modo: c?.modo || null, pedidos: c ? [...c.pedidos.values()].map((x) => x.publico) : [] };
+  return { versao: v, limite: Boolean(c?.limite), agora, remoto: '', remotoErro: '', titulo: (t?.name || anexos.separar(t?.preview).texto || 'Nova conversa').replace(/\s+/g, ' ').slice(0, 120), situacao: sit, mensagens: msgs.filter((m) => !c?.pedidos.has(m.id)).slice(-limite), temMais: msgs.length > limite, parcial: c?.parcial || '', erro: c?.erro || '', modo: c?.modo || null, pedidos: c ? [...c.pedidos.values()].map((x) => x.publico) : [] };
 }
 
-async function enviar({ id, caminho, texto, imagens = [], modo = 'auto', assumir = false }) {
+const ID = /^[\w.:-]{0,60}$/;
+async function enviar({ id, caminho, texto, imagens = [], modo = 'auto', modelo = '', esforco = '', assumir = false }) {
+  if (!ID.test(modelo) || !ID.test(esforco)) throw new Error('modelo inválido');
   const pol = POLITICA[modo];
   if (!pol) throw new Error('modo inválido');
   const input = imagens.slice(0, 6).filter((i) => /^image\/(jpeg|png|webp)$/.test(i?.tipo)).map((i) => ({ type: 'image', url: `data:${i.tipo};base64,${i.dados}` }));
@@ -243,14 +254,25 @@ async function enviar({ id, caminho, texto, imagens = [], modo = 'auto', assumir
   Object.assign(c, { srv: s, carregada: true, pasta: caminho || c.pasta || '', modo, erro: '', limite: false, trabalhando: true, ver: c.ver + 1 });
   try {
     const sandboxPolicy = pol.sandbox === 'read-only' ? { type: 'readOnly', networkAccess: false } : undefined;
-    const r = await s.pedir('turn/start', { threadId: id, input, approvalPolicy: pol.approvalPolicy, ...(sandboxPolicy && { sandboxPolicy }) });
+    const r = await s.pedir('turn/start', { threadId: id, input, approvalPolicy: pol.approvalPolicy, ...(modelo && { model: modelo }), ...(esforco && { effort: esforco }), ...(sandboxPolicy && { sandboxPolicy }) });
     c.turno = r.turn.id;
   } catch (e) { c.trabalhando = false; c.ver++; throw e; }
   return { id };
 }
-function responder({ id, pedido, permitir, sempre }) {
+async function responder({ id, pedido, permitir, sempre, escolhas }) {
   const c = conversas.get(id), q = c?.pedidos.get(pedido);
   if (!q) throw new Error('Este pedido já foi respondido.');
+  if (q.livre) {
+    const l = q.publico.perguntas.map((p, i) => [p.question, (escolhas?.[i] || []).join(', ')]);
+    const texto = !permitir ? 'Prefiro não responder. Siga com o que achar melhor.' : l.length === 1 ? l[0][1] : l.map((x) => x.join(': ')).join('\n');
+    await enviar({ id, texto, modo: c.modo || 'auto' });
+    c.pedidos.delete(pedido); c.ver++;
+    return { ok: true };
+  }
+  const especial = q.perguntas ? { answers: Object.fromEntries(q.perguntas.map((p, i) => [p.id, { answers: permitir ? escolhas?.[i] || [] : [] }])) }
+    : q.permissoes ? { permissions: permitir ? q.permissoes : {}, scope: permitir && sempre ? 'session' : 'turn' }
+      : q.schema ? { action: permitir ? 'accept' : 'decline', content: permitir && q.schema.properties ? perguntas.conteudo(q.schema, escolhas) : null, _meta: null } : null;
+  if (especial) { c.srv.escrever({ id: q.rpc, result: especial }); c.pedidos.delete(pedido); c.ver++; return { ok: true }; }
   c.srv.escrever({ id: q.rpc, result: { decision: permitir ? (sempre ? 'acceptForSession' : 'accept') : 'decline' } });
   c.pedidos.delete(pedido); c.ver++;
   return { ok: true };
@@ -259,6 +281,26 @@ async function parar(id) {
   const c = conversas.get(id);
   if (!c?.turno) throw new Error('Esta conversa não está rodando por aqui.');
   await c.srv.pedir('turn/interrupt', { threadId: id, turnId: c.turno });
+  return { ok: true };
+}
+// O que o CLI oferece, para a tela de ajustes.
+async function ferramentas({ caminho }) {
+  const s = await servidor(), so = (p) => p.catch(() => ({ data: [] }));
+  const [m, h, c] = await Promise.all([s.pedir('model/list', {}), so(s.pedir('skills/list', { cwds: [caminho] })), s.pedir('config/read', {}).catch(() => null)]);
+  return {
+    modelos: m.data.filter((x) => !x.hidden).map((x) => ({ valor: x.model, nome: x.displayName, padrao: x.isDefault, esforcos: (x.supportedReasoningEfforts || []).map((e) => e.reasoningEffort) })),
+    comandos: h.data.flatMap((d) => d.skills).filter((x) => x.enabled).map((x) => ({ nome: x.interface?.displayName || x.name, usar: `$${x.name}`, sobre: x.interface?.shortDescription || x.shortDescription || x.description || '' })),
+// Da configuração: perguntar o estado de cada um faz o Codex ligar todos, e a resposta não vem.
+    conectores: Object.entries(c?.config?.mcp_servers || {}).map(([nome, x]) => ({ nome, sobre: x.enabled === false ? 'Desligado' : 'Ligado' })),
+  };
+}
+// Resume a conversa longa, o mesmo que o /compact do CLI.
+async function compactar({ id }) {
+  const c = vivo(id);
+  if (c.trabalhando) throw new Error('Espere o Codex terminar para resumir.');
+  const s = await servidor();
+  if (!c.carregada) { await s.pedir('thread/resume', { threadId: id }); Object.assign(c, { srv: s, carregada: true }); }
+  await s.pedir('thread/compact/start', { threadId: id });
   return { ok: true };
 }
 // ---- Ditado: um modelo do Codex que ouve áudio escreve o que foi falado, com a conta do dono e sem entrar na lista de conversas ----
@@ -303,4 +345,4 @@ async function acaoInteira({ id, acao }) {
 }
 function pararTudo() { for (const s of abertos) s.proc.kill(); }
 
-module.exports = { ditar, podeDitar, acaoInteira, mensagem, listar, ler, versao, enviar, responder, parar, pararTudo, conversas, verContas, trocarConta, conferirConta, entrarConta, remotoGeral, iniciar, continuar };
+module.exports = { ferramentas, compactar, receber, ditar, podeDitar, acaoInteira, mensagem, listar, ler, versao, enviar, responder, parar, pararTudo, conversas, verContas, trocarConta, conferirConta, entrarConta, remotoGeral, iniciar, continuar };

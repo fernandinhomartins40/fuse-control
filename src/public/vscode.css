@@ -172,3 +172,8 @@ body{background:var(--night);color:var(--night-text);overscroll-behavior:none}
 .vs-anexo button{display:block;width:100%}.vs-anexo .vs-tipo{width:34px;height:34px;border-radius:11px}
 .vs-foto{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:rgba(3,5,14,.96)}.vs-foto[open]{display:grid;place-items:center}.vs-foto img{max-width:100vw;max-height:100dvh;object-fit:contain}.vs-foto>div{position:absolute;top:calc(8px + env(safe-area-inset-top));right:8px;display:flex;gap:6px}.vs .vs-foto .vs-ic{background:rgba(20,27,58,.9);border-radius:50%;color:#fff}
 @media (prefers-reduced-motion:reduce){.vs-grupo>summary>.i,.vs-sobe{transition:none}}
+
+.vs-tema{display:inline-block;margin-bottom:5px;padding:2px 9px;border-radius:8px;background:rgba(255,192,105,.16);color:var(--ambar);font-size:12.5px;font-weight:600}.vs-tema+b{display:block}.vs-op .vs-pre{margin-top:8px}
+
+/* Imagens que a IA leu */
+.vs-vistas{margin:4px 0 8px}.vs-vistas .vs-galeria img{border:0}.vs-vistas small{display:block;margin-top:6px;color:var(--fraco);font-size:13px}.vs-grupo+.vs-vistas{margin-top:8px}

@@ -45,3 +45,27 @@ test('as três IAs mostram fotos, raciocínio, tarefas, linhas mudadas e imagens
   assert.strictEqual(codex.mensagem({ id: '2', type: 'reasoning', summary: [], content: [] }, 0), null);
   assert.strictEqual(codex.mensagem({ id: '3', type: 'commandExecution', command: 'x', aggregatedOutput: '', status: 'completed', exitCode: 2 }, 0).erro, true);
 `));
+
+test('perguntas: Codex e Antigravity viram botões na tela, e a escolha volta no formato de cada um', () => rodar(`
+  const f = require('./desktop/pc/perguntas'), codex = require('./desktop/pc/codex'), agy = require('./desktop/pc/antigravity');
+  const schema = { properties: { q1: { type: 'string', title: 'Cor?', oneOf: [{ const: '1', title: 'Violeta' }, { const: '2', title: 'Azul' }] }, q1_other: { type: 'string' }, q2: { type: 'array', items: { enum: ['a', 'b', 'c'] } }, n: { type: 'number' }, ok: { type: 'boolean' } }, required: ['q1'] };
+  const p = f.deFormulario(schema);
+  assert.deepStrictEqual(p.map((x) => [x.question, x.options.length, x.multiSelect, x.opcional]), [['Cor?', 2, false, false], ['q2', 3, true, true], ['n', 0, false, true], ['ok', 2, false, true]]);
+  assert.deepStrictEqual(f.conteudo(schema, [['Azul'], ['a', 'c'], ['1,5'], ['Não']]), { q1: '2', q2: ['a', 'c'], n: 1.5, ok: false });
+  assert.deepStrictEqual(f.conteudo(schema, [['Verde'], [], [], []]), { q1_other: 'Verde' });
+  const foi = [], s = { escrever: (m) => foi.push(m), pedir: async (metodo, a) => { foi.push([metodo, a.input?.[0].text]); return {}; }, espera: new Map(), avisos: new Map() };
+  codex.receber(s, { method: 'turn/started', params: { threadId: 't', turn: { id: 'v' } } });
+  codex.receber(s, { method: 'item/completed', params: { threadId: 't', item: { type: 'agentMessage', id: 'perg', text: 'Cor?', questions: [{ title: 'Cor?', options: ['Violeta', 'Azul'] }] } } });
+  const c = codex.conversas.get('t');
+  assert.strictEqual(c.pedidos.get('perg').publico.perguntas[0].options[1].label, 'Azul');
+  await codex.responder({ id: 't', pedido: 'perg', permitir: true, escolhas: [['Azul']] });
+  assert.deepStrictEqual([foi.at(-1), c.pedidos.size], [['turn/steer', 'Azul'], 0]);
+  codex.receber(s, { id: 9, method: 'item/tool/requestUserInput', params: { threadId: 't', itemId: 'i', questions: [{ id: 'x', header: 'H', question: 'Q', options: null }] } });
+  await codex.responder({ id: 't', pedido: '9', permitir: true, escolhas: [['sim']] });
+  assert.deepStrictEqual(foi.at(-1), { id: 9, result: { answers: { x: { answers: ['sim'] } } } });
+  codex.receber(s, { id: 10, method: 'item/permissions/requestApproval', params: { threadId: 't', permissions: { network: true } } });
+  await codex.responder({ id: 't', pedido: '10', permitir: false });
+  assert.deepStrictEqual(foi.at(-1).result, { permissions: {}, scope: 'turn' });
+  agy.vivo('g'); agy.receber(s, { id: '1', method: 'elicitation/create', params: { sessionId: 'g', requestedSchema: schema } });
+  assert.strictEqual(agy.conversas.get('g').pedidos.get('1').publico.perguntas[0].question, 'Cor?');
+`));

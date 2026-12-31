@@ -221,7 +221,7 @@
 
   // ---- Conversa ----
   const MODOS = [['auto', 'Automático'], ['acceptEdits', 'Edita sozinho'], ['default', 'Pergunta antes'], ['plan', 'Só planeja']];
-  const ESFORCO = { low: 'Baixo', medium: 'Médio', high: 'Alto', xhigh: 'Muito alto', max: 'Máximo' };
+  const ESFORCO = { low: 'Baixo', medium: 'Médio', high: 'Alto', xhigh: 'Muito alto', max: 'Máximo', ultra: 'Ultra', persistent: 'Tarefa longa' };
   const ESTILO = { default: 'Normal', Proactive: 'Proativo', Concise: 'Direto', Explanatory: 'Explica o que faz', Learning: 'Ensina enquanto faz' };
   const MCP = { connected: 'ligado', pending: 'ligando', failed: 'falhou', disabled: 'desligado', 'needs-auth': 'precisa entrar na conta, pelo computador' };
   const mil = (n) => (n >= 1e6 ? `${(n / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi` : n >= 1000 ? `${Math.round(n / 1000).toLocaleString('pt-BR')} mil` : String(n || 0));
@@ -276,7 +276,7 @@
     const urlDe = (a, m, n) => `/vscode/arquivo?${new URLSearchParams(a.ref ? { ia, id, ref: a.ref } : { id, envio: m?.id, n })}`;
     const fotosDe = (l, m) => h('div', { class: `vs-galeria${l.length === 1 ? ' uma' : ''}` }, l.map((a, n) => { const url = a.url || urlDe(a, m, n); return h('button', { type: 'button', 'aria-label': 'Ver imagem', onclick: () => verFoto(url, a.nome || 'Imagem') }, h('img', { src: url, alt: '', loading: 'lazy', onerror: (e) => e.target.parentNode.replaceWith(h('span', { class: 'vs-sumiu' }, 'Imagem indisponível')) })); }));
     // O que há dentro de uma ação: comando com a saída, mudança colorida, raciocínio ou os dados.
-    function dentro(a, inteira) {
+    function dentro(a, inteira, semFotos) {
       const cortou = !inteira && [a.detalhe, a.saida].some((t) => t?.endsWith('… (cortado)'));
       const tudo = cortou && btn('Ver tudo', () => fazer(tudo, async () => {
         const x = await api('acaoInteira', { ia, id, acao: a.id });
@@ -287,17 +287,22 @@
       return [t === 'pensar' ? h('div', { class: 'vs-ia vs-pensou' }, md(a.detalhe || ''))
         : t === 'comando' ? h('pre', { class: 'vs-pre vs-term' }, h('b', {}, '$ '), a.detalhe, a.saida && h('span', { class: a.erro ? 'ruim' : '' }, `\n${a.saida}`))
           : [a.detalhe && h('pre', { class: 'vs-pre' }, h('code', { class: t === 'editar' ? 'vs-diff' : '' }, t === 'editar' ? linhasDiff(a.detalhe) : a.detalhe)), a.saida && t !== 'editar' && h('pre', { class: 'vs-pre' }, a.saida), a.saida && t === 'editar' && a.erro && h('pre', { class: 'vs-pre' }, a.saida)],
-      a.imagens?.length && fotosDe(a.imagens), tudo];
+      !semFotos && a.imagens?.length && fotosDe(a.imagens), tudo];
     }
     const conta = (a) => (a.mais || a.menos) && h('small', { class: 'vs-conta-linhas' }, a.mais ? h('i', { class: 'mais' }, `+${a.mais}`) : '', a.menos ? h('i', { class: 'menos' }, `−${a.menos}`) : '');
-    const acao = (a) => h('details', { class: `vs-acao t-${tipoDe(a)}${a.erro ? ' ruim' : ''}`, 'data-id': a.id }, h('summary', {}, h('i', { class: 'vs-tipo' }, ic(ICONE[tipoDe(a)])), h('span', {}, h('b', {}, a.pronta || !trabalhando() ? a.nome : a.fazendo.split(':')[0]), a.texto && ` ${a.texto}`), conta(a), a.imagens?.length && ic('image'), a.erro ? ic('triangle-alert') : !a.pronta && trabalhando() && h('i', { class: 'vs-ponto trabalhando' })), dentro(a));
+    // As imagens que a IA leu ficam à vista, fora do passo fechado.
+    const vistas = (l) => l.length > 0 && h('div', { class: 'vs-vistas' }, fotosDe(l.slice(-6)), l.length > 6 && h('small', {}, `Mais ${l.length - 6} dentro dos passos`));
+    const acao = (a, solta) => h('details', { class: `vs-acao t-${tipoDe(a)}${a.erro ? ' ruim' : ''}`, 'data-id': a.id }, h('summary', {}, h('i', { class: 'vs-tipo' }, ic(ICONE[tipoDe(a)])), h('span', {}, h('b', {}, a.pronta || !trabalhando() ? a.nome : a.fazendo.split(':')[0]), a.texto && ` ${a.texto}`), conta(a), a.imagens?.length && !solta && ic('image'), a.erro ? ic('triangle-alert') : !a.pronta && trabalhando() && h('i', { class: 'vs-ponto trabalhando' })), dentro(a, false, solta));
+    const passo = (a) => [acao(a, true), vistas(a.imagens || [])].filter(Boolean);
     function grupo(m) {
       // Enquanto trabalha, os últimos passos ficam à vista; depois que termina, viram um cartão só.
-      if (m.vivo) { const antes = m.grupo.slice(0, -4); return h('div', { class: 'vs-passos' }, antes.length ? h('details', { class: 'vs-mais', 'data-id': 'antes' }, h('summary', {}, ic('chevron-right'), antes.length === 1 ? 'Mais 1 passo antes' : `Mais ${antes.length} passos antes`), antes.map(acao)) : '', m.grupo.slice(-4).map(acao)); }
-      if (m.grupo.length === 1) return h('div', { class: 'vs-passos' }, acao(m.grupo[0]));
+      if (m.vivo) { const antes = m.grupo.slice(0, -4); return h('div', { class: 'vs-passos' }, antes.length ? h('details', { class: 'vs-mais', 'data-id': 'antes' }, h('summary', {}, ic('chevron-right'), antes.length === 1 ? 'Mais 1 passo antes' : `Mais ${antes.length} passos antes`), antes.map((a) => acao(a))) : '', m.grupo.slice(-4).map(passo)); }
+      if (m.grupo.length === 1) return h('div', { class: 'vs-passos' }, passo(m.grupo[0]));
       const tipos = new Map(); for (const a of m.grupo) tipos.set(tipoDe(a), (tipos.get(tipoDe(a)) || 0) + 1);
       const erros = m.grupo.filter((a) => a.erro).length;
-      return h('details', { class: 'vs-grupo', 'data-id': m.id }, h('summary', {}, h('span', {}, `${m.grupo.length} passos`, erros ? h('small', {}, erros === 1 ? '1 erro' : `${erros} erros`) : ''), [...tipos].map(([t, n]) => h('i', { class: `vs-tipo t-${t}` }, ic(ICONE[t]), n > 1 && h('small', {}, String(n)))), ic('chevron-right')), m.grupo.map(acao));
+      const fotos = m.grupo.flatMap((a) => a.imagens || []);
+      const cartao = h('details', { class: 'vs-grupo', 'data-id': m.id }, h('summary', {}, h('span', {}, `${m.grupo.length} passos`, erros ? h('small', {}, erros === 1 ? '1 erro' : `${erros} erros`) : ''), [...tipos].map(([t, n]) => h('i', { class: `vs-tipo t-${t}` }, ic(ICONE[t]), n > 1 && h('small', {}, String(n)))), ic('chevron-right')), m.grupo.map((a) => acao(a)));
+      return fotos.length ? h('div', {}, cartao, vistas(fotos)) : cartao;
     }
     function anexo(m, a, n) {
       if (a.tam === null) return h('p', { class: 'vs-trilha' }, `${a.nome}: não está mais no computador.`);
@@ -384,19 +389,24 @@
       const cx = h('section', { class: 'vs-pedido' });
       const responder = async (x) => { cx.querySelectorAll('button').forEach((b) => { b.disabled = true; }); try { await api('responder', { ia, id, pedido: p.id, ...x }); cx.remove(); } catch (e) { alert(e.message); cx.querySelectorAll('button').forEach((b) => { b.disabled = false; }); } };
       if (p.perguntas) {
+        if (p.texto) cx.append(h('p', {}, p.texto));
         const esc = p.perguntas.map(() => new Set()), outros = [];
         cx.append(h('h2', {}, `${nomeIa} perguntou`), ...p.perguntas.map((g, i) => {
-          const ops = (g.options || []).map((o) => h('button', { type: 'button', class: 'vs-op', 'aria-pressed': 'false', onclick(e) { if (!g.multiSelect) { esc[i].clear(); ops.forEach((b) => b.setAttribute('aria-pressed', 'false')); } const on = !esc[i].has(o.label); on ? esc[i].add(o.label) : esc[i].delete(o.label); e.currentTarget.setAttribute('aria-pressed', String(on)); } }, o.label, o.description && h('small', {}, o.description)));
-          outros[i] = h('input', { class: 'vs-campo', placeholder: 'Ou escreva sua resposta', 'aria-label': 'Outra resposta', style: 'margin-top:8px' });
-          return h('div', {}, h('b', {}, g.question), ops, outros[i]);
+          const ops = (g.options || []).map((o) => h('button', { type: 'button', class: 'vs-op', 'aria-pressed': 'false', onclick(e) { if (!g.multiSelect) { esc[i].clear(); ops.forEach((b) => b.setAttribute('aria-pressed', 'false')); } const on = !esc[i].has(o.label); on ? esc[i].add(o.label) : esc[i].delete(o.label); e.currentTarget.setAttribute('aria-pressed', String(on)); } }, o.label, o.description && h('small', {}, o.description), o.preview && h('pre', { class: 'vs-pre' }, o.preview)));
+          outros[i] = h('input', { class: 'vs-campo', placeholder: ops.length ? 'Ou escreva sua resposta' : 'Escreva sua resposta', 'aria-label': 'Outra resposta', style: 'margin-top:8px' });
+          return h('div', {}, g.header && h('small', { class: 'vs-tema' }, g.header), h('b', {}, g.question), g.multiSelect && h('small', {}, ' Pode marcar mais de uma.'), ops, outros[i]);
         }), h('div', { class: 'vs-dupla' }, btn('Não responder', () => responder({ permitir: false, motivo: 'O dono preferiu não responder.' })), btn('Responder', () => {
-          const respostas = {};
-          for (const [i, g] of p.perguntas.entries()) { const r = outros[i].value.trim() || [...esc[i]].join(', '); if (!r) return alert('Falta responder uma das perguntas.'); respostas[g.question] = r; }
-          responder({ permitir: true, respostas });
+          const respostas = {}, escolhas = [];
+          for (const [i, g] of p.perguntas.entries()) {
+            const livre = outros[i].value.trim(), l = g.multiSelect ? [...esc[i], livre].filter(Boolean) : [livre || [...esc[i]][0]].filter(Boolean);
+            if (!l.length && !g.opcional) return alert('Falta responder uma das perguntas.');
+            respostas[g.question] = l.join(', '); escolhas.push(l);
+          }
+          responder({ permitir: true, respostas, escolhas });
         }, { cls: 'forte' })));
         return cx;
       }
-      cx.append(h('h2', {}, p.plano ? 'O plano ficou pronto' : `Pode fazer? ${p.nome}`), p.texto && !p.plano ? h('p', {}, p.texto) : '', p.plano ? h('div', { class: 'vs-ia' }, md(p.detalhe)) : p.detalhe && h('pre', { class: 'vs-pre' }, h('code', { class: 'vs-diff' }, /^[+-] /m.test(p.detalhe) ? linhasDiff(p.detalhe) : p.detalhe)),
+      cx.append(h('h2', {}, p.plano ? 'O plano ficou pronto' : `Pode fazer? ${p.nome}`), p.texto && !p.plano ? h('p', {}, p.texto) : '', /^https:\/\//.test(p.link || '') && h('a', { class: 'vs-btn', href: p.link, target: '_blank', rel: 'noopener noreferrer' }, 'Abrir a página'), p.plano ? h('div', { class: 'vs-ia' }, md(p.detalhe)) : p.detalhe && h('pre', { class: 'vs-pre' }, h('code', { class: 'vs-diff' }, /^[+-] /m.test(p.detalhe) ? linhasDiff(p.detalhe) : p.detalhe)),
         h('div', { class: 'vs-dupla' }, btn('Não', () => responder({ permitir: false })), btn(p.plano ? 'Pode fazer' : 'Permitir', () => responder({ permitir: true }), { cls: 'forte' })), p.sempre && !p.plano && btn('Permitir e não perguntar mais nesta conversa', () => responder({ permitir: true, sempre: true })));
       return cx;
     }
@@ -427,7 +437,8 @@
     const crescer = () => { campo.style.height = 'auto'; campo.style.height = `${campo.scrollHeight + 2}px`; };
     const modo = h('select', { 'aria-label': 'Quanta liberdade', onchange() { mexeuModo = true; guardar('vs-modo', modo.value); } }, MODOS.map(([v, n]) => h('option', { value: v }, n)));
     modo.value = pegar('vs-modo') || 'auto'; if (!modo.value) modo.value = 'auto';
-    let modelo = ia === 'claude' ? pegar('vs-modelo') : '';
+    const kModelo = ia === 'claude' ? 'vs-modelo' : `vs-modelo-${ia}`, kEsforco = `vs-esforco-${ia}`;
+    let modelo = pegar(kModelo), esforco = ia === 'codex' ? pegar(kEsforco) : '';
     const mic = microfone(campo, () => { crescer(); guardar(rascunho, campo.value); campo.scrollTop = campo.scrollHeight; });
     const cxFotos = h('div', { class: 'vs-fotos' });
     const pintarFotos = () => cxFotos.replaceChildren(...anexados.map((x) => h('button', { type: 'button', class: `${x.url ? '' : 'arq'}${x.erro ? ' ruim' : ''}`, 'aria-label': `Tirar ${x.nome}`, onclick: () => { x.fora = true; anexados = anexados.filter((y) => y !== x); pintarFotos(); } }, x.url ? h('img', { src: x.url, alt: '' }) : [ic('file'), h('span', {}, h('b', {}, x.nome), h('small', {}, x.erro ? 'Não subiu' : x.caminho || x.dados ? tamanho(x.tam) : `${Math.round(x.pct * 100)}%`)), h('i', { class: 'vs-sobe', style: `width:${x.caminho ? 0 : x.pct * 100}%` })], ic('x'))));
@@ -468,7 +479,7 @@
       if (!texto.trim() && !vao.length) return campo.focus();
       const marca = `${id}|${texto}|${imagens.length}|${arquivos.join('|')}`;
       if (tentativa?.marca !== marca) tentativa = { marca, chave: sorteio() };
-      const r = await api('enviar', { ia, id: id || undefined, projeto: d, texto, imagens, arquivos, modo: modo.value, modelo, chave: tentativa.chave, ...extra });
+      const r = await api('enviar', { ia, id: id || undefined, projeto: d, texto, imagens, arquivos, modo: modo.value, modelo, ...(esforco && { esforco }), chave: tentativa.chave, ...extra });
       if (r.precisa === 'parar') { if (confirm('Esta conversa está trabalhando agora no VS Code do computador.\n\nQuer parar o que ela faz lá e continuar por aqui? O comando que estiver rodando é interrompido.\n\nPara deixar terminar, toque em Cancelar e mande depois.')) await enviar({ ...extra, pararLa: true }); return; }
       if (r.precisa === 'assumir') { if (confirm('Esta conversa também está aberta no VS Code do computador.\n\nAo continuar por aqui, ela fecha lá, para não ficar em dois lugares. No computador, abra de novo pelo histórico.')) await enviar({ ...extra, assumir: true }); return; }
       tentativa = null;
@@ -477,6 +488,41 @@
       seguir(r.id);
       situacao = 'trabalhando'; pintarFim({ pedidos: [], parcial: '', erro: '' }); marcaPedidos = '';
       descer();
+    }
+
+    // ---- Ajustes do Codex e do Antigravity: modelo, comandos, habilidades e conectores que o CLI oferece ----
+    function abrirFerramentas() {
+      calar.terminar();
+      const corpoA = h('div', { class: 'vs-rola' }), nome = h('h1'), volta = icBtn('arrow-left', 'Voltar', () => inicio());
+      const cx = h('dialog', { class: 'vs-folha', 'aria-label': `Ajustes do ${nomeIa}`, onclose: () => cx.remove(), onclick: (e) => { if (e.target === cx) cx.close(); } }, h('header', { class: 'vs-topo' }, volta, h('div', {}, nome), icBtn('x', 'Fechar', () => cx.close())), corpoA);
+      raiz.append(cx); cx.showModal();
+      const linha = (t, sub, fn, icone = 'chevron-right') => h('button', { type: 'button', class: 'vs-item', onclick: fn }, h('span', {}, h('b', {}, t), sub && h('small', { class: 'solto' }, sub)), icone && ic(icone));
+      const pagina = (t, ...f) => { nome.textContent = t; volta.hidden = false; corpoA.replaceChildren(...f); corpoA.scrollTop = 0; };
+      const escolher = (t, ops, atual, fn) => pagina(t, h('div', { class: 'vs-lista' }, ops.map(([v, n]) => linha(n, '', () => { fn(v); inicio(); }, v === atual ? 'circle-check' : ''))));
+      const comandos = (l) => {
+        const onde = h('div'), busca = h('input', { class: 'vs-campo', type: 'search', placeholder: 'Procurar', 'aria-label': 'Procurar comando ou habilidade', oninput: () => pinta() });
+        const pinta = () => { const q = busca.value.trim().toLowerCase(), a = l.filter((c) => `${c.nome} ${c.sobre}`.toLowerCase().includes(q)); onde.replaceChildren(a.length ? h('div', { class: 'vs-lista' }, a.map((c) => linha(c.nome, c.sobre, () => { campo.value = `${c.usar} ${campo.value}`; guardar(rascunho, campo.value); cx.close(); crescer(); campo.focus(); }))) : h('p', { class: 'vs-vazio' }, 'Nada com esse nome.')); };
+        pinta();
+        pagina('Comandos e habilidades', h('p', { class: 'vs-trilha' }, 'Toque para pôr no campo de mensagem. Só vai quando você enviar.'), busca, onde);
+      };
+      let dados = null;
+      function inicio() {
+        nome.textContent = `Ajustes do ${nomeIa}`; volta.hidden = true;
+        const onde = h('div', { class: 'vs-cont' });
+        corpoA.replaceChildren(onde, h('div', { class: 'vs-lista' },
+          ia === 'codex' && id && linha('Resumir para liberar espaço', 'Encurta a conversa longa sem perder o assunto', (e) => fazer(e.currentTarget, async () => { await api('compactar', { id }); cx.close(); })),
+          linha('Trocar de conta', '', () => irContas(ia)), linha('Começar conversa nova', 'Neste mesmo projeto', () => ir('c', { ia, p: d }))));
+        carregar(onde, async () => {
+          dados ||= await api('ferramentas', { ia, projeto: d });
+          const m = dados.modelos.find((x) => x.valor === modelo), base = m || dados.modelos.find((x) => x.padrao);
+          return h('div', { class: 'vs-lista' },
+            linha('Modelo', m?.nome || `Padrão${base ? `: ${base.nome}` : ''}`, () => escolher('Modelo', [['', 'Padrão'], ...dados.modelos.map((x) => [x.valor, x.nome])], modelo, (v) => { modelo = v; guardar(kModelo, v); esforco = ''; guardar(kEsforco, ''); })),
+            base?.esforcos.length > 0 && linha('Esforço', ESFORCO[esforco] || 'Padrão do modelo', () => escolher('Esforço', [['', 'Padrão do modelo'], ...base.esforcos.map((x) => [x, ESFORCO[x] || x])], esforco, (v) => { esforco = v; guardar(kEsforco, v); })),
+            linha('Comandos e habilidades', `${dados.comandos.length} disponíveis`, () => comandos(dados.comandos)),
+            dados.conectores && linha('Conectores (MCP)', `${dados.conectores.filter((x) => x.sobre === 'Ligado').length} ligados`, () => pagina('Conectores (MCP)', dados.conectores.length ? h('div', { class: 'vs-lista' }, dados.conectores.map((x) => h('div', { class: 'vs-item' }, h('span', {}, h('b', {}, x.nome), h('small', { class: 'solto' }, x.sobre))))) : h('p', { class: 'vs-vazio' }, 'Nenhum conector.'))));
+        });
+      }
+      inicio();
     }
 
     // ---- Ajustes: o menu "/" do VS Code em botões ----
@@ -565,7 +611,7 @@
       }
       inicio();
     }
-    const pe = h('div', { class: 'vs-escreve vs-chat' }, pensando, h('div', { class: 'vs-caixa' }, cxFotos, campo, h('div', { class: 'vs-barra' }, icBtn('paperclip', 'Anexar fotos e arquivos', () => arquivo.click()), ia === 'claude' && icBtn('sliders', 'Ajustes do Claude', abrirAjustes), modo, h('span', { class: 'espaco' }), mic, para, manda)), arquivo);
+    const pe = h('div', { class: 'vs-escreve vs-chat' }, pensando, h('div', { class: 'vs-caixa' }, cxFotos, campo, h('div', { class: 'vs-barra' }, icBtn('paperclip', 'Anexar fotos e arquivos', () => arquivo.click()), icBtn('sliders', `Ajustes do ${nomeIa}`, ia === 'claude' ? abrirAjustes : abrirFerramentas), modo, h('span', { class: 'espaco' }), mic, para, manda)), arquivo);
     tela({ titulo: id ? 'Conversa' : `Nova conversa`, sub: nomeIa, acoes: [icBtn('users', `Contas do ${nomeIa}`, () => irContas(ia))], corpo, pe, volta: () => ir('p', { d }) });
     campo.value = pegar(rascunho); crescer();
     pintarFim({ pedidos: [], parcial: '', erro: '' });

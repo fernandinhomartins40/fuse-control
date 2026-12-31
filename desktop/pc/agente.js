@@ -47,6 +47,8 @@ const METODOS = {
   responder: (a) => IA(a.ia).responder(a),
   pedaco: (a) => anexos.pedaco(a, () => IA(a.ia || 'claude').ler(a.id, 1000)),
   receberArquivo: anexos.receber,
+  ferramentas: ({ ia, projeto }) => { const m = IA(ia); if (!m.ferramentas) throw new Error('Isso fica nos ajustes do Claude.'); return m.ferramentas({ caminho: pc.pasta(projeto) }); },
+  compactar: ({ id }) => codex.compactar({ id }),
   ditar: codex.ditar, podeDitar: codex.podeDitar,
   acaoInteira: async ({ ia, ...a }) => { const { cru, ...r } = await IA(ia).acaoInteira(a); return r; },
   remoto: (a) => claude.remoto(a),

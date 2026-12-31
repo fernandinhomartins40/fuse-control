@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const contas = require('./contas');
+const anexos = require('./anexos');
 
 const CASA = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 const PROJETOS = path.join(CASA, 'projects');
@@ -118,29 +119,13 @@ function detalhe(nome, e = {}) {
   return JSON.stringify(e, null, 1);
 }
 
-// Arquivos que o Claude mandou na conversa (SendUserFile). Só estes podem ser baixados por aqui.
-const envios = new Map(); // id do envio -> caminhos
-function envio(x, b) {
-  const caminhos = (Array.isArray(b.input?.files) ? b.input.files : []).filter((f) => typeof f === 'string').map((f) => path.resolve(x.cwd || '.', f));
-  envios.set(b.id, caminhos);
-  return caminhos.map((f) => { let tam = null; try { const st = fs.statSync(f); if (st.isFile()) tam = st.size; } catch { /* apagado ou movido */ } return { nome: path.basename(f), tam }; });
-}
-function pedaco({ id, envio: e, n, ini, tam }) {
-  if (!envios.has(e)) ler(id, 1000); // o programa reiniciou depois que a tela abriu
-  const f = envios.get(e)?.[n];
-  if (!f) throw new Error('Não achei este arquivo na conversa.');
-  return trechoArquivo(f, ini, tam);
-}
-// Até 1 MB de um arquivo. Não trava o programa enquanto lê: o arquivo pode estar num disco lento ou só na nuvem do OneDrive.
-async function trechoArquivo(f, ini, tam) {
-  let st; try { st = await fs.promises.stat(f); } catch { throw new Error('Este arquivo não está mais no computador.'); }
-  if (!st.isFile()) throw new Error('Isso não é um arquivo.');
-  const total = st.size, de = Math.min(Math.max(Number(ini) || 0, 0), total), b = Buffer.alloc(Math.min(Math.max(Number(tam) || 0, 0), 1024 * 1024, total - de));
-  let fd; try { fd = await fs.promises.open(f, 'r'); } catch { throw new Error('O Windows não deixou ler este arquivo. Ele pode estar em uso por outro programa.'); }
-  try { const { bytesRead } = await fd.read(b, 0, b.length, de); return { nome: path.basename(f), total, em: st.mtimeMs, dados: b.subarray(0, bytesRead).toString('base64') }; } finally { await fd.close(); }
-}
+const TIPO = { Bash: 'comando', PowerShell: 'comando', Read: 'ler', Edit: 'editar', Write: 'editar', NotebookEdit: 'editar', Grep: 'procurar', Glob: 'procurar', ToolSearch: 'procurar', WebSearch: 'internet', WebFetch: 'internet', Task: 'ajudante', Agent: 'ajudante', SendMessage: 'ajudante', AskUserQuestion: 'pergunta', ExitPlanMode: 'pergunta' };
+// Quantas linhas entraram e saíram, para a tela mostrar +3 −1.
+const conta = (t) => (t ? String(t).split('\n').length : 0);
+const mudou = (n, e = {}) => (n === 'Edit' ? { mais: conta(e.new_string), menos: conta(e.old_string) } : n === 'Write' ? { mais: conta(e.content), menos: 0 } : {});
+const fotosDe = (c) => (Array.isArray(c) ? c : []).filter((b) => b?.type === 'image').map((b) => anexos.imagem(b.source?.media_type, b.source?.data)).filter(Boolean);
 
-function mensagens(itens) {
+function mensagens(itens, max = 3000) {
   const out = [], acoes = new Map();
   for (const x of itens) {
     if (x.isSidechain) continue;
@@ -152,8 +137,8 @@ function mensagens(itens) {
       continue;
     }
     if (x.type === 'attachment' && x.attachment?.type === 'queued_command' && x.attachment.commandMode !== 'task-notification') {
-      const t = limpar(textoDe(x.attachment.prompt));
-      if (t) out.push({ id: x.uuid, de: 'voce', texto: t, em });
+      const s = anexos.separar(limpar(textoDe(x.attachment.prompt))), l = [...fotosDe(x.attachment.prompt), ...s.anexos];
+      if (s.texto || l.length) out.push({ id: x.uuid, de: 'voce', texto: s.texto, anexos: l, em });
       continue;
     }
     if (x.type === 'user') {
@@ -164,20 +149,25 @@ function mensagens(itens) {
         if (b?.type === 'image') imagens++;
         if (b?.type === 'tool_result' && acoes.has(b.tool_use_id)) {
           const a = acoes.get(b.tool_use_id);
-          a.pronta = true; a.erro = Boolean(b.is_error); a.saida = cortar(textoDe(b.content), 3000);
+          a.pronta = true; a.erro = Boolean(b.is_error); a.saida = cortar(textoDe(b.content), max);
+          const f = fotosDe(b.content); if (f.length) a.imagens = f;
         }
       }
-      const t = limpar(textoDe(c));
+      const s = anexos.separar(limpar(textoDe(c))), t = s.texto;
       if (t.startsWith('[Request interrupted')) out.push({ id: x.uuid, de: 'aviso', texto: 'Você interrompeu.', em });
-      else if (t || imagens) out.push({ id: x.uuid, de: 'voce', texto: cortar(t, 30000), imagens, em });
+      else if (t || imagens || s.anexos.length) out.push({ id: x.uuid, de: 'voce', texto: cortar(t, 30000), imagens, anexos: [...fotosDe(c), ...s.anexos], em });
       continue;
     }
     if (x.type !== 'assistant') continue;
     for (const [i, b] of (Array.isArray(x.message?.content) ? x.message.content : []).entries()) {
       if (b.type === 'text' && b.text.trim()) out.push({ id: `${x.uuid}:${i}`, de: x.isApiErrorMessage ? 'aviso' : 'ia', texto: cortar(b.text, 60000), em });
-      if (b.type === 'tool_use' && b.name === 'SendUserFile') out.push({ id: b.id, de: 'arquivo', texto: String(b.input?.caption || ''), arquivos: envio(x, b), em });
+      if (b.type === 'thinking' && b.thinking?.trim()) out.push({ id: `${x.uuid}:${i}`, de: 'acao', tipo: 'pensar', nome: 'Pensou', fazendo: 'Pensando', texto: b.thinking.replace(/[*#`]/g, '').replace(/\s+/g, ' ').trim().slice(0, 160), detalhe: cortar(b.thinking.trim(), max), pronta: true, erro: false, em });
+      if (b.type === 'tool_use' && b.name === 'TodoWrite' && Array.isArray(b.input?.todos)) { // só a lista mais nova de cada pedido fica na tela
+        const k = out.findLastIndex((m) => m.de === 'tarefas'); if (k > out.findLastIndex((m) => m.de === 'voce')) out.splice(k, 1);
+        out.push({ id: b.id, de: 'tarefas', itens: b.input.todos.map((t) => ({ texto: String(t.content || ''), estado: { completed: 'feita', in_progress: 'fazendo' }[t.status] || '' })), em });
+      } else if (b.type === 'tool_use' && b.name === 'SendUserFile') out.push({ id: b.id, de: 'arquivo', texto: String(b.input?.caption || ''), arquivos: (Array.isArray(b.input?.files) ? b.input.files : []).filter((f) => typeof f === 'string').map((f) => anexos.publico(path.resolve(x.cwd || '.', f))), em });
       else if (b.type === 'tool_use') {
-        const a = { id: b.id, de: 'acao', nome: nomeAcao(b.name), fazendo: fazendo(b.name, b.input), texto: resumo(b.name, b.input), detalhe: cortar(detalhe(b.name, b.input), 3000), pronta: false, em };
+        const a = { id: b.id, de: 'acao', tipo: TIPO[b.name] || 'outro', ...mudou(b.name, b.input), nome: nomeAcao(b.name), fazendo: fazendo(b.name, b.input), texto: resumo(b.name, b.input), detalhe: cortar(detalhe(b.name, b.input), max), pronta: false, em };
         acoes.set(b.id, a); out.push(a);
       }
     }
@@ -275,6 +265,7 @@ const pedir = (p, request, prazo = 50_000) => new Promise((ok, no) => {
 function abrir({ id, caminho, modo, modelo, retomar, copiaDe }) {
   const args = ['--output-format', 'stream-json', '--input-format', 'stream-json', '--verbose', '--permission-prompt-tool=stdio', '--include-partial-messages', '--setting-sources=user,project,local', `--permission-mode=${modo}`];
   if (modelo) args.push('--model', modelo);
+  if (fs.existsSync(anexos.RECEBIDOS)) args.push('--add-dir', anexos.RECEBIDOS); // lê o que veio do celular sem pedir licença
   if (copiaDe) args.push('--resume', copiaDe, '--fork-session', '--session-id', id);
   else if (retomar) args.push('--resume', id);
   else args.push('--session-id', id);
@@ -573,6 +564,17 @@ async function conferirConta() {
 }
 setInterval(contas.sincronizarTudo, 60_000).unref();
 function encerrar(p) { p.saindo = true; vivos.delete(p.id); p.proc.stdin.end(); setTimeout(() => { if (p.proc.exitCode === null) p.proc.kill(); }, 8000).unref(); }
+// Uma ação sem cortes, quando o dono toca em "Ver tudo".
+function acaoInteira({ id, acao }) {
+  const f = arquivoDe(id);
+  if (!f) throw new Error('Não achei esta conversa no computador.');
+  const total = fs.statSync(f).size;
+  for (let t = 4 * 1024 * 1024; ; t *= 4) {
+    const ini = Math.max(0, total - t), a = mensagens(linhas(trecho(f, ini, total - ini)), 400_000).find((m) => m.id === acao);
+    if (a) return a;
+    if (!ini || t > 60 * 1024 * 1024) throw new Error('Esta ação já ficou muito para trás na conversa.');
+  }
+}
 function pararTudo() { for (const p of [...vivos.values()]) { controle(p, { subtype: 'interrupt' }); encerrar(p); } }
 // Fecha quem ficou parado, e quem foi reaberto depois no VS Code (vale o último lugar). Nunca com trabalho ou comando rodando.
 const prazo = (p) => (!p.mandou && !arquivoDe(p.id) ? OCIOSO_VAZIA : p.remoto ? OCIOSO_REMOTO : OCIOSO);
@@ -587,4 +589,4 @@ async function faxina() {
 let limpando = false;
 setInterval(() => { if (limpando) return; limpando = true; faxina().finally(() => { limpando = false; }); }, 20_000).unref();
 
-module.exports = { listar, ler, versao, enviar, remoto, ajustes, ajustar, pedaco, trechoArquivo, responder, parar, pararTudo, abertas, mensagens, pastaDe, vivos, verContas, trocarConta, conferirConta, continuar, paradas, eLimite, destino, escolher, temComando, faxina };
+module.exports = { acaoInteira, listar, ler, versao, enviar, remoto, ajustes, ajustar, responder, parar, pararTudo, abertas, mensagens, pastaDe, vivos, verContas, trocarConta, conferirConta, continuar, paradas, eLimite, destino, escolher, temComando, faxina };

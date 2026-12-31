@@ -192,6 +192,7 @@ require('./routes/fusai')(app, ctx);
 require('./routes/velomail')(app, ctx);
 require('./super')(app, ctx);
 require('./routes/remoto')(app, ctx);
+require('./routes/voz')(app, ctx);
 require('./routes/vscode')(app, ctx);
 require('./routes/campanhas')(app, ctx);
 require('./routes/mensagens')(app, ctx);

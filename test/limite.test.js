@@ -28,6 +28,7 @@ cp.spawn = (exe, args, { env }) => {
 };
 global.recebidas = [];
 const c = require('./desktop/pc/claude'), z = (ms) => new Promise((r) => setTimeout(r, ms));
+const ate = async (pronto, max = 15000) => { const t = Date.now(); while (!pronto() && Date.now() - t < max) await z(20); }; // espera o resultado, e não um tempo fixo: a máquina pode estar cheia
 const pasta = process.env.PASTA;
 const gravar = (id, linhas) => { const d = c.pastaDe(pasta); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, id + '.jsonl'), linhas.map((x) => JSON.stringify({ cwd: pasta, timestamp: new Date().toISOString(), ...x })).join('\\n') + '\\n'); };
 const oi = { type: 'user', uuid: '1', message: { content: 'oi' } }, limite = { type: 'assistant', uuid: '2', isApiErrorMessage: true, error: 'rate_limit', message: { content: [{ type: 'text', text: "You've hit your weekly limit · resets 7am" }] } };
@@ -48,8 +49,8 @@ function rodar(t, corpo) {
 
 test('parou no limite: trocar de conta continua sozinho, pela cópia que o Claude indica', (t) => {
   const r = rodar(t, `
-    const { id } = await c.enviar({ caminho: pasta, texto: 'tarefa' }); gravar(id, [oi, limite]); await z(60);
-    const antes = c.ler(id).limite, n = c.trocarConta({ email: 'b@x.com' }).continuando; await z(300);
+    const { id } = await c.enviar({ caminho: pasta, texto: 'tarefa' }); gravar(id, [oi, limite]); await ate(() => c.vivos.get(id).limite && !c.vivos.get(id).trabalhando);
+    const antes = c.ler(id).limite, n = c.trocarConta({ email: 'b@x.com' }).continuando; const pronta = () => { const n = c.ler(id).seguiu; return recebidas.length >= 4 && n && c.vivos.get(n) && !c.vivos.get(n).trabalhando; }; await ate(pronta); await z(50);
     const novo = c.ler(id).seguiu;
     console.log(JSON.stringify({ antes, n, mudou: Boolean(novo && novo !== id), erro: c.vivos.get(novo).erro, trabalhando: c.vivos.get(novo).trabalhando, recebidas, paradas: c.paradas().length }));`);
   assert.deepStrictEqual([r.antes, r.n, r.mudou, r.erro, r.trabalhando], [true, 1, true, '', false]);
@@ -60,8 +61,8 @@ test('parou no limite: trocar de conta continua sozinho, pela cópia que o Claud
 
 test('conta trocada enquanto a tarefa rodava: quando ela bate no limite, continua na nova', (t) => {
   const r = rodar(t, `
-    global.demora = 80; const { id } = await c.enviar({ caminho: pasta, texto: 'tarefa' }); gravar(id, [oi]);
-    const n = c.trocarConta({ email: 'b@x.com' }).continuando, aindaA = c.vivos.get(id).trabalhando; await z(700);
+    global.demora = 400; const { id } = await c.enviar({ caminho: pasta, texto: 'tarefa' }); gravar(id, [oi]);
+    const n = c.trocarConta({ email: 'b@x.com' }).continuando, aindaA = c.vivos.get(id).trabalhando; await ate(() => recebidas.length >= 4); await z(600); // e nenhuma a mais
     console.log(JSON.stringify({ n, aindaA, contas: recebidas.map((x) => x[0]).join('') }));`);
   assert.deepStrictEqual(r, { n: 0, aindaA: true, contas: 'abbb' });
 });
@@ -77,8 +78,8 @@ test('lista as que pararam no limite, mesmo sem ter sido abertas por aqui, e nã
 
 test('depois da troca de conta sobra uma conversa só: escrever na antiga cai na cópia, e a antiga sai da lista', (t) => {
   const r = rodar(t, `
-    const { id } = await c.enviar({ caminho: pasta, texto: 'tarefa' }); gravar(id, [oi, limite]); await z(60);
-    c.trocarConta({ email: 'b@x.com' }); await z(300);
+    const { id } = await c.enviar({ caminho: pasta, texto: 'tarefa' }); gravar(id, [oi, limite]); await ate(() => c.vivos.get(id).limite && !c.vivos.get(id).trabalhando);
+    c.trocarConta({ email: 'b@x.com' }); const pronta = () => { const n = c.ler(id).seguiu; return recebidas.length >= 4 && n && c.vivos.get(n) && !c.vivos.get(n).trabalhando; }; await ate(pronta);
     const novo = c.ler(id).seguiu; gravar(novo, [oi]);
     const r = await c.enviar({ id, caminho: pasta, texto: 'de novo' }); await z(50);
     const lista = c.listar(pasta).map((x) => x.id);

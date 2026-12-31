@@ -19,6 +19,7 @@ const codex = require('./codex');
 const antigravity = require('./antigravity');
 const pc = require('./pc');
 const jan = require('./janelas');
+const anexos = require('./anexos');
 const avisos = require('./avisos');
 const IA = (n) => { const m = Object.hasOwn(IAS, n) && IAS[n]; if (!m) throw new Error('IA desconhecida.'); return m; };
 const IAS = { claude, codex, antigravity };
@@ -44,7 +45,9 @@ const METODOS = {
   },
   enviar: (a) => enviar(a),
   responder: (a) => IA(a.ia).responder(a),
-  pedaco: (a) => claude.pedaco(a),
+  pedaco: (a) => anexos.pedaco(a, () => IA(a.ia || 'claude').ler(a.id, 1000)),
+  receberArquivo: anexos.receber,
+  acaoInteira: async ({ ia, ...a }) => { const { cru, ...r } = await IA(ia).acaoInteira(a); return r; },
   remoto: (a) => claude.remoto(a),
   ajustes: (a) => claude.ajustes({ ...a, caminho: a.id ? '' : pc.pasta(a.projeto) }),
   ajustar: (a) => claude.ajustar({ ...a, caminho: a.id ? '' : pc.pasta(a.projeto) }),
@@ -56,7 +59,8 @@ const METODOS = {
 // Uma mensagem por vez em cada conversa, e a mesma mensagem mandada de novo (a resposta se perdeu no caminho) não vira outra.
 const feitas = new Map(), filas = new Map();
 function enviar(a) {
-  const { chave, ...resto } = a, ia = resto.ia || 'claude';
+  const { chave, arquivos, ...resto } = a, ia = resto.ia || 'claude';
+  resto.texto = anexos.juntar(resto.texto, arquivos);
   const k = chave ? `${ia}:${chave}` : !resto.id && `${ia}:${resto.projeto}:${resto.texto}`; // sem chave (Fuseco), só conversa nova repetida
   const antes = k && feitas.get(k);
   if (antes) return antes;
@@ -90,7 +94,7 @@ async function ligar() {
   };
   avisos.vigiar((a) => fetch(`${PAINEL}/api/pc/aviso`, { method: 'POST', headers: { ...cab, 'Content-Type': 'application/json' }, body: JSON.stringify(a), signal: AbortSignal.timeout(15_000) }),
     () => Object.entries({ codex, antigravity }).flatMap(([ia, m]) => [...m.conversas].map(([id, c]) => ({ ia, id, pasta: c.pasta || '', estado: c.pedidos.size ? 'esperando' : c.trabalhando ? 'trabalhando' : 'parada' }))));
-  codex.iniciar();
+  codex.iniciar(); anexos.faxina();
   // Se este programa travar por alguns segundos, fica anotado: ajuda a separar da internet.
   let bateu = Date.now();
   setInterval(() => { const d = Date.now() - bateu - 1000; if (d > 3000) log(`o programa ficou parado ${Math.round(d / 1000)} s`); bateu = Date.now(); }, 1000).unref();

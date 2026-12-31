@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const anexos = require('./anexos');
 const claude = require('./claude');
 
 const CASA = process.env.FUSE_PC_CASA || path.join(process.env.APPDATA || os.homedir(), 'FuseRemoto');
@@ -163,7 +164,7 @@ async function disco({ caminho }) {
 }
 function pedacoDisco({ caminho, ini, tam }) {
   if (typeof caminho !== 'string' || !path.isAbsolute(caminho)) throw new Error('Arquivo inválido.');
-  return claude.trechoArquivo(path.resolve(caminho), ini, tam);
+  return anexos.trecho(path.resolve(caminho), ini, tam);
 }
 
 // ---- Git ----

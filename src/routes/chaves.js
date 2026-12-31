@@ -52,6 +52,19 @@ module.exports = (app, ctx) => {
       test: () => [`${assistant.URL_API}/models`, { Accept: 'application/json' }],
       after: () => assistant.analyze(db, ctx.loadState()),
     },
+    GROQ_API_KEY: {
+      name: 'Ditado', of: 'do ditado',
+      why: 'Faz o microfone do Programar e das Mensagens ouvir a fala inteira, com pausas, e escrever com mais precisão.',
+      steps: [
+        `Abra ${ext('https://console.groq.com/keys', 'a página de chaves da Groq')} e entre com a sua conta Google. O plano grátis serve para começar.`,
+        'Clique em <b>Create API Key</b> e, no nome, escreva <b>Fuse Control</b>.',
+        'Copie o código na hora: ele começa com <b>gsk_</b> e só aparece uma vez.',
+        'Cole no campo abaixo e clique em Testar e salvar.',
+      ],
+      note: 'O áudio do que você dita é enviado para a Groq, nos Estados Unidos, só para virar texto. O painel não guarda a gravação. O plano grátis tem limite por dia.',
+      test: () => ['https://api.groq.com/openai/v1/models', { Accept: 'application/json' }],
+      after: () => {},
+    },
   };
   const ERRORS = {
     formato: 'Isso não parece uma chave. Copie o código inteiro, sem espaços, e cole de novo.',

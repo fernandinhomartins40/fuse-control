@@ -78,7 +78,7 @@ test('arquivo mandado pelo Claude passa do PC para o celular, inteiro ou por fai
   t.after(() => { vivo = false; server.close(); server.closeAllConnections(); delete process.env.REMOTE_TOKEN; fs.rmSync(d, { recursive: true }); });
   (async () => { while (vivo) for (const p of (await (await fetch(`${base}/api/pc/pedidos`, { headers: chave })).json()).pedidos) atender(p).then((r) => fetch(`${base}/api/pc/resposta`, { method: 'POST', headers: { ...chave, 'Content-Type': 'application/json' }, body: JSON.stringify(r) })).catch(() => {}); })().catch(() => {});
   await new Promise((r) => setTimeout(r, 50));
-  const pega = (n, headers = {}, mais = '') => fetch(`${base}/vscode/arquivo?id=x&envio=envio1&n=${n}${mais}`, { headers, redirect: 'manual' });
+  const pega = (n, headers = {}, mais = '') => fetch(`${base}/vscode/arquivo?id=x&ref=${m.arquivos[n].ref}${mais}`, { headers, redirect: 'manual' });
   const corpo = async (r) => Buffer.from(await r.arrayBuffer());
   let r = await pega(0);
   assert.deepStrictEqual([r.status, r.headers.get('content-type'), r.headers.get('content-disposition')], [200, 'video/mp4', null]);
@@ -144,9 +144,9 @@ test('histórico do Claude vira mensagens limpas, sem avisos internos', () => {
     { type: 'assistant', uuid: '5', isSidechain: true, message: { content: [{ type: 'text', text: 'ajudante' }] } },
     { type: 'system', subtype: 'local_command', uuid: '6', content: '<local-command-stdout>\u001b[1mUso\u001b[0m 3%</local-command-stdout>' },
   ]);
-  assert.deepStrictEqual(m.map((x) => [x.de, x.texto]), [['voce', 'oi'], ['ia', 'olá'], ['acao', 'ls'], ['ia', 'Uso 3%']]);
-  assert.strictEqual(m[2].saida, 'a.txt');
-  assert.strictEqual(m[2].fazendo, 'Rodando comando: ls');
+  assert.deepStrictEqual(m.map((x) => [x.de, x.texto]), [['voce', 'oi'], ['acao', 'x'], ['ia', 'olá'], ['acao', 'ls'], ['ia', 'Uso 3%']]);
+  assert.strictEqual(m[3].saida, 'a.txt');
+  assert.strictEqual(m[3].fazendo, 'Rodando comando: ls');
 });
 
 test('conversa gravada no computador aparece na lista e abre', () => {

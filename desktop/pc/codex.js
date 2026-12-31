@@ -4,6 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const contas = require('./contas-codex');
+const anexos = require('./anexos');
 
 const POLITICA = { // os mesmos nomes de modo do Claude, para a tela ser uma só
   default: { approvalPolicy: 'untrusted', sandbox: 'workspace-write' },
@@ -67,17 +68,23 @@ function servidor(dir) {
 }
 
 const cortar = (t, n) => (t && t.length > n ? `${t.slice(0, n)}\n… (cortado)` : t || '');
-function mensagem(it, em) {
-  const acao = (nome, texto, detalhe, saida) => ({ id: it.id, de: 'acao', nome, fazendo: `${{ Comando: 'Rodando comando', Editou: 'Editando', 'Pesquisou na internet': 'Pesquisando na internet' }[nome] || nome}${texto ? `: ${String(texto).replace(/\s+/g, ' ').slice(0, 160)}` : ''}`, texto: String(texto || '').replace(/\s+/g, ' ').slice(0, 160), detalhe: cortar(detalhe, 3000), saida: cortar(saida, 3000), pronta: it.status !== 'inProgress', erro: ['failed', 'declined'].includes(it.status), em });
+function mensagem(it, em, max = 3000) {
+  const acao = (tipo, nome, texto, detalhe, saida, mais) => ({ id: it.id, de: 'acao', tipo, nome, fazendo: `${{ Comando: 'Rodando comando', Editou: 'Editando', 'Pesquisou na internet': 'Pesquisando na internet' }[nome] || nome}${texto ? `: ${String(texto).replace(/\s+/g, ' ').slice(0, 160)}` : ''}`, texto: String(texto || '').replace(/\s+/g, ' ').slice(0, 160), detalhe: cortar(detalhe, max), saida: cortar(saida, max), pronta: it.status !== 'inProgress', erro: ['failed', 'declined'].includes(it.status), ...mais, em });
   if (it.type === 'userMessage') {
     const texto = it.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n').replace(/^# Context from my IDE setup:[\s\S]*?## My request for Codex:\s*/, '').trim();
-    return { id: it.id, de: 'voce', texto: cortar(texto, 30000), imagens: it.content.filter((c) => /image/i.test(c.type)).length, em };
+    const s = anexos.separar(texto), fotos = it.content.map((c) => (c.type === 'image' ? anexos.imagemUrl(c.url) : c.type === 'localImage' ? anexos.publico(c.path) : null)).filter(Boolean);
+    return { id: it.id, de: 'voce', texto: cortar(s.texto, 30000), imagens: it.content.filter((c) => /image/i.test(c.type)).length, anexos: [...fotos, ...s.anexos], em };
   }
   if (it.type === 'agentMessage' || it.type === 'plan') return it.text?.trim() ? { id: it.id, de: 'ia', texto: cortar(it.text, 60000), em } : null;
-  if (it.type === 'commandExecution') return acao('Comando', it.command, it.command, it.aggregatedOutput);
-  if (it.type === 'fileChange') return acao('Editou', it.changes.map((c) => c.path.split(/[\\/]/).pop()).join(', '), it.changes.map((c) => `${c.path}\n${c.diff}`).join('\n\n'));
-  if (it.type === 'mcpToolCall') return acao(`${it.server}: ${it.tool}`, '', JSON.stringify(it.arguments, null, 1), it.error?.message);
-  if (it.type === 'webSearch') return acao('Pesquisou na internet', it.query, it.query);
+  if (it.type === 'reasoning') { const t = [...(it.summary || []), ...(it.summary?.length ? [] : it.content || [])].join('\n\n').trim(); return t ? acao('pensar', 'Pensou', t.replace(/[*#]/g, ''), t) : null; }
+  if (it.type === 'commandExecution') return acao('comando', 'Comando', it.command, it.command, it.aggregatedOutput, { erro: it.status === 'failed' || it.status === 'declined' || Boolean(it.exitCode) });
+  if (it.type === 'fileChange') { const l = it.changes.flatMap((c) => String(c.diff || '').split('\n')); return acao('editar', 'Editou', it.changes.map((c) => c.path.split(/[\\/]/).pop()).join(', '), it.changes.map((c) => `${c.path}\n${c.diff}`).join('\n\n'), '', { mais: l.filter((x) => /^\+(?!\+\+)/.test(x)).length, menos: l.filter((x) => /^-(?!--)/.test(x)).length }); }
+  if (it.type === 'mcpToolCall') { const c = Array.isArray(it.result?.content) ? it.result.content : [], f = c.filter((x) => x.type === 'image').map((x) => anexos.imagem(x.mimeType, x.data)).filter(Boolean); return acao('outro', `${it.server}: ${it.tool}`, '', JSON.stringify(it.arguments, null, 1), it.error?.message || c.map((x) => x.text || '').join('\n').trim(), f.length ? { imagens: f } : {}); }
+  if (it.type === 'webSearch') return acao('internet', 'Pesquisou na internet', it.query, it.query);
+  if (it.type === 'imageView') return acao('ler', 'Olhou imagem', String(it.path).split(/[\\/]/).pop(), it.path, '', { imagens: [anexos.publico(it.path)] });
+  if (it.type === 'imageGeneration') return it.savedPath ? { id: it.id, de: 'arquivo', texto: '', arquivos: [anexos.publico(it.savedPath)], em } : acao('outro', 'Criou imagem', it.revisedPrompt, it.revisedPrompt, it.failure ? 'Não deu certo.' : '');
+  if (it.type === 'collabAgentToolCall') return acao('ajudante', 'Ajudante', it.prompt, it.prompt);
+  if (it.type === 'dynamicToolCall') return acao('outro', it.tool, '', JSON.stringify(it.arguments, null, 1), (it.contentItems || []).map((x) => x.text || '').join('\n'));
   if (it.type === 'contextCompaction') return { id: it.id, de: 'aviso', texto: 'A conversa ficou longa e foi resumida aqui.', em };
   return null;
 }
@@ -167,7 +174,8 @@ function receber(s, m) {
     return;
   }
   if (!c) return;
-  if (m.method === 'turn/started') { c.trabalhando = true; c.turno = q.turn?.id; c.itens.clear(); }
+  if (m.method === 'turn/started') { c.trabalhando = true; c.turno = q.turn?.id; c.plano = null; c.itens.clear(); }
+  else if (m.method === 'turn/plan/updated') c.plano = (q.plan || []).map((x) => ({ texto: x.step, estado: { completed: 'feita', inProgress: 'fazendo' }[x.status] || '' }));
   else if (m.method === 'item/started' || m.method === 'item/completed') { c.itens.set(q.item.id, q.item); if (m.method === 'item/completed' && q.item.type === 'agentMessage') c.parcial = ''; }
   else if (m.method === 'item/agentMessage/delta') { if (c.parcialDe !== q.itemId) { c.parcialDe = q.itemId; c.parcial = ''; } c.parcial += q.delta || ''; }
   else if (m.method === 'serverRequest/resolved') c.pedidos.delete(String(q.requestId));
@@ -187,7 +195,7 @@ async function listar(caminho, limite = 25) {
   const p = path.resolve(caminho);
   const cwd = [...new Set([p, p[0].toLowerCase() + p.slice(1), p[0].toUpperCase() + p.slice(1)])];
   const r = await s.pedir('thread/list', { cwd, limit: limite, sortKey: 'updated_at', sourceKinds: ['cli', 'vscode', 'exec', 'appServer'] });
-  return r.data.map((t) => { arquivos.set(t.id, t.path); return { ia: 'codex', id: t.id, titulo: (t.name || t.preview || 'Conversa').replace(/\s+/g, ' ').slice(0, 120), em: (t.recencyAt || t.updatedAt) * 1000, situacao: situacao(t.id, t.path) }; });
+  return r.data.map((t) => { arquivos.set(t.id, t.path); return { ia: 'codex', id: t.id, titulo: (t.name || anexos.separar(t.preview).texto || 'Conversa').replace(/\s+/g, ' ').slice(0, 120), em: (t.recencyAt || t.updatedAt) * 1000, situacao: situacao(t.id, t.path) }; });
 }
 async function versao(id) {
   let st = null;
@@ -205,12 +213,13 @@ async function ler(id, limite = 60) {
   const por = (it, em) => { if (vistos.has(it.id)) return; vistos.add(it.id); const m = mensagem(c?.itens.get(it.id) || it, em); if (m) msgs.push(m); };
   for (const turno of t?.turns || []) for (const it of turno.items) por(it, (turno.startedAt || 0) * 1000);
   if (c?.trabalhando) for (const it of c.itens.values()) por(it, Date.now());
+  if (c?.plano?.length) msgs.push({ id: 'plano', de: 'tarefas', itens: c.plano, em: 0 });
   const sit = situacao(id, t?.path);
   const u = msgs.findLast((m) => m.de === 'acao' && !m.pronta);
   const texto = c?.parcial ? 'Escrevendo a resposta' : u ? u.fazendo : 'Pensando';
   if (c && c.agora?.texto !== texto) c.agora = { texto, desde: Date.now() };
   const agora = sit === 'trabalhando' || sit === 'trabalhando_pc' ? { texto, ms: c?.agora ? Date.now() - c.agora.desde : 0 } : null;
-  return { versao: v, limite: Boolean(c?.limite), agora, remoto: '', remotoErro: '', titulo: (t?.name || t?.preview || 'Nova conversa').replace(/\s+/g, ' ').slice(0, 120), situacao: sit, mensagens: msgs.slice(-limite), temMais: msgs.length > limite, parcial: c?.parcial || '', erro: c?.erro || '', modo: c?.modo || null, pedidos: c ? [...c.pedidos.values()].map((x) => x.publico) : [] };
+  return { versao: v, limite: Boolean(c?.limite), agora, remoto: '', remotoErro: '', titulo: (t?.name || anexos.separar(t?.preview).texto || 'Nova conversa').replace(/\s+/g, ' ').slice(0, 120), situacao: sit, mensagens: msgs.slice(-limite), temMais: msgs.length > limite, parcial: c?.parcial || '', erro: c?.erro || '', modo: c?.modo || null, pedidos: c ? [...c.pedidos.values()].map((x) => x.publico) : [] };
 }
 
 async function enviar({ id, caminho, texto, imagens = [], modo = 'auto', assumir = false }) {
@@ -249,6 +258,12 @@ async function parar(id) {
   await c.srv.pedir('turn/interrupt', { threadId: id, turnId: c.turno });
   return { ok: true };
 }
+async function acaoInteira({ id, acao }) {
+  const s = await servidor(), t = (await s.pedir('thread/read', { threadId: id, includeTurns: true })).thread;
+  const it = conversas.get(id)?.itens.get(acao) || t.turns.flatMap((x) => x.items).find((x) => x.id === acao);
+  if (!it) throw new Error('Não achei esta ação na conversa.');
+  return mensagem(it, 0, 400_000);
+}
 function pararTudo() { for (const s of abertos) s.proc.kill(); }
 
-module.exports = { listar, ler, versao, enviar, responder, parar, pararTudo, conversas, verContas, trocarConta, conferirConta, entrarConta, remotoGeral, iniciar, continuar };
+module.exports = { acaoInteira, mensagem, listar, ler, versao, enviar, responder, parar, pararTudo, conversas, verContas, trocarConta, conferirConta, entrarConta, remotoGeral, iniciar, continuar };

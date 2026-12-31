@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const express = require('express');
 
 // Método -> prazo em ms. Só estes chegam ao PC.
-const METODOS = { projetos: 30e3, pastas: 40e3, criarPasta: 40e3, repos: 60e3, clonar: 40e3, abrirVscode: 40e3, arquivos: 40e3, lerArquivo: 30e3, salvarArquivo: 40e3, buscar: 40e3, disco: 40e3, pedacoDisco: 60e3, gitEstado: 40e3, gitDiff: 40e3, gitCommit: 60e3, gitEnviar: 40e3, gitReceber: 40e3, terminal: 40e3, lerTarefa: 40e3, tarefas: 40e3, pararTarefa: 40e3, conversas: 60e3, conversa: 60e3, enviar: 60e3, responder: 40e3, remoto: 40e3, pedaco: 60e3, ajustes: 60e3, ajustar: 60e3, contas: 40e3, trocarConta: 40e3, conferirConta: 100e3, entrarConta: 60e3, continuar: 60e3, paradas: 40e3, remotoGeral: 80e3, parar: 40e3, pararTudo: 40e3, janelas: 40e3, janela: 40e3, verJanela: 40e3, controlesJanela: 60e3, usarControle: 40e3, tocarJanela: 40e3, rolarJanela: 40e3, escreverJanela: 80e3, programas: 50e3, abrirPrograma: 60e3 };
+const METODOS = { projetos: 30e3, pastas: 40e3, criarPasta: 40e3, repos: 60e3, clonar: 40e3, abrirVscode: 40e3, arquivos: 40e3, lerArquivo: 30e3, salvarArquivo: 40e3, buscar: 40e3, disco: 40e3, pedacoDisco: 60e3, gitEstado: 40e3, gitDiff: 40e3, gitCommit: 60e3, gitEnviar: 40e3, gitReceber: 40e3, terminal: 40e3, lerTarefa: 40e3, tarefas: 40e3, pararTarefa: 40e3, conversas: 60e3, conversa: 60e3, enviar: 60e3, receberArquivo: 60e3, acaoInteira: 60e3, responder: 40e3, remoto: 40e3, pedaco: 60e3, ajustes: 60e3, ajustar: 60e3, contas: 40e3, trocarConta: 40e3, conferirConta: 100e3, entrarConta: 60e3, continuar: 60e3, paradas: 40e3, remotoGeral: 80e3, parar: 40e3, pararTudo: 40e3, janelas: 40e3, janela: 40e3, verJanela: 40e3, controlesJanela: 60e3, usarControle: 40e3, tocarJanela: 40e3, rolarJanela: 40e3, escreverJanela: 80e3, programas: 50e3, abrirPrograma: 60e3 };
 const REGISTRAR = new Set(['criarPasta', 'clonar', 'abrirVscode', 'salvarArquivo', 'gitCommit', 'gitEnviar', 'gitReceber', 'terminal', 'enviar', 'remoto', 'ajustar', 'trocarConta', 'entrarConta', 'continuar', 'remotoGeral', 'parar', 'pararTudo', 'janela', 'abrirPrograma']);
 const state = { at: 0, fila: [], espera: null, pendentes: new Map(), lote: 0, entregue: [] };
 
@@ -63,22 +63,23 @@ module.exports = (app, ctx) => {
   // ---- Dono, no celular ----
   const pagina = (corpo, scripts = []) => views.page('VS Code, Fuse Control', `<link rel="stylesheet" href="${views.asset('vscode.css')}">${corpo}`, { app: false, scripts });
 
-  const ICONES = ['arrow-left', 'arrow-up', 'chevron-right', 'plus', 'search', 'folder', 'file', 'folder-git-2', 'terminal', 'messages', 'git-branch', 'square', 'x', 'image', 'monitor', 'external-link', 'users', 'ellipsis', 'rocket', 'circle-check', 'triangle-alert', 'log-out', 'pencil', 'copy', 'plug', 'mic', 'sliders', 'download', 'hard-drive', 'share-2', 'keyboard', 'maximize'];
+  const ICONES = ['arrow-left', 'arrow-up', 'chevron-right', 'plus', 'search', 'folder', 'file', 'folder-git-2', 'terminal', 'messages', 'git-branch', 'square', 'x', 'image', 'monitor', 'external-link', 'users', 'ellipsis', 'rocket', 'circle-check', 'triangle-alert', 'log-out', 'pencil', 'copy', 'plug', 'mic', 'sliders', 'download', 'hard-drive', 'share-2', 'keyboard', 'maximize', 'paperclip', 'globe', 'lightbulb', 'bot', 'list-checks'];
 
   // Arquivo que o Claude mandou na conversa, ou qualquer um dos discos (`caminho`): vem do PC em pedaços e passa direto, sem ficar guardado aqui.
   // Aceita Range, que é como o celular toca vídeo.
   const TIPOS = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf' };
   const PEDACO = 1024 * 1024;
   app.get('/vscode/arquivo', requireLogin, async (req, res) => {
-    const { id, envio, n, baixar, caminho } = req.query;
+    const { id, ia, ref, envio, n, baixar, caminho } = req.query;
     if (!online()) return res.status(503).type('text').send('O computador está desligado ou sem internet.');
-    const pegar = (ini, tam) => (caminho ? pedir('pedacoDisco', { caminho: String(caminho), ini, tam }) : pedir('pedaco', { id: String(id), envio: String(envio), n: Number(n), ini, tam }));
+    const pegar = (ini, tam) => (caminho ? pedir('pedacoDisco', { caminho: String(caminho), ini, tam }) : pedir('pedaco', { id: String(id), ia: String(ia || 'claude'), ref: String(ref || ''), envio: String(envio), n: Number(n), ini, tam }));
     const cab = await pegar(0, 0);
     if (!cab.ok) return res.status(404).type('text').send(cab.erro);
     const { nome, total } = cab.dados, tipo = TIPOS[nome.split('.').pop().toLowerCase()];
     // Só mídia e PDF abrem no navegador; página ou SVG rodaria código com o login do painel.
     if (baixar || !tipo) res.attachment(nome);
-    res.set({ 'Content-Type': tipo || 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-store', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; media-src 'self'" });
+    res.set({ 'Content-Type': tipo || 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Cache-Control': ref && nome.startsWith('imagem-') ? 'private, max-age=604800, immutable' : 'private, no-store', // o nome da imagem vem do conteúdo
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; media-src 'self'" });
     const faixa = total ? req.range(total) : undefined;
     if (faixa === -1) return res.status(416).set('Content-Range', `bytes */${total}`).end();
     let ini = 0, fim = total - 1;

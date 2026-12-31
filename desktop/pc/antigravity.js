@@ -3,6 +3,7 @@ const { spawn, execFile } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const anexos = require('./anexos');
 
 const EXE = process.env.FUSE_AGY || path.join(process.env.LOCALAPPDATA || os.homedir(), 'agy', 'bin', 'agy.exe');
 const GRAVADAS = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'conversations');
@@ -50,14 +51,17 @@ function servidor() {
 }
 
 const NOME = { edit: ['Editou', 'Editando'], delete: ['Apagou', 'Apagando'], move: ['Moveu', 'Movendo'], execute: ['Comando', 'Rodando comando'], read: ['Leu', 'Lendo'], search: ['Procurou', 'Procurando'], fetch: ['Pesquisou na internet', 'Pesquisando na internet'], think: ['Pensou', 'Pensando'] };
-function acao(antes, u) {
+const TIPO = { edit: 'editar', delete: 'editar', move: 'editar', execute: 'comando', read: 'ler', search: 'procurar', fetch: 'internet', think: 'pensar' };
+function acao(antes, u, max = 3000) {
   const x = { ...antes?.cru, ...Object.fromEntries(Object.entries(u).filter(([, v]) => v != null)) };
   const [nome, fazendo] = NOME[x.kind] || [x.name || 'Ação', x.name || 'Trabalhando'];
   const arq = x.locations?.[0]?.path, r = x.rawInput || {};
   const texto = String(x.kind === 'execute' ? r.CommandLine || x.title : arq ? arq.split(/[\\/]/).pop() : x.title || '').replace(/\s+/g, ' ').slice(0, 160);
   const partes = Array.isArray(x.content) ? x.content : [];
   const mudou = partes.filter((c) => c.type === 'diff').map((c) => [c.path, c.oldText && `- ${c.oldText.split('\n').join('\n- ')}`, `+ ${String(c.newText || '').split('\n').join('\n+ ')}`].filter(Boolean).join('\n')).join('\n\n');
-  return { id: x.toolCallId, de: 'acao', nome, fazendo: `${fazendo}${texto ? `: ${texto}` : ''}`, texto, detalhe: cortar(mudou || r.CommandLine || JSON.stringify(r, null, 1), 3000), saida: cortar(partes.filter((c) => c.type === 'content').map((c) => c.content?.text || '').join('\n'), 3000), pronta: ['completed', 'failed'].includes(x.status), erro: x.status === 'failed', em: antes?.em ?? 0, cru: x };
+  const d = partes.filter((c) => c.type === 'diff'), conta = (t) => (t ? String(t).split('\n').length : 0);
+  const imagens = partes.filter((c) => c.type === 'content' && c.content?.type === 'image').map((c) => anexos.imagem(c.content.mimeType, c.content.data)).filter(Boolean);
+  return { id: x.toolCallId, de: 'acao', tipo: TIPO[x.kind] || 'outro', ...(d.length && { mais: d.reduce((n, c) => n + conta(c.newText), 0), menos: d.reduce((n, c) => n + conta(c.oldText), 0) }), ...(imagens.length && { imagens }), nome, fazendo: `${fazendo}${texto ? `: ${texto}` : ''}`, texto, detalhe: cortar(mudou || r.CommandLine || JSON.stringify(r, null, 1), max), saida: cortar(partes.filter((c) => c.type === 'content').map((c) => c.content?.text || '').join('\n'), max), pronta: ['completed', 'failed'].includes(x.status), erro: x.status === 'failed', em: antes?.em ?? 0, cru: x };
 }
 
 function receber(s, m) {
@@ -80,12 +84,19 @@ function receber(s, m) {
     if (fim?.de === 'ia' && fim.parte === u.messageId) fim.texto += t; else if (t) c.itens.push({ id: `m${c.itens.length}`, de: 'ia', texto: t, parte: u.messageId, em });
   } else if (u.sessionUpdate === 'user_message_chunk') {
     if (!c.lendo) return; // a mensagem mandada daqui já está na lista
-    const img = u.content?.type === 'image' ? 1 : 0, t = u.content?.text || '';
-    if (fim?.de === 'voce') { fim.texto += t; fim.imagens += img; } else c.itens.push({ id: `m${c.itens.length}`, de: 'voce', texto: t, imagens: img, em });
+    const f = u.content?.type === 'image' ? [anexos.imagem(u.content.mimeType, u.content.data)].filter(Boolean) : [], t = u.content?.text || '';
+    if (fim?.de === 'voce') { fim.texto += t; fim.anexos.push(...f); } else c.itens.push({ id: `m${c.itens.length}`, de: 'voce', texto: t, anexos: f, em });
   } else if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') {
     const i = c.itens.findIndex((x) => x.id === u.toolCallId);
     if (i < 0) c.itens.push(acao({ em }, u)); else c.itens[i] = acao(c.itens[i], u);
-  } else if (u.sessionUpdate === 'session_info_update') { if (u.title) c.titulo = u.title; } else if (u.sessionUpdate !== 'agent_thought_chunk') return;
+  } else if (u.sessionUpdate === 'agent_thought_chunk') {
+    const t = u.content?.text || '';
+    if (fim?.tipo === 'pensar' && fim.solto) fim.detalhe += t; else if (t.trim()) c.itens.push({ id: `m${c.itens.length}`, de: 'acao', tipo: 'pensar', solto: true, nome: 'Pensou', fazendo: 'Pensando', texto: '', detalhe: t, pronta: true, erro: false, em });
+  } else if (u.sessionUpdate === 'plan') {
+    const itens = (u.entries || []).map((x) => ({ texto: x.content, estado: { completed: 'feita', in_progress: 'fazendo' }[x.status] || '' }));
+    const a = c.itens.findLast((x) => x.de === 'tarefas' || x.de === 'voce'); // uma lista por pedido, sempre a mais nova
+    if (a?.de === 'tarefas') a.itens = itens; else if (itens.length) c.itens.push({ id: `m${c.itens.length}`, de: 'tarefas', itens, em });
+  } else if (u.sessionUpdate === 'session_info_update') { if (u.title) c.titulo = u.title; } else return;
   c.ver++;
 }
 
@@ -98,7 +109,7 @@ async function todas() {
   return out;
 }
 async function listar(caminho, limite = 25) {
-  const l = (await todas()).filter((x) => mesma(x.cwd, caminho)).map((x) => ({ ia: 'antigravity', id: x.sessionId, titulo: String(conversas.get(x.sessionId)?.titulo || x.title || 'Conversa').replace(/\s+/g, ' ').slice(0, 120), em: Date.parse(x.updatedAt) || 0, situacao: situacao(x.sessionId) }));
+  const l = (await todas()).filter((x) => mesma(x.cwd, caminho)).map((x) => ({ ia: 'antigravity', id: x.sessionId, titulo: (anexos.separar(conversas.get(x.sessionId)?.titulo || x.title).texto || 'Conversa').replace(/\s+/g, ' ').slice(0, 120), em: Date.parse(x.updatedAt) || 0, situacao: situacao(x.sessionId) }));
   for (const [id, c] of conversas) if (c.itens.length && mesma(c.pasta, caminho) && !l.some((x) => x.id === id)) l.push({ ia: 'antigravity', id, titulo: c.titulo || 'Nova conversa', em: Date.now(), situacao: situacao(id) });
   return l.sort((a, b) => b.em - a.em).slice(0, limite);
 }
@@ -122,14 +133,18 @@ async function ler(id, limite = 60) {
   const c = vivo(id), sit = situacao(id), u = c.itens.at(-1);
   const texto = u?.de === 'acao' && !u.pronta ? u.fazendo : u?.de === 'ia' ? 'Escrevendo a resposta' : 'Pensando';
   if (c.agora?.texto !== texto) c.agora = { texto, desde: Date.now() };
-  return { versao: versao(id), agora: sit === 'trabalhando' ? { texto, ms: Date.now() - c.agora.desde } : null, remoto: '', remotoErro: '', titulo: c.titulo.replace(/\s+/g, ' ').slice(0, 120) || 'Nova conversa', situacao: sit,
-    mensagens: c.itens.slice(-limite).map(({ cru, parte, ...m }) => ({ ...m, texto: cortar(m.texto, 60000) })), temMais: c.itens.length > limite, parcial: '', erro: c.erro, modo: c.modo, pedidos: [...c.pedidos.values()].map((p) => p.publico) };
+  return { versao: versao(id), agora: sit === 'trabalhando' ? { texto, ms: Date.now() - c.agora.desde } : null, remoto: '', remotoErro: '', titulo: anexos.separar(c.titulo).texto.replace(/\s+/g, ' ').slice(0, 120) || 'Nova conversa', situacao: sit,
+    mensagens: c.itens.slice(-limite).map(({ cru, parte, solto, ...m }) => {
+      if (m.de === 'voce') { const s = anexos.separar(m.texto); return { ...m, texto: cortar(s.texto, 60000), anexos: [...m.anexos, ...s.anexos] }; }
+      if (solto) return { ...m, texto: m.detalhe.replace(/[*#]/g, '').replace(/\s+/g, ' ').trim().slice(0, 160), detalhe: cortar(m.detalhe.trim(), 3000) };
+      return m.de === 'tarefas' ? m : { ...m, texto: cortar(m.texto, 60000) };
+    }), temMais: c.itens.length > limite, parcial: '', erro: c.erro, modo: c.modo, pedidos: [...c.pedidos.values()].map((p) => p.publico) };
 }
 
 async function enviar({ id, caminho, texto, imagens = [], modo = 'auto' }) {
   if (!Object.hasOwn(MODO, modo)) throw new Error('modo inválido');
   const prompt = imagens.slice(0, 6).filter((i) => /^image\/(jpeg|png|webp)$/.test(i?.tipo) && typeof i.dados === 'string').map((i) => ({ type: 'image', mimeType: i.tipo, data: i.dados }));
-  const n = prompt.length, t = String(texto || '').trim();
+  const fotos = prompt.map((i) => anexos.imagem(i.mimeType, i.data)).filter(Boolean), t = String(texto || '').trim();
   if (t) prompt.push({ type: 'text', text: t });
   if (!prompt.length) throw new Error('Escreva a mensagem.');
   try {
@@ -140,7 +155,7 @@ async function enviar({ id, caminho, texto, imagens = [], modo = 'auto' }) {
     if (c.trabalhando) throw new Error('Espere o Antigravity terminar, ou toque em Parar.');
     Object.assign(c, { trabalhando: true, erro: '' });
     try { if (c.modo !== modo) { await s.pedir('session/set_mode', { sessionId: id, modeId: MODO[modo] }); c.modo = modo; } } catch (e) { c.trabalhando = false; throw e; }
-    c.itens.push({ id: `m${c.itens.length}`, de: 'voce', texto: t, imagens: n, em: Date.now() });
+    c.itens.push({ id: `m${c.itens.length}`, de: 'voce', texto: t, anexos: fotos, em: Date.now() });
     c.ver++;
     s.pedir('session/prompt', { sessionId: id, prompt }, 0).then((r) => { if (r?.stopReason === 'cancelled') c.itens.push({ id: `m${c.itens.length}`, de: 'aviso', texto: 'Você interrompeu.', em: Date.now() }); else if (r?.stopReason && r.stopReason !== 'end_turn') c.erro = 'O Antigravity parou antes de terminar.'; }, (e) => { c.erro = erroDe(e); })
       .finally(() => { c.trabalhando = false; c.pedidos.clear(); c.lidaEm = Date.now(); c.ver++; });
@@ -162,6 +177,11 @@ function parar(id) {
   for (const p of c.pedidos.values()) srv.escrever({ id: p.rpc, result: { outcome: { outcome: 'cancelled' } } });
   c.pedidos.clear(); c.ver++;
   return { ok: true };
+}
+function acaoInteira({ id, acao: a }) {
+  const i = conversas.get(id)?.itens.find((x) => x.id === a);
+  if (!i) throw new Error('Não achei esta ação na conversa.');
+  return i.cru ? acao(i, i.cru, 400_000) : i;
 }
 function pararTudo() { srv?.proc.kill(); }
 setInterval(() => { if (srv && Date.now() - ultimo > OCIOSO && ![...conversas.values()].some((c) => c.trabalhando || c.pedidos.size)) srv.proc.kill(); }, 60_000).unref();
@@ -188,4 +208,4 @@ async function remotoGeral({ ligar }) {
   return verContas();
 }
 
-module.exports = { listar, ler, versao, enviar, responder, parar, pararTudo, conversas, verContas, conferirConta, remotoGeral, limitesDe };
+module.exports = { acaoInteira, listar, ler, versao, enviar, responder, parar, pararTudo, conversas, verContas, conferirConta, remotoGeral, limitesDe };

@@ -169,7 +169,8 @@
       } catch (e) { if (vivo && primeira) msgs.replaceChildren(h('li', { class: 'msg-nota' }, e.message)); }
     }
     async function sugerir() {
-      calar(); ideia.disabled = true; nota.textContent = 'A IA está escrevendo uma sugestão…';
+      if (!await calar.terminar()) return;
+      ideia.disabled = true; nota.textContent = 'A IA está escrevendo uma sugestão…';
       try {
         const r = await api('caixa/sugerir', { id, pedido: campo.value.trim() });
         if (!vivo) return;
@@ -179,7 +180,11 @@
     }
     async function enviar(e) {
       e.preventDefault();
-      calar();
+      if (quieto) return;
+      manda.disabled = true;
+      const falou = await calar.terminar(); // a fala ainda gravando entra na mensagem
+      manda.disabled = false;
+      if (!falou || !vivo) return;
       const texto = campo.value.trim(), f = arq.files[0];
       if ((!texto && !f) || quieto) return;
       quieto = true; manda.disabled = true; nota.textContent = 'Enviando…';

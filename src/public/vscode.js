@@ -75,19 +75,63 @@
     try { return await fn(); } catch (e) { alert(e.message); } finally { botao.disabled = false; }
   }
 
-  // ---- Texto do Claude (markdown) sem nunca usar HTML vindo de fora ----
+  const copiar = (rotulo, texto) => { const b = h('button', { type: 'button', class: 'vs-copia', onclick: async () => { try { await navigator.clipboard.writeText(texto()); b.lastChild.textContent = 'Copiado'; } catch { b.lastChild.textContent = 'Não copiou'; } setTimeout(() => { b.lastChild.textContent = rotulo; }, 1600); } }, ic('copy'), h('span', {}, rotulo)); return b; };
+  function verFoto(url, nome) {
+    const cx = h('dialog', { class: 'vs-foto', 'aria-label': nome, onclose: () => cx.remove(), onclick: (e) => { if (!e.target.closest('a')) cx.close(); } }, h('img', { src: url, alt: nome }), h('div', {}, !url.startsWith('data:') && h('a', { href: `${url}&baixar=1`, download: nome, class: 'vs-ic', 'aria-label': 'Baixar' }, ic('download')), icBtn('x', 'Fechar', () => cx.close())));
+    raiz.append(cx); cx.showModal();
+  }
+
+  // ---- Código colorido ----
+  const PALAVRAS = /^(?:abstract|and|as|async|await|break|case|catch|class|const|continue|def|default|del|delete|do|echo|elif|else|enum|except|export|extends|false|False|finally|fn|for|foreach|from|func|function|if|implements|import|in|interface|is|lambda|let|match|new|nil|None|not|null|of|or|param|pass|private|protected|public|raise|return|select|SELECT|FROM|WHERE|INSERT|UPDATE|DELETE|JOIN|ORDER|BY|LIMIT|self|static|struct|super|switch|then|this|throw|true|True|try|type|typeof|undefined|use|var|void|while|with|yield|fi|done|esac)$/;
+  const linhasDiff = (t) => t.split('\n').map((l) => h('span', { class: /^\+(?!\+\+ )/.test(l) ? 'mais' : /^-(?!-- )/.test(l) ? 'menos' : l.startsWith('@@') ? 'onde' : '' }, l));
+  function realce(t, lingua = '') {
+    if (t.length > 30000 || /^(text|txt|markdown|md)$/i.test(lingua)) return [t];
+    const cerquilha = /^(py|python|sh|bash|zsh|shell|ps1|powershell|yaml|yml|toml|rb|ruby|dockerfile)$/i.test(lingua);
+    const re = new RegExp(`(${cerquilha ? '#[^\\n]*' : '\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/|<!--[\\s\\S]*?-->'})|("(?:\\\\.|[^"\\\\\\n])*"|'(?:\\\\.|[^'\\\\\\n])*'|\`(?:\\\\.|[^\`\\\\])*\`)|\\b(\\d[\\w.]*)\\b|([A-Za-z_$][\\w$]*)`, 'g');
+    const out = []; let i = 0, m;
+    while ((m = re.exec(t))) {
+      const c = m[1] ? 'co' : m[2] ? 'tx' : m[3] ? 'nu' : PALAVRAS.test(m[4]) ? 'pa' : t[re.lastIndex] === '(' ? 'fu' : '';
+      if (c) { out.push(t.slice(i, m.index), h('span', { class: `c-${c}` }, m[0])); i = re.lastIndex; }
+    }
+    out.push(t.slice(i));
+    return out;
+  }
+  const codigo = (t, lingua) => h('div', { class: 'vs-cod' }, h('div', {}, h('span', {}, lingua || 'código'), copiar('Copiar', () => t)), h('pre', {}, h('code', { class: lingua === 'diff' ? 'vs-diff' : '' }, lingua === 'diff' ? linhasDiff(t) : realce(t, lingua))));
+
+  // ---- Texto da IA (markdown) sem nunca usar HTML vindo de fora ----
+  let pastaMd = ''; // projeto da conversa aberta: link para arquivo dele abre aqui mesmo
+  function linkMd(rotulo, url) {
+    if (/^https?:\/\//.test(url)) return h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, rotulo);
+    let rel = url.replace(/[#?].*$/, '').replace(/:\d+(-\d+)?$/, ''); try { rel = decodeURIComponent(rel); } catch { /* fica como veio */ }
+    rel = rel.replace(/\\/g, '/').replace(/^\.\//, '');
+    const base = `${pastaMd.replace(/\\/g, '/')}/`;
+    if (rel.toLowerCase().startsWith(base.toLowerCase())) rel = rel.slice(base.length);
+    if (!pastaMd || !rel || rel.endsWith('/') || /^([a-z]:|\/|\.\.|[a-z]+:)/i.test(rel)) return h('b', {}, rotulo);
+    return h('a', { href: `#/arquivo?${new URLSearchParams({ d: pastaMd, rel })}`, class: 'vs-arq' }, rotulo);
+  }
   function linhaMd(t) {
     const out = [];
-    const re = /`([^`]+)`|\*\*([^*]+(?:\*(?!\*)[^*]*)*)\*\*|\[([^\]]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>()]+)/g;
+    const re = /`([^`]+)`|\*\*([^*]+(?:\*(?!\*)[^*]*)*)\*\*|\[([^\]]+)\]\(<?([^)\s>]+)>?\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?])|~~([^~]+)~~|\*([^\s*](?:[^*\n]*[^\s*])?)\*/g;
     let i = 0, m;
     while ((m = re.exec(t))) {
       out.push(t.slice(i, m.index)); i = re.lastIndex;
       if (m[1]) out.push(h('code', {}, m[1]));
       else if (m[2]) out.push(h('b', {}, linhaMd(m[2])));
-      else { const url = m[4] || m[5]; out.push(/^https?:\/\//.test(url) ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, m[3] || url) : h('b', {}, m[3])); }
+      else if (m[6]) out.push(h('s', {}, m[6]));
+      else if (m[7]) out.push(h('em', {}, m[7]));
+      else out.push(linkMd(m[3] || m[5], m[4] || m[5]));
     }
     out.push(t.slice(i));
     return out;
+  }
+  const LI = /^(\s*)(?:([-*+])|(\d+)[.)])\s+(.*)/;
+  function listaMd(itens) {
+    const n = itens[0].nivel, l = [];
+    for (const x of itens) if (x.nivel > n && l.length) l.at(-1).dentro.push(x); else l.push({ ...x, dentro: [] });
+    return h(itens[0].num ? 'ol' : 'ul', itens[0].num ? { start: itens[0].num } : {}, l.map((x) => {
+      const c = x.texto.match(/^\[([ xX])\]\s+(.*)/);
+      return h('li', { class: c ? `vs-marca${c[1] === ' ' ? '' : ' feita'}` : '' }, linhaMd(c ? c[2] : x.texto), x.dentro.length ? listaMd(x.dentro) : '');
+    }));
   }
   function md(texto) {
     const out = [], ls = texto.split('\n');
@@ -95,24 +139,25 @@
     for (let i = 0; i < ls.length; i++) {
       const l = ls[i];
       if (!l.trim()) continue;
-      if (/^\s*```/.test(l)) { const c = []; while (++i < ls.length && !/^\s*```/.test(ls[i])) c.push(ls[i]); out.push(h('pre', {}, h('code', {}, c.join('\n')))); continue; }
-      const t = l.match(/^#{1,6}\s+(.*)/);
-      if (t) { out.push(h('h3', {}, linhaMd(t[1]))); continue; }
-      if (/^\s*([-*_])\1{2,}\s*$/.test(l)) continue;
+      const cerca = l.match(/^(\s*)(`{3,}|~{3,})\s*([\w+#.-]*)/);
+      if (cerca) { const c = []; while (++i < ls.length && !ls[i].trim().startsWith(cerca[2])) c.push(ls[i].startsWith(cerca[1]) ? ls[i].slice(cerca[1].length) : ls[i]); out.push(codigo(c.join('\n'), cerca[3])); continue; }
+      const t = l.match(/^(#{1,6})\s+(.*)/);
+      if (t) { out.push(h(t[1].length < 3 ? 'h3' : 'h4', {}, linhaMd(t[2]))); continue; }
+      if (/^\s*([-*_])\1{2,}\s*$/.test(l)) { out.push(h('hr')); continue; }
+      if (/^\s*>/.test(l)) { const c = [l]; while (/^\s*>/.test(ls[i + 1] || '')) c.push(ls[++i]); out.push(h('blockquote', {}, md(c.map((x) => x.replace(/^\s*>\s?/, '')).join('\n')))); continue; }
       if (l.includes('|') && /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(ls[i + 1] || '')) {
         const linhas = []; const cab = cel(l); i++;
         while (ls[i + 1]?.includes('|')) linhas.push(cel(ls[++i]));
         out.push(h('div', { class: 'vs-tab' }, h('table', {}, h('tr', {}, cab.map((c) => h('th', {}, linhaMd(c)))), linhas.map((r) => h('tr', {}, r.map((c) => h('td', {}, linhaMd(c)))))))); continue;
       }
-      const li = /^\s*(?:([-*+])|(\d+)[.)])\s+(.*)/;
-      if (li.test(l)) {
-        const num = l.match(li)[2], itens = [];
-        for (; i < ls.length; i++) { const m = ls[i].match(li); if (m) itens.push(m[3]); else if (ls[i].trim() && /^\s{2,}/.test(ls[i]) && itens.length) itens[itens.length - 1] += ` ${ls[i].trim()}`; else break; }
+      if (LI.test(l)) {
+        const itens = [];
+        for (; i < ls.length; i++) { const m = ls[i].match(LI); if (m) itens.push({ nivel: m[1].length, num: m[3], texto: m[4] }); else if (ls[i].trim() && /^\s{2,}/.test(ls[i]) && !/^\s*(```|~~~)/.test(ls[i])) itens.at(-1).texto += ` ${ls[i].trim()}`; else if (!ls[i].trim() && LI.test(ls[i + 1] || '')) continue; else break; }
         i--;
-        out.push(h(num ? 'ol' : 'ul', num ? { start: num } : {}, itens.map((x) => h('li', {}, linhaMd(x))))); continue;
+        out.push(listaMd(itens)); continue;
       }
-      const p = [l.replace(/^>\s?/, '')];
-      while (ls[i + 1]?.trim() && !/^\s*(```|#{1,6}\s|[-*+]\s|\d+[.)]\s)/.test(ls[i + 1]) && !ls[i + 1].includes('|')) p.push(ls[++i].replace(/^>\s?/, ''));
+      const p = [l];
+      while (ls[i + 1]?.trim() && !/^\s*(```|~~~|#{1,6}\s|>|[-*+]\s|\d+[.)]\s)/.test(ls[i + 1]) && !ls[i + 1].includes('|')) p.push(ls[++i]);
       out.push(h('p', {}, p.flatMap((x, k) => (k ? [h('br'), ...linhaMd(x)] : linhaMd(x)))));
     }
     return out;
@@ -197,43 +242,107 @@
       return { tipo: 'image/jpeg', dados: dados.slice(dados.indexOf(',') + 1), url: dados };
     } finally { URL.revokeObjectURL(url); }
   }
+  // Arquivo de qualquer tipo sobe em pedaços direto para o computador; pedaço que falhou vai de novo.
+  const sorteio = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+  const base64 = (b) => new Promise((ok, no) => { const l = new FileReader(); l.onload = () => ok(l.result.slice(l.result.indexOf(',') + 1)); l.onerror = () => no(new Error('Não consegui ler este arquivo.')); l.readAsDataURL(b); });
+  async function subir(x, arquivo, mudou) {
+    const chave = sorteio(), P = 1_500_000;
+    for (let ini = 0; ;) {
+      const parte = arquivo.slice(ini, ini + P), dados = parte.size ? await base64(parte) : '';
+      let r;
+      for (let i = 0; !r; i++) { if (x.fora) return; try { r = await api('receberArquivo', { chave, nome: arquivo.name, ini, total: arquivo.size, dados }); } catch (e) { if (i > 2 || /inválido|300 MB|desconhecido/.test(e.message)) throw e; await dormir(1500 * (i + 1)); } }
+      ini += parte.size; x.pct = arquivo.size ? ini / arquivo.size : 1; mudou();
+      if (r.caminho) { x.caminho = r.caminho; return; }
+    }
+  }
+  const ICONE = { comando: 'terminal', editar: 'pencil', ler: 'file', procurar: 'search', internet: 'globe', ajudante: 'bot', pensar: 'lightbulb', pergunta: 'messages', outro: 'plug' };
+  const tipoDe = (a) => (Object.hasOwn(ICONE, a.tipo) ? a.tipo : 'outro');
+  const hora = (ms) => (ms ? new Date(ms).toLocaleString('pt-BR', Date.now() - ms < 64800_000 ? { hour: '2-digit', minute: '2-digit' } : { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
+  const eFoto = (n) => /\.(png|jpe?g|gif|webp)$/i.test(n);
+
   function telaConversa(q) {
     const eu = vez, ia = Object.hasOwn(IAS, q.get('ia')) ? q.get('ia') : 'claude', d = q.get('p');
-    let id = q.get('id'), versao = null, limite = 60, situacao = 'fechada', fotos = [], indo = null, mexeuModo = false;
+    let id = q.get('id'), versao = null, limite = 60, situacao = 'fechada', anexados = [], indo = null, mexeuModo = false;
     const rascunho = `vs-rascunho:${id || d + ia}`;
     const nomeIa = IAS[ia];
+    pastaMd = d || '';
     const msgs = h('div', { class: 'vs-msgs' }), topo = h('div'), fim = h('div', { class: 'vs-msgs' });
     const corpo = rola(topo, msgs, fim);
     const nos = new Map(); // só troca na tela a mensagem que mudou
     const noFim = () => corpo.scrollHeight - corpo.scrollTop - corpo.clientHeight < 140;
     const descer = () => { corpo.scrollTop = corpo.scrollHeight; };
 
-    const acao = (a) => h('details', { class: 'vs-acoes', 'data-id': a.id }, h('summary', {}, ic('chevron-right'), h('span', { class: a.erro ? 'ruim' : '' }, `${a.nome}${a.texto ? `: ${a.texto}` : ''}`), !a.pronta && ['trabalhando', 'trabalhando_pc'].includes(situacao) && h('i', { class: 'vs-ponto trabalhando' })), a.detalhe && h('pre', { class: 'vs-pre' }, a.detalhe), a.saida && h('pre', { class: 'vs-pre' }, a.saida));
-    // No que está acontecendo agora, os passos ficam à vista; depois que termina, viram um resumo.
-    const passo = (a) => h('details', { class: `vs-passo${a.erro ? ' ruim' : ''}`, 'data-id': a.id }, h('summary', {}, a.pronta ? ic(a.erro ? 'triangle-alert' : 'circle-check') : h('i', { class: 'vs-ponto trabalhando' }), h('span', {}, h('b', {}, a.pronta ? a.nome : a.fazendo.split(':')[0]), a.texto && ` ${a.texto}`, !a.pronta && a.detalhe && h('code', {}, a.detalhe.split('\n')[0].slice(0, 200)))), a.detalhe && h('pre', { class: 'vs-pre' }, a.detalhe), a.saida && h('pre', { class: 'vs-pre' }, a.saida));
+    const trabalhando = () => ['trabalhando', 'trabalhando_pc'].includes(situacao);
+    const urlDe = (a, m, n) => `/vscode/arquivo?${new URLSearchParams(a.ref ? { ia, id, ref: a.ref } : { id, envio: m?.id, n })}`;
+    const fotosDe = (l, m) => h('div', { class: `vs-galeria${l.length === 1 ? ' uma' : ''}` }, l.map((a, n) => { const url = a.url || urlDe(a, m, n); return h('button', { type: 'button', 'aria-label': 'Ver imagem', onclick: () => verFoto(url, a.nome || 'Imagem') }, h('img', { src: url, alt: '', loading: 'lazy', onerror: (e) => e.target.parentNode.replaceWith(h('span', { class: 'vs-sumiu' }, 'Imagem indisponível')) })); }));
+    // O que há dentro de uma ação: comando com a saída, mudança colorida, raciocínio ou os dados.
+    function dentro(a, inteira) {
+      const cortou = !inteira && [a.detalhe, a.saida].some((t) => t?.endsWith('… (cortado)'));
+      const tudo = cortou && btn('Ver tudo', () => fazer(tudo, async () => {
+        const x = await api('acaoInteira', { ia, id, acao: a.id });
+        const cx = h('dialog', { class: 'vs-folha', 'aria-label': a.nome, onclose: () => cx.remove() }, h('header', { class: 'vs-topo' }, h('div', {}, h('h1', {}, a.nome), a.texto && h('small', {}, a.texto)), icBtn('x', 'Fechar', () => cx.close())), h('div', { class: 'vs-rola vs-inteira' }, dentro(x, true)));
+        raiz.append(cx); cx.showModal();
+      }), { cls: 'vs-tudo' });
+      const t = tipoDe(a);
+      return [t === 'pensar' ? h('div', { class: 'vs-ia vs-pensou' }, md(a.detalhe || ''))
+        : t === 'comando' ? h('pre', { class: 'vs-pre vs-term' }, h('b', {}, '$ '), a.detalhe, a.saida && h('span', { class: a.erro ? 'ruim' : '' }, `\n${a.saida}`))
+          : [a.detalhe && h('pre', { class: 'vs-pre' }, h('code', { class: t === 'editar' ? 'vs-diff' : '' }, t === 'editar' ? linhasDiff(a.detalhe) : a.detalhe)), a.saida && t !== 'editar' && h('pre', { class: 'vs-pre' }, a.saida), a.saida && t === 'editar' && a.erro && h('pre', { class: 'vs-pre' }, a.saida)],
+      a.imagens?.length && fotosDe(a.imagens), tudo];
+    }
+    const conta = (a) => (a.mais || a.menos) && h('small', { class: 'vs-conta-linhas' }, a.mais ? h('i', { class: 'mais' }, `+${a.mais}`) : '', a.menos ? h('i', { class: 'menos' }, `−${a.menos}`) : '');
+    const acao = (a) => h('details', { class: `vs-acao t-${tipoDe(a)}${a.erro ? ' ruim' : ''}`, 'data-id': a.id }, h('summary', {}, h('i', { class: 'vs-tipo' }, ic(ICONE[tipoDe(a)])), h('span', {}, h('b', {}, a.pronta || !trabalhando() ? a.nome : a.fazendo.split(':')[0]), a.texto && ` ${a.texto}`), conta(a), a.imagens?.length && ic('image'), a.erro ? ic('triangle-alert') : !a.pronta && trabalhando() && h('i', { class: 'vs-ponto trabalhando' })), dentro(a));
+    function grupo(m) {
+      // Enquanto trabalha, os últimos passos ficam à vista; depois que termina, viram um cartão só.
+      if (m.vivo) { const antes = m.grupo.slice(0, -4); return h('div', { class: 'vs-passos' }, antes.length ? h('details', { class: 'vs-mais', 'data-id': 'antes' }, h('summary', {}, ic('chevron-right'), antes.length === 1 ? 'Mais 1 passo antes' : `Mais ${antes.length} passos antes`), antes.map(acao)) : '', m.grupo.slice(-4).map(acao)); }
+      if (m.grupo.length === 1) return h('div', { class: 'vs-passos' }, acao(m.grupo[0]));
+      const tipos = new Map(); for (const a of m.grupo) tipos.set(tipoDe(a), (tipos.get(tipoDe(a)) || 0) + 1);
+      const erros = m.grupo.filter((a) => a.erro).length;
+      return h('details', { class: 'vs-grupo', 'data-id': m.id }, h('summary', {}, h('span', {}, `${m.grupo.length} passos`, erros ? h('small', {}, erros === 1 ? '1 erro' : `${erros} erros`) : ''), [...tipos].map(([t, n]) => h('i', { class: `vs-tipo t-${t}` }, ic(ICONE[t]), n > 1 && h('small', {}, String(n)))), ic('chevron-right')), m.grupo.map(acao));
+    }
     function anexo(m, a, n) {
       if (a.tam === null) return h('p', { class: 'vs-trilha' }, `${a.nome}: não está mais no computador.`);
-      const url = `/vscode/arquivo?${new URLSearchParams({ id, envio: m.id, n })}`, ext = a.nome.split('.').pop().toLowerCase();
-      return h('div', { class: 'vs-anexo' }, previa(url, a.nome), h('div', {}, ic('file'), h('span', {}, h('b', {}, a.nome), h('small', {}, tamanho(a.tam))), ext === 'pdf' && h('a', { href: url, target: '_blank', rel: 'noopener' }, 'Abrir'), h('a', { href: `${url}&baixar=1`, download: a.nome, 'aria-label': `Baixar ${a.nome}` }, ic('download'))));
+      const url = urlDe(a, m, n), ext = a.nome.split('.').pop().toLowerCase();
+      return h('div', { class: 'vs-anexo' }, eFoto(a.nome) ? h('button', { type: 'button', 'aria-label': `Ver ${a.nome}`, onclick: () => verFoto(url, a.nome) }, h('img', { src: url, alt: a.nome, loading: 'lazy' })) : previa(url, a.nome), h('div', {}, h('i', { class: 'vs-tipo t-ler' }, ic('file')), h('span', {}, h('b', {}, a.nome), h('small', {}, tamanho(a.tam))), ext === 'pdf' && h('a', { href: url, target: '_blank', rel: 'noopener' }, 'Abrir'), h('a', { href: `${url}&baixar=1`, download: a.nome, 'aria-label': `Baixar ${a.nome}` }, ic('download'))));
     }
-    function bloco(m) {
+    // Mensagem do dono: fotos e arquivos aparecem junto do texto.
+    function minha(m) {
+      const l = m.anexos || [], fotos = l.filter((a) => (a.url || eFoto(a.nome)) && a.tam !== null), outros = l.filter((a) => !fotos.includes(a));
+      return [fotos.length ? fotosDe(fotos, m) : '', outros.map((a) => (a.ref ? anexo(m, a) : h('div', { class: 'vs-anexo' }, h('div', {}, h('i', { class: 'vs-tipo t-ler' }, ic('file')), h('span', {}, h('b', {}, a.nome), h('small', {}, tamanho(a.tam))))))),
+        m.texto && h('div', { class: 'vs-balao' }, linhasTexto(m.texto)), !l.length && m.imagens ? h('small', {}, m.imagens === 1 ? '1 imagem' : `${m.imagens} imagens`) : ''];
+    }
+    const linhasTexto = (t) => t.split(/(https?:\/\/[^\s<>()]+)/).map((x, i) => (i % 2 ? h('a', { href: x, target: '_blank', rel: 'noopener noreferrer' }, x) : x));
+    const autor = (em) => h('div', { class: `vs-autor ia-${ia}` }, h('img', { src: '/static/emblema.webp', alt: '', width: '18', height: '22' }), h('b', {}, nomeIa), h('small', {}, hora(em)));
+    function tarefas(m) {
+      const n = m.itens.filter((t) => t.estado === 'feita').length;
+      return h('section', { class: 'vs-tarefas' }, h('div', {}, ic('list-checks'), h('b', {}, 'Tarefas'), h('small', {}, `${n} de ${m.itens.length}`)), h('progress', { max: String(m.itens.length || 1), value: String(n), 'aria-label': 'Tarefas feitas' }), h('ul', {}, m.itens.map((t) => h('li', { class: t.estado }, t.estado === 'feita' ? ic('circle-check') : h('i', { class: `vs-ponto${t.estado === 'fazendo' ? ' trabalhando' : ''}` }), h('span', {}, t.texto)))));
+    }
+    function miolo(m) {
       if (m.de === 'arquivo') return h('div', { class: 'vs-ia' }, m.texto && md(m.texto), m.arquivos.map((a, n) => anexo(m, a, n)));
-      if (m.vivo) { const antes = m.grupo.slice(0, -5); return h('div', { class: 'vs-passos' }, antes.length ? h('details', { class: 'vs-acoes', 'data-id': 'antes' }, h('summary', {}, ic('chevron-right'), h('span', {}, antes.length === 1 ? 'Mais 1 passo antes' : `Mais ${antes.length} passos antes`)), antes.map(passo)) : '', m.grupo.slice(-5).map(passo)); }
-      if (m.grupo) { const u = m.grupo.at(-1); return m.grupo.length === 1 ? acao(u) : h('details', { class: 'vs-acoes' }, h('summary', {}, ic('chevron-right'), h('span', {}, `${m.grupo.length} ações · ${u.nome}${u.texto ? `: ${u.texto}` : ''}`), !u.pronta && ['trabalhando', 'trabalhando_pc'].includes(situacao) && h('i', { class: 'vs-ponto trabalhando' })), m.grupo.map(acao)); }
-      if (m.de === 'voce') return h('div', { class: 'vs-voce' }, m.texto, m.imagens ? h('small', {}, m.imagens === 1 ? '1 imagem' : `${m.imagens} imagens`) : '');
+      if (m.grupo) return grupo(m);
+      if (m.de === 'tarefas') return tarefas(m);
+      if (m.de === 'voce') return h('div', { class: 'vs-voce' }, minha(m), h('time', {}, hora(m.em)));
       if (m.de === 'aviso') return h('p', { class: 'vs-nota' }, m.texto);
-      return h('div', { class: 'vs-ia' }, md(m.texto));
+      return h('div', { class: 'vs-ia' }, md(m.texto), m.copia && h('div', { class: 'vs-pos' }, copiar('Copiar resposta', () => m.texto)));
     }
+    const bloco = (m) => (m.autor ? h('div', { class: 'vs-turno' }, autor(m.autor), miolo(m)) : miolo(m));
+    const abertos = (e) => [e, ...e.querySelectorAll('details')].filter((x) => x.matches('details'));
     function pintar(r) {
       const colado = !versao || noFim();
       const itens = [];
       for (const m of r.mensagens) { const u = itens.at(-1); if (m.de === 'acao') { if (u?.grupo) u.grupo.push(m); else itens.push({ id: `g${m.id}`, grupo: [m] }); } else itens.push(m); }
       const usados = new Set(), ultima = itens.findLastIndex((m) => m.de === 'voce');
       if (['trabalhando', 'trabalhando_pc', 'esperando', 'esperando_pc'].includes(r.situacao)) itens.forEach((m, i) => { if (m.grupo && i > ultima) m.vivo = true; });
+      const parado = !['trabalhando', 'trabalhando_pc'].includes(r.situacao);
+      itens.forEach((m, i) => {
+        const minhaVez = (x) => !x || x.de === 'voce';
+        if (m.de !== 'voce' && m.de !== 'aviso' && minhaVez(itens[i - 1])) m.autor = m.em || m.grupo?.[0].em || 1;
+        if (m.de === 'ia' && (i > ultima ? parado : true) && !itens.slice(i + 1, itens.findIndex((x, k) => k > i && x.de === 'voce') + 1 || undefined).some((x) => x.de === 'ia')) m.copia = true;
+      });
+      semAutor = !itens.length || itens.at(-1).de === 'voce';
       itens.forEach((m, i) => {
         const marca = JSON.stringify(m) + (m.grupo ? situacao : '');
         let n = nos.get(m.id);
-        if (n?.marca !== marca) { const no = bloco(m); if (n) { if (n.no.open) no.open = true; const ab = new Set([...n.no.querySelectorAll('details[open]')].map((e) => e.dataset.id)); no.querySelectorAll('details').forEach((e) => { if (ab.has(e.dataset.id)) e.open = true; }); } n?.no.remove(); n = { no, marca }; nos.set(m.id, n); }
+        if (n?.marca !== marca) { const no = bloco(m); if (n) { const ab = new Set(abertos(n.no).filter((e) => e.open).map((e) => e.dataset.id)); abertos(no).forEach((e) => { if (ab.has(e.dataset.id)) e.open = true; }); } n?.no.remove(); n = { no, marca }; nos.set(m.id, n); }
         usados.add(m.id);
         if (msgs.children[i] !== n.no) msgs.insertBefore(n.no, msgs.children[i] || null);
       });
@@ -246,7 +355,7 @@
       if (r.modo && !mexeuModo) modo.value = r.modo;
       if (ajustar) { corpo.scrollTop = corpo.scrollHeight - ajustar; ajustar = 0; } else if (colado) descer();
     }
-    let ajustar = 0, marcaPedidos = '';
+    let ajustar = 0, marcaPedidos = '', semAutor = true;
     const parcial = h('div', { class: 'vs-ia' }), avisos = h('div'), pedidos = h('div', { class: 'vs-msgs' }), remoto = h('div', { class: 'vs-nota' });
     const agoraTexto = h('span'), agoraTempo = h('small'), pensando = h('div', { class: 'vs-agora', role: 'status' }, h('i', { class: 'vs-ponto trabalhando' }), agoraTexto, agoraTempo);
     let desde = 0;
@@ -255,8 +364,8 @@
     const enviada = h('div', { class: 'vs-voce indo' });
     fim.append(enviada, parcial, avisos, pedidos, remoto);
     function pintarFim(r) {
-      enviada.hidden = !indo; if (indo) enviada.textContent = indo.texto || 'Imagem';
-      parcial.hidden = !r.parcial; if (r.parcial) parcial.replaceChildren(...md(r.parcial));
+      enviada.hidden = !indo; if (indo) enviada.replaceChildren(...minha(indo).flat(9).filter(Boolean), h('time', {}, 'enviando'));
+      parcial.hidden = !r.parcial; if (r.parcial) parcial.replaceChildren(...(semAutor ? [autor(Date.now())] : []), ...md(r.parcial));
       const trab = ['trabalhando', 'trabalhando_pc'].includes(situacao);
       pensando.hidden = !trab;
       if (trab) { const a = r.agora || { texto: 'Pensando', ms: 0 }; agoraTexto.textContent = a.texto; desde = Date.now() - a.ms; relogio(); }
@@ -287,7 +396,7 @@
         }, { cls: 'forte' })));
         return cx;
       }
-      cx.append(h('h2', {}, p.plano ? 'O plano ficou pronto' : `Pode fazer? ${p.nome}`), p.texto && !p.plano ? h('p', {}, p.texto) : '', p.plano ? h('div', { class: 'vs-ia' }, md(p.detalhe)) : p.detalhe && h('pre', { class: 'vs-pre' }, p.detalhe),
+      cx.append(h('h2', {}, p.plano ? 'O plano ficou pronto' : `Pode fazer? ${p.nome}`), p.texto && !p.plano ? h('p', {}, p.texto) : '', p.plano ? h('div', { class: 'vs-ia' }, md(p.detalhe)) : p.detalhe && h('pre', { class: 'vs-pre' }, h('code', { class: 'vs-diff' }, /^[+-] /m.test(p.detalhe) ? linhasDiff(p.detalhe) : p.detalhe)),
         h('div', { class: 'vs-dupla' }, btn('Não', () => responder({ permitir: false })), btn(p.plano ? 'Pode fazer' : 'Permitir', () => responder({ permitir: true }), { cls: 'forte' })), p.sempre && !p.plano && btn('Permitir e não perguntar mais nesta conversa', () => responder({ permitir: true, sempre: true })));
       return cx;
     }
@@ -321,8 +430,24 @@
     let modelo = ia === 'claude' ? pegar('vs-modelo') : '';
     const mic = microfone(campo, () => { crescer(); guardar(rascunho, campo.value); campo.scrollTop = campo.scrollHeight; });
     const cxFotos = h('div', { class: 'vs-fotos' });
-    const pintarFotos = () => cxFotos.replaceChildren(...fotos.map((f, i) => h('button', { type: 'button', 'aria-label': 'Tirar esta foto', onclick: () => { fotos.splice(i, 1); pintarFotos(); } }, h('img', { src: f.url, alt: '' }), ic('x'))));
-    const arquivo = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, async onchange() { try { for (const f of [...arquivo.files].slice(0, 6 - fotos.length)) fotos.push(await reduzir(f)); } catch (e) { alert(e.message); } arquivo.value = ''; pintarFotos(); } });
+    const pintarFotos = () => cxFotos.replaceChildren(...anexados.map((x) => h('button', { type: 'button', class: `${x.url ? '' : 'arq'}${x.erro ? ' ruim' : ''}`, 'aria-label': `Tirar ${x.nome}`, onclick: () => { x.fora = true; anexados = anexados.filter((y) => y !== x); pintarFotos(); } }, x.url ? h('img', { src: x.url, alt: '' }) : [ic('file'), h('span', {}, h('b', {}, x.nome), h('small', {}, x.erro ? 'Não subiu' : x.caminho || x.dados ? tamanho(x.tam) : `${Math.round(x.pct * 100)}%`)), h('i', { class: 'vs-sobe', style: `width:${x.caminho ? 0 : x.pct * 100}%` })], ic('x'))));
+    // Foto vai dentro da mensagem, já reduzida; o resto (e foto que o aparelho não abre) sobe como arquivo.
+    function anexar(lista) {
+      for (const f of [...lista]) {
+        if (anexados.length >= 20) { alert('Cabem 20 arquivos por mensagem.'); break; }
+        const x = { nome: f.name || 'arquivo', tam: f.size, pct: 0 };
+        const foto = /^image\//.test(f.type) && !/svg|gif/.test(f.type) && anexados.filter((y) => y.foto).length < 6;
+        x.foto = foto; anexados.push(x);
+        x.pronto = (async () => {
+          if (foto) { try { Object.assign(x, await reduzir(f)); return; } catch { x.foto = false; } }
+          if (f.size > 300 * 1024 * 1024) throw new Error(`${x.nome} passa de 300 MB.`);
+          await subir(x, f, pintarFotos);
+        })().catch((e) => { x.erro = e.message; }).finally(pintarFotos);
+      }
+      pintarFotos();
+    }
+    campo.addEventListener('paste', (e) => { if (e.clipboardData?.files.length) { e.preventDefault(); anexar(e.clipboardData.files); } });
+    const arquivo = h('input', { type: 'file', multiple: true, hidden: true, onchange() { anexar(arquivo.files); arquivo.value = ''; } });
     const para = icBtn('square', 'Parar', () => fazer(para, () => api('parar', { ia, id })), 'vs-para vs-manda');
     para.hidden = true;
     const manda = icBtn('arrow-up', 'Enviar', () => fazer(manda, () => enviar()), 'vs-manda');
@@ -334,17 +459,21 @@
     }
     let tentativa = null; // a mesma mensagem mandada de novo leva a mesma chave, e o computador não faz duas vezes
     async function enviar(extra = {}) {
-      calar();
-      const texto = extra.texto ?? campo.value, imagens = extra.texto ? [] : fotos.map(({ tipo, dados }) => ({ tipo, dados }));
-      if (!texto.trim() && !imagens.length) return campo.focus();
-      const marca = `${id}|${texto}|${imagens.length}`;
-      if (tentativa?.marca !== marca) tentativa = { marca, chave: Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('') };
-      const r = await api('enviar', { ia, id: id || undefined, projeto: d, texto, imagens, modo: modo.value, modelo, chave: tentativa.chave, ...extra });
+      if (!extra.texto && !await calar.terminar()) return; // a fala ainda gravando entra na mensagem
+      const vao = extra.texto ? [] : anexados;
+      await Promise.all(vao.map((x) => x.pronto)); // espera terminar de subir
+      const ruim = vao.find((x) => x.erro);
+      if (ruim) throw new Error(`${ruim.nome} não subiu: ${ruim.erro}\n\nToque nele para tirar e anexe de novo.`);
+      const texto = extra.texto ?? campo.value, imagens = vao.filter((x) => x.dados).map(({ tipo, dados }) => ({ tipo, dados })), arquivos = vao.filter((x) => x.caminho).map((x) => x.caminho);
+      if (!texto.trim() && !vao.length) return campo.focus();
+      const marca = `${id}|${texto}|${imagens.length}|${arquivos.join('|')}`;
+      if (tentativa?.marca !== marca) tentativa = { marca, chave: sorteio() };
+      const r = await api('enviar', { ia, id: id || undefined, projeto: d, texto, imagens, arquivos, modo: modo.value, modelo, chave: tentativa.chave, ...extra });
       if (r.precisa === 'parar') { if (confirm('Esta conversa está trabalhando agora no VS Code do computador.\n\nQuer parar o que ela faz lá e continuar por aqui? O comando que estiver rodando é interrompido.\n\nPara deixar terminar, toque em Cancelar e mande depois.')) await enviar({ ...extra, pararLa: true }); return; }
       if (r.precisa === 'assumir') { if (confirm('Esta conversa também está aberta no VS Code do computador.\n\nAo continuar por aqui, ela fecha lá, para não ficar em dois lugares. No computador, abra de novo pelo histórico.')) await enviar({ ...extra, assumir: true }); return; }
       tentativa = null;
-      if (!extra.texto) { campo.value = ''; crescer(); guardar(rascunho, ''); fotos = []; pintarFotos(); }
-      indo = { texto, em: Date.now() };
+      if (!extra.texto) { campo.value = ''; crescer(); guardar(rascunho, ''); anexados = []; pintarFotos(); }
+      indo = { texto, em: Date.now(), anexos: vao.map((x) => ({ nome: x.nome, tam: x.tam, url: x.url })) };
       seguir(r.id);
       situacao = 'trabalhando'; pintarFim({ pedidos: [], parcial: '', erro: '' }); marcaPedidos = '';
       descer();
@@ -352,7 +481,7 @@
 
     // ---- Ajustes: o menu "/" do VS Code em botões ----
     function abrirAjustes() {
-      calar();
+      calar.terminar();
       const corpoA = h('div', { class: 'vs-rola' }), nome = h('h1'), volta = icBtn('arrow-left', 'Voltar', () => inicio());
       const cx = h('dialog', { class: 'vs-folha', 'aria-label': 'Ajustes do Claude', onclose: () => cx.remove(), onclick: (e) => { if (e.target === cx) cx.close(); } }, h('header', { class: 'vs-topo' }, volta, h('div', {}, nome), icBtn('x', 'Fechar', () => cx.close())), corpoA);
       raiz.append(cx); cx.showModal();
@@ -436,11 +565,11 @@
       }
       inicio();
     }
-    const pe = h('div', { class: 'vs-escreve' }, pensando, cxFotos, campo, h('div', {}, icBtn('image', 'Mandar foto', () => arquivo.click()), ia === 'claude' && icBtn('sliders', 'Ajustes do Claude', abrirAjustes), modo, h('span', { class: 'espaco' }), mic, para, manda), arquivo);
+    const pe = h('div', { class: 'vs-escreve vs-chat' }, pensando, h('div', { class: 'vs-caixa' }, cxFotos, campo, h('div', { class: 'vs-barra' }, icBtn('paperclip', 'Anexar fotos e arquivos', () => arquivo.click()), ia === 'claude' && icBtn('sliders', 'Ajustes do Claude', abrirAjustes), modo, h('span', { class: 'espaco' }), mic, para, manda)), arquivo);
     tela({ titulo: id ? 'Conversa' : `Nova conversa`, sub: nomeIa, acoes: [icBtn('users', `Contas do ${nomeIa}`, () => irContas(ia))], corpo, pe, volta: () => ir('p', { d }) });
     campo.value = pegar(rascunho); crescer();
     pintarFim({ pedidos: [], parcial: '', erro: '' });
-    if (id) { msgs.append(carregando()); const v = msgs.firstChild; girar(); const t = setInterval(() => { if (versao || eu !== vez) { v.remove(); clearInterval(t); } }, 100); } else msgs.append(h('p', { class: 'vs-vazio' }, `O ${nomeIa} vai trabalhar na pasta ${nomeDe(d)} do seu computador.`));
+    if (id) { msgs.append(carregando()); const v = msgs.firstChild; girar(); const t = setInterval(() => { if (versao || eu !== vez) { v.remove(); clearInterval(t); } }, 100); } else msgs.append(h('div', { class: 'vs-vazio vs-oi' }, h('img', { src: '/static/mascote.webp', alt: '', height: '120' }), h('b', {}, 'O que vamos fazer?'), h('p', {}, `O ${nomeIa} vai trabalhar na pasta ${nomeDe(d)} do seu computador.`)));
   }
 
   // ---- Arquivos ----

@@ -490,3 +490,5 @@ body.rm-full .rm-dock{bottom:calc(10px + env(safe-area-inset-bottom));right:calc
 .rail::after{content:"";position:fixed;left:0;bottom:0;width:var(--side);height:155px;background:linear-gradient(transparent,var(--night) 22%);pointer-events:none}.rail .out{z-index:1}
 @media (max-width:820px){.rail::after{display:none}}
 .adiar{margin-left:auto}.proposal p{white-space:pre-wrap;overflow-wrap:anywhere}
+.mic-faixa{display:flex;align-items:center;gap:10px;padding:2px 4px 9px;font-size:14.5px;font-variant-numeric:tabular-nums}.mic-faixa i{flex:1;height:6px;border-radius:3px;background:linear-gradient(#e5324f,#e5324f) left/calc(var(--som,0)*100%) 100% no-repeat rgba(140,150,200,.3)}.msg-escreve .mic-faixa span,.mic-faixa span{flex:0 1 auto}
+.vs-escreve>.mic-faixa,.msg-escreve>.mic-faixa:not(.msg-aviso){margin-top:0}.mic-faixa i[hidden]{display:none}

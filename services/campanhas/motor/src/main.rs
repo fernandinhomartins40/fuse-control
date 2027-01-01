@@ -173,42 +173,175 @@ fn kind_and_text(m: &wa::Message) -> Option<(&'static str, String)> {
 static MEDIA_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 const MEDIA_MAX: u64 = 16 * 1024 * 1024;
 
-// Baixa a mídia de uma mensagem recebida (até 16 MB) para a pasta da sessão. Devolve (arquivo, tipo).
-async fn save_media(client: &Client, id: &str, m: &wa::Message) -> Option<(String, String)> {
-    use whatsapp_rust::download::DownloadLimits;
-    let dir = MEDIA_DIR.get()?;
+// A mídia que uma mensagem carrega, com o tipo do arquivo.
+fn media_of(m: &wa::Message) -> Option<(&dyn whatsapp_rust::download::Downloadable, String)> {
     let b = m.get_base_message();
-    let (d, mime, len): (&dyn whatsapp_rust::download::Downloadable, Option<String>, Option<u64>) = if let Some(x) = b.image_message.as_option() {
-        (x, x.mimetype.clone(), x.file_length)
-    } else if let Some(x) = b.video_message.as_option() {
-        (x, x.mimetype.clone(), x.file_length)
+    let (d, mime): (&dyn whatsapp_rust::download::Downloadable, Option<String>) = if let Some(x) = b.image_message.as_option() {
+        (x, x.mimetype.clone())
+    } else if let Some(x) = b.video_message.as_option().or(b.ptv_message.as_option()) {
+        (x, x.mimetype.clone())
     } else if let Some(x) = b.audio_message.as_option() {
-        (x, x.mimetype.clone(), x.file_length)
+        (x, x.mimetype.clone())
     } else if let Some(x) = b.document_message.as_option() {
-        (x, x.mimetype.clone(), x.file_length)
+        (x, x.mimetype.clone())
     } else if let Some(x) = b.sticker_message.as_option() {
-        (x, x.mimetype.clone(), x.file_length)
+        (x, x.mimetype.clone())
     } else {
         return None;
     };
-    if len.unwrap_or(0) > MEDIA_MAX {
-        return None;
-    }
-    let mime = mime.unwrap_or_else(|| "application/octet-stream".into());
-    let bytes = client.download(d, DownloadLimits::new(MEDIA_MAX + 1024 * 1024, MEDIA_MAX)).await.ok()?;
+    Some((d, mime.unwrap_or_else(|| "application/octet-stream".into())))
+}
+
+async fn write_media(id: &str, bytes: Vec<u8>) -> Option<String> {
+    let dir = MEDIA_DIR.get()?;
     let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric()).take(64).collect();
     let path = dir.join(&safe);
     let _ = tokio::fs::create_dir_all(dir).await;
     tokio::fs::write(&path, bytes).await.ok()?;
-    Some((path.to_string_lossy().into_owned(), mime))
+    Some(path.to_string_lossy().into_owned())
+}
+
+// Baixa a mídia de uma mensagem (até 16 MB) para a pasta da sessão. Devolve (arquivo, tipo).
+async fn save_media(client: &Client, id: &str, m: &wa::Message) -> Option<(String, String)> {
+    use whatsapp_rust::download::DownloadLimits;
+    let (d, mime) = media_of(m)?;
+    if d.file_length().unwrap_or(0) > MEDIA_MAX {
+        return None;
+    }
+    let bytes = client.download(d, DownloadLimits::new(MEDIA_MAX + 1024 * 1024, MEDIA_MAX)).await.ok()?;
+    Some((write_media(id, bytes).await?, mime))
+}
+
+// O que é preciso guardar para baixar a mídia depois (histórico, arquivo grande ou falha de internet).
+fn media_ref(m: &wa::Message, jid: &str, who: Option<&str>) -> Option<Value> {
+    let (d, mime) = media_of(m)?;
+    let kind = match d.app_info() {
+        MediaType::Image => "image",
+        MediaType::Video => "video",
+        MediaType::Audio => "audio",
+        MediaType::Document => "document",
+        MediaType::Sticker => "sticker",
+        _ => return None,
+    };
+    Some(json!({"path": d.direct_path()?, "key": hex(d.media_key()?), "sha": hex(d.file_sha256()?), "enc": hex(d.file_enc_sha256()?), "len": d.file_length().unwrap_or(0), "mime": mime, "kind": kind, "jid": jid, "who": who}))
+}
+
+// Baixa pela referência guardada. Se o WhatsApp já apagou o arquivo do servidor, pede ao celular para mandar de novo.
+async fn fetch_media(client: &Client, id: &str, from_me: bool, r: &Value) -> Res<Value> {
+    use whatsapp_rust::download::{DownloadLimits, DownloadParams};
+    const MAX: u64 = 100 * 1024 * 1024;
+    let get = |k: &str| r[k].as_str().unwrap_or("");
+    let (key, sha, enc, len) = (unhex(get("key"))?, unhex(get("sha"))?, unhex(get("enc"))?, r["len"].as_u64().unwrap_or(0));
+    let kind = || match get("kind") {
+        "image" => MediaType::Image,
+        "video" => MediaType::Video,
+        "audio" => MediaType::Audio,
+        "sticker" => MediaType::Sticker,
+        _ => MediaType::Document,
+    };
+    if len > MAX {
+        return Err("arquivo maior que 100 MB".into());
+    }
+    let limits = || DownloadLimits::new(MAX + 1024 * 1024, MAX);
+    let first = DownloadParams::encrypted(get("path"), &key, &sha, &enc, len, kind()).map_err(text_err)?;
+    let bytes = match client.download(&first, limits()).await {
+        Ok(b) => b,
+        Err(_) => {
+            use whatsapp_rust::features::{MediaReuploadRequest, MediaRetryResult};
+            let chat = parse(get("jid")).ok_or("conversa inválida")?;
+            let who = parse(get("who"));
+            let target = MessageRef::new(&chat, MessageId::new(id).map_err(text_err)?, who.as_ref(), from_me).map_err(text_err)?;
+            let media_key: &[u8; 32] = key.as_slice().try_into().map_err(|_| "chave inválida")?;
+            match client.media_reupload().request(&MediaReuploadRequest { target, media_key }).await.map_err(|_| "o celular não respondeu")? {
+                MediaRetryResult::Success { direct_path, .. } => {
+                    let again = DownloadParams::reupload(direct_path, &key, &sha, len, kind()).map_err(text_err)?;
+                    client.download(&again, limits()).await.map_err(text_err)?
+                }
+                _ => return Err("não está mais no celular".into()),
+            }
+        }
+    };
+    Ok(json!({"file": write_media(id, bytes).await.ok_or("sem espaço para gravar")?, "mime": get("mime")}))
+}
+
+// Telefones de um cartão de contato (vCard).
+fn vcard_text(name: Option<&str>, vcard: Option<&str>) -> String {
+    let phones = vcard.unwrap_or("").lines().filter(|l| l.to_uppercase().contains("TEL")).filter_map(|l| l.rsplit(':').next()).map(|p| p.trim().to_owned());
+    std::iter::once(name.unwrap_or("Contato").to_owned()).chain(phones).collect::<Vec<_>>().join("\n")
+}
+fn place_text(parts: [Option<&str>; 2], lat: Option<f64>, long: Option<f64>) -> String {
+    let map = lat.zip(long).map(|(a, b)| format!("https://maps.google.com/?q={a},{b}"));
+    parts.into_iter().flatten().map(str::to_owned).chain(map).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+// Como kind_and_text, com tudo que aparece no WhatsApp: enquete, contato, local, evento, botões... Só para a tela de mensagens.
+fn full_text(m: &wa::Message) -> Option<(&'static str, String)> {
+    let b = m.get_base_message();
+    let join = |v: Vec<Option<String>>| v.into_iter().flatten().filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join("\n");
+    if let Some(x) = b.document_message.as_option() {
+        return Some(("document", x.caption.clone().filter(|c| !c.is_empty()).or(x.file_name.clone()).unwrap_or_default()));
+    }
+    if let Some(x) = b.location_message.as_option() {
+        return Some(("location", place_text([x.name.as_deref(), x.address.as_deref()], x.degrees_latitude, x.degrees_longitude)));
+    }
+    if let Some(x) = b.live_location_message.as_option() {
+        return Some(("location", place_text([Some("Localização em tempo real"), x.caption.as_deref()], x.degrees_latitude, x.degrees_longitude)));
+    }
+    if let Some(x) = b.contact_message.as_option() {
+        return Some(("vcard", vcard_text(x.display_name.as_deref(), x.vcard.as_deref())));
+    }
+    if let Some(x) = b.contacts_array_message.as_option() {
+        return Some(("vcard", x.contacts.iter().map(|c| vcard_text(c.display_name.as_deref(), c.vcard.as_deref())).collect::<Vec<_>>().join("\n\n")));
+    }
+    if let Some(v) = kind_and_text(m) {
+        return Some(v);
+    }
+    if let Some(x) = b.ptv_message.as_option() {
+        return Some(("video", x.caption.clone().unwrap_or_default()));
+    }
+    let polls = [&b.poll_creation_message, &b.poll_creation_message_v2, &b.poll_creation_message_v3, &b.poll_creation_message_v5];
+    if let Some(x) = polls.iter().find_map(|p| p.as_option()) {
+        return Some(("poll", join(std::iter::once(x.name.clone()).chain(x.options.iter().map(|o| o.option_name.as_ref().map(|n| format!("• {n}")))).collect())));
+    }
+    if let Some(x) = b.event_message.as_option() {
+        return Some(("event", join(vec![x.name.clone(), x.description.clone(), x.join_link.clone()])));
+    }
+    if let Some(x) = b.group_invite_message.as_option() {
+        return Some(("chat", join(vec![Some(format!("Convite para o grupo {}", x.group_name.clone().unwrap_or_default())), x.caption.clone()])));
+    }
+    if let Some(x) = b.product_message.as_option() {
+        let p = x.product.as_option();
+        return Some(("product", join(vec![p.and_then(|p| p.title.clone()), p.and_then(|p| p.description.clone()), p.and_then(|p| p.url.clone()), x.body.clone()])));
+    }
+    if let Some(x) = b.order_message.as_option() {
+        return Some(("order", join(vec![x.order_title.clone(), x.message.clone(), x.item_count.map(|n| format!("{n} itens"))])));
+    }
+    let text = if let Some(x) = b.buttons_message.as_option() {
+        join(vec![x.content_text.clone(), x.footer_text.clone()])
+    } else if let Some(x) = b.list_message.as_option() {
+        join(vec![x.title.clone(), x.description.clone(), x.footer_text.clone()])
+    } else if let Some(x) = b.interactive_message.as_option() {
+        join(vec![x.body.as_option().and_then(|t| t.text.clone()), x.footer.as_option().and_then(|t| t.text.clone())])
+    } else if let Some(x) = b.template_message.as_option() {
+        join(x.hydrated_template.as_option().map(|t| vec![t.hydrated_content_text.clone(), t.hydrated_footer_text.clone()]).unwrap_or_default())
+    } else if let Some(x) = b.template_button_reply_message.as_option() {
+        x.selected_display_text.clone().unwrap_or_default()
+    } else if let Some(x) = b.list_response_message.as_option() {
+        join(vec![x.title.clone(), x.description.clone()])
+    } else if let Some(x) = b.interactive_response_message.as_option() {
+        x.body.as_option().and_then(|t| t.text.clone()).unwrap_or_default()
+    } else {
+        return None;
+    };
+    (!text.is_empty()).then_some(("chat", text))
 }
 
 // Conversa como o servidor guarda: pessoa = "<telefone>@s.whatsapp.net"; grupo = "...@g.us".
 fn msg_json(chat: &str, group: bool, from_me: bool, sender: Option<String>, name: Option<String>, id: &str, ts: i64, m: &wa::Message) -> Option<Value> {
-    let (kind, body) = kind_and_text(m)?;
+    let (kind, body) = full_text(m)?;
     // Mensagem que esta responde (citação).
     let quote = m.context_info().and_then(|c| {
-        let (k, t) = c.quoted_message.as_option().and_then(kind_and_text).unwrap_or(("chat", String::new()));
+        let (k, t) = c.quoted_message.as_option().and_then(full_text).unwrap_or(("chat", String::new()));
         Some(json!({"id": c.stanza_id.as_ref()?, "type": k, "body": t.chars().take(300).collect::<String>()}))
     });
     Some(json!({"chat": chat, "group": group, "from_me": from_me, "sender": sender, "name": name, "id": id, "ts": ts, "type": kind, "body": body.chars().take(4000).collect::<String>(), "quote": quote}))
@@ -310,7 +443,8 @@ async fn live_msg(client: &Client, info: &MessageInfo, message: &wa::Message) {
     let name = (!src.is_from_me && !info.push_name.is_empty()).then(|| info.push_name.to_string());
     let id = info.id.to_string();
     let Some(mut v) = msg_json(&chat, group, src.is_from_me, sender, name, &id, info.timestamp.as_secs(), message) else { return };
-    if !src.is_from_me && let Some((file, mime)) = save_media(client, &id, message).await {
+    v["ref"] = json!(media_ref(message, &src.chat.to_string(), group.then(|| src.sender.to_string()).as_deref()));
+    if let Some((file, mime)) = save_media(client, &id, message).await {
         v["file"] = json!(file);
         v["mime"] = json!(mime);
     }
@@ -331,14 +465,16 @@ async fn on_history(client: &Client, lazy: &whatsapp_rust::types::events::LazyHi
             let chat: Option<String> = if group { Some(c.id.to_string()) } else { c.pn_jid.as_deref().and_then(parse).filter(|p| p.is_pn()).map(|p| format!("{}@s.whatsapp.net", user(&p))).or_else(|| cj.is_pn().then(|| format!("{}@s.whatsapp.net", user(&cj)))) };
             if let Some(chat) = chat {
                 let mut rows = Vec::new();
-                for h in c.messages.iter().rev().take(40) {
+                for h in c.messages.iter().rev().take(60) {
                     let Some(w) = h.message.as_option() else { continue };
                     let Some(m) = w.message.as_option() else { continue };
                     let key = &w.key;
                     let from_me = key.from_me.unwrap_or(false);
                     let sender = if from_me { None } else if group { w.participant.as_deref().or(key.participant.as_deref()).and_then(parse).map(|j| user(&j)) } else { Some(user(&parse(&chat).unwrap())) };
                     let id = key.id.clone().unwrap_or_default();
-                    if let Some(v) = msg_json(&chat, group, from_me, sender, w.push_name.clone(), &id, w.message_timestamp.unwrap_or(0) as i64, m) {
+                    if let Some(mut v) = msg_json(&chat, group, from_me, sender, w.push_name.clone(), &id, w.message_timestamp.unwrap_or(0) as i64, m) {
+                        let who = w.participant.as_deref().or(key.participant.as_deref());
+                        v["ref"] = json!(media_ref(m, &c.id, who));
                         rows.push(v);
                     }
                 }
@@ -668,6 +804,22 @@ async fn run(client: &Arc<Client>, acks: &Acks, req: &Value) -> Res<Value> {
             let id = sent.message_id.to_string();
             acks.wait(&id).await?;
             Ok(json!({"id": id}))
+        }
+        // Baixa agora a mídia que não estava guardada.
+        "media" => fetch_media(client, &get("id"), req["from_me"].as_bool() == Some(true), &req["ref"]).await,
+        // Pede ao celular as mensagens anteriores a uma; elas chegam depois, pelo evento "msgs".
+        "history" => {
+            let chat = parse(&get("chat")).ok_or("conversa inválida")?;
+            let (id, mine, ms) = (get("before"), req["from_me"].as_bool() == Some(true), req["ts"].as_i64().unwrap_or(0) * 1000);
+            // O celular pode conhecer a pessoa pelo telefone ou pelo código interno (LID): pede pelos dois.
+            if chat.is_pn()
+                && let Ok(Some(e)) = client.get_lid_pn_entry(&chat).await
+            {
+                let lid = Jid::lid(e.lid.to_string());
+                let _ = client.fetch_message_history(&lid, &id, mine, ms, 50).await;
+            }
+            client.fetch_message_history(&chat, &id, mine, ms, 50).await.map_err(text_err)?;
+            Ok(json!({}))
         }
         // Marca como lidas (o ✓✓ azul do outro lado).
         "seen" => {

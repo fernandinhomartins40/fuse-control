@@ -9,6 +9,7 @@ const conversas = require('./conversas');
 const atend = require('./atendimento');
 const avisos = require('./avisos');
 const triagem = require('./triagem');
+const direto = require('./direto');
 
 const sql = db.raw;
 sql.exec(`
@@ -22,10 +23,12 @@ sql.exec(`
   CREATE TABLE IF NOT EXISTS contas_saude (account_id INTEGER PRIMARY KEY, erro TEXT, code INTEGER, at INTEGER NOT NULL);
 `);
 
+if (!sql.prepare('PRAGMA table_info(dm_threads)').all().some((c) => c.name === 'last_type')) sql.exec("ALTER TABLE dm_threads ADD COLUMN last_type TEXT NOT NULL DEFAULT 'chat'");
+
 const DIA = 86400;
 const agora = () => Math.floor(Date.now() / 1000);
 const VALE = 14 * DIA; // depois disso, conversa sem resposta não aparece mais como "esperando"
-const NOME_TIPO = { image: 'imagem', video: 'vídeo', audio: 'áudio', ptt: 'áudio', document: 'documento', sticker: 'figurinha', location: 'localização', vcard: 'contato', poll: 'enquete' };
+const NOME_TIPO = { image: 'imagem', video: 'vídeo', audio: 'áudio', ptt: 'áudio', document: 'documento', sticker: 'figurinha', location: 'localização', vcard: 'contato', poll: 'enquete', event: 'evento', product: 'produto', order: 'pedido', story: 'story', post: 'publicação', indisponivel: 'mensagem que só aparece no aplicativo' };
 const REDE = { instagram: 'ig', facebook: 'fb' };
 const feito = (uid) => new Map(sql.prepare('SELECT id, ts FROM caixa_feito WHERE user_id = ?').all(uid).map((r) => [r.id, r.ts]));
 
@@ -57,7 +60,7 @@ function lista(uid) {
   }
   for (const d of sql.prepare('SELECT d.*, a.name AS conta, a.username FROM dm_threads d JOIN social_accounts a ON a.user_id = d.user_id AND a.ext_id = d.account WHERE d.user_id = ?').all(uid)) {
     const id = `${REDE[d.network]}~${d.account}~${d.thread}`;
-    out.push({ id, canal: REDE[d.network], conta: d.username ? `@${d.username}` : d.conta, nome: d.name, telefone: null, texto: d.last_text, tipo: 'chat', meu: !!d.last_me, ts: d.ts, novas: 0, grupo: false,
+    out.push({ id, canal: REDE[d.network], conta: d.username ? `@${d.username}` : d.conta, nome: d.name, telefone: null, texto: d.last_text, tipo: d.last_type, meu: !!d.last_me, ts: d.ts, novas: 0, grupo: false,
       espera: !d.last_me && t - d.ts < VALE && (ja.get(id) || 0) < d.ts, ia: false, motivo: null });
   }
   for (const c of out) {
@@ -66,7 +69,7 @@ function lista(uid) {
   }
   out.sort((a, b) => b.ts - a.ts);
   const cfg = atend.config(uid);
-  return { conversas: out, numeros: nums.map(({ chave, ...n }) => n), ia: { ligada: cfg.on, numero: numeros.LABEL[cfg.slot] || null, temChave: cfg.hasKey }, triagem: triagem.resumo(uid), contas: saude(uid) };
+  return { conversas: out, numeros: nums.map(({ chave, ...n }) => n), ia: { ligada: cfg.on, numero: numeros.LABEL[cfg.slot] || null, temChave: cfg.hasKey }, triagem: triagem.resumo(uid), contas: saude(uid), redes: redes(uid) };
 }
 const esperando = (uid) => lista(uid).conversas.filter((c) => c.espera);
 
@@ -95,10 +98,11 @@ async function abrir(uid, id, { vendo = false, antes = null } = {}) {
     const crus = conversas.messages(chave, p.alvo, { limit: 80, before: antes }), citadas = new Map(crus.map((m) => [m.wid, m]));
     const msgs = crus.map((m) => {
       const q = m.quote && (citadas.get(m.quote.wid) || conversas.porWid(chave, m.quote.wid));
-      return { id: m.id, meu: m.from_me, quem: m.name || m.sender, tipo: m.apagada ? 'apagada' : m.type, texto: m.apagada ? '' : m.body, ts: m.ts, arquivo: m.file && !m.apagada ? `api/conversas/arquivo/${m.id}` : null, mime: m.mime, estado: m.estado, editada: m.editada, ia: m.from_me && daIa.has(m.body.trim()),
+      return { id: m.id, meu: m.from_me, quem: m.name || m.sender, tipo: m.apagada ? 'apagada' : m.type, texto: m.apagada ? '' : m.body, ts: m.ts, arquivo: (m.file || m.ref) && !m.apagada ? `api/conversas/arquivo/${m.id}` : null, falta: !m.file && !!m.ref, tamanho: m.ref?.len || null, mime: m.mime, estado: m.estado, editada: m.editada, ia: m.from_me && daIa.has(m.body.trim()),
         reacoes: m.reacoes ? Object.entries(m.reacoes).map(([de, emoji]) => ({ emoji, meu: de === 'eu', quem: nomeDe(de) })) : [],
         cita: m.quote ? { id: q?.id || null, meu: !!q?.from_me, quem: q ? (q.from_me ? null : q.name || nomeDe(q.sender || p.alvo.split('@')[0])) : null, tipo: m.quote.type, texto: m.quote.body } : null };
     });
+    if (!antes) pedirFaltantes(uid, p, crus).catch(() => {});
     if (antes) return { mensagens: msgs, mais: msgs.length === 80 };
     if (vendo) {
       // Quem abre a conversa no painel leu: a pessoa vê o ✓✓ azul. O número protegido não avisa nada.
@@ -109,17 +113,59 @@ async function abrir(uid, id, { vendo = false, antes = null } = {}) {
     return { item, mensagens: msgs, mais: msgs.length === 80, depois: sql.prepare('SELECT id, texto, quando, erro FROM caixa_depois WHERE user_id = ? AND conversa = ? ORDER BY id').all(uid, id), podeEnviar: !numeros.blockedReason(numeros.client(uid, p.conta), { person: !p.alvo.endsWith('@g.us') }), porque: numeros.blockedReason(numeros.client(uid, p.conta), { person: !p.alvo.endsWith('@g.us') }) };
   }
   const { d, acc } = threadDe(uid, p);
-  const r = await social.graph(`/${d.thread}`, { token: acc.token, params: { fields: 'messages.limit(50){id,message,from,created_time,attachments}' } });
-  const msgs = (r.messages?.data || []).reverse().map((m) => ({ id: m.id, meu: m.from?.id !== d.person, quem: null, tipo: m.message ? 'chat' : 'image', texto: m.message || '', ts: Math.floor(Date.parse(m.created_time) / 1000), arquivo: null }));
+  const r = await direto.pedir(acc.network, `/${d.thread}`, acc.token, (c) => `messages.limit(50){${c}}`);
+  const msgs = (r.messages?.data || []).reverse().flatMap((m) => {
+    const l = direto.partes(m);
+    return l.map((x, i) => {
+      const mid = i ? `${m.id}#${i}` : m.id;
+      if (x.url) direto.guardar(`${uid}|${id}|${mid}`, x.url);
+      return { id: mid, meu: m.from?.id !== d.person, quem: null, tipo: x.tipo, texto: x.texto, link: x.link || null, ts: Math.floor(Date.parse(m.created_time) / 1000), arquivo: x.url ? `api/caixa/meta?id=${encodeURIComponent(id)}&msg=${encodeURIComponent(mid)}` : null,
+        reacoes: i === l.length - 1 ? (m.reactions?.data || []).flatMap((e) => (e.users?.length ? e.users : [{}]).map((u) => ({ emoji: e.emoji || e.reaction, meu: !!u.id && u.id !== d.person, quem: u.id === d.person ? d.name || 'A pessoa' : 'Você' }))) : [] };
+    });
+  });
   const ultima = msgs.findLast((m) => !m.meu)?.ts || 0;
   const pode = agora() - ultima < DIA;
   return { item, mensagens: msgs, podeEnviar: pode, porque: pode ? null : 'A Meta só deixa responder até 24 horas depois da última mensagem da pessoa. Responda pelo aplicativo.' };
 }
 
+async function midiaMeta(uid, id, msg, faixa) {
+  const chave = `${uid}|${id}|${msg}`;
+  if (!direto.links.has(chave)) await abrir(uid, id);
+  const r = direto.links.has(chave) ? await direto.trazer(direto.links.get(chave), faixa) : null;
+  if (r && [403, 410].includes(r.status)) { // o link da Meta venceu: pega outro
+    await r.body?.cancel(); direto.links.delete(chave); await abrir(uid, id);
+    if (direto.links.has(chave)) return direto.trazer(direto.links.get(chave), faixa);
+  }
+  if (!r) throw new Error('Arquivo não encontrado');
+  return r;
+}
+// O celular guarda o que o painel não tem. Pede as mensagens anteriores a uma; elas chegam sozinhas em alguns segundos.
+const pedidas = new Map();
+async function pedirAntes(uid, p, m) {
+  const c = numeros.client(uid, p.conta);
+  if (c.state !== 'ready') throw new Error('Este WhatsApp está desconectado');
+  await c.request('history', { chat: p.alvo, before: m.wid, from_me: !!m.from_me, ts: m.ts });
+}
+// Mensagens com foto, áudio ou vídeo que ficaram sem arquivo: pede de novo uma vez por dia em cada conversa aberta.
+async function pedirFaltantes(uid, p, msgs) {
+  const i = msgs.findLastIndex((m) => !m.apagada && !m.file && !m.ref && ['image', 'video', 'audio', 'ptt', 'document', 'sticker'].includes(m.type)), k = `${uid}|${p.conta}|${p.alvo}`;
+  if (i < 0 || i === msgs.length - 1 || agora() - (pedidas.get(k) || 0) < DIA || numeros.client(uid, p.conta).state !== 'ready') return;
+  pedidas.set(k, agora());
+  await pedirAntes(uid, p, msgs[i + 1]);
+}
+async function pedirAntigas(uid, id) {
+  const p = partes(id);
+  if (p.canal !== 'wa' || !Object.hasOwn(numeros.LABEL, p.conta)) throw new Error('Isso só funciona no WhatsApp');
+  const m = sql.prepare('SELECT * FROM wa_msgs WHERE client = ? AND chat = ? ORDER BY ts, id LIMIT 1').get(String(numeros.key(uid, p.conta)), p.alvo);
+  if (!m) throw new Error('Esta conversa ainda não tem mensagem');
+  await pedirAntes(uid, p, m);
+  return { ok: true };
+}
+
 // Últimas falas para a triagem. Do Instagram e do Messenger só a última fica guardada.
 function falas(uid, c) {
   const p = partes(c.id);
-  if (p.canal !== 'wa') return [{ meu: false, texto: c.texto || '[imagem ou arquivo]' }];
+  if (p.canal !== 'wa') return [{ meu: false, texto: c.texto || `[${NOME_TIPO[c.tipo] || 'imagem ou arquivo'}]` }];
   return conversas.messages(String(numeros.key(uid, p.conta)), p.alvo, { limit: 10 }).map((m) => ({ meu: m.from_me, texto: `${m.type === 'chat' ? '' : `[${NOME_TIPO[m.type] || 'arquivo'}] `}${m.body}` }));
 }
 
@@ -130,7 +176,7 @@ async function responderDireto(uid, id, texto) {
   if (!t) throw new Error('Escreva a mensagem');
   if (t.length > 1000) throw new Error('A Meta aceita até 1.000 letras por mensagem');
   await social.graph(`/${acc.page_id}/messages`, { method: 'POST', token: acc.token, params: { recipient: JSON.stringify({ id: d.person }), messaging_type: 'RESPONSE', message: JSON.stringify({ text: t }) } });
-  sql.prepare('UPDATE dm_threads SET last_text = ?, last_me = 1, ts = ? WHERE user_id = ? AND thread = ?').run(t, agora(), uid, d.thread);
+  sql.prepare("UPDATE dm_threads SET last_text = ?, last_type = 'chat', last_me = 1, ts = ? WHERE user_id = ? AND thread = ?").run(t, agora(), uid, d.thread);
   return { ok: true };
 }
 
@@ -290,22 +336,23 @@ async function nova(uid, { conta, telefone }) {
 }
 
 // ---- Instagram Direct e Messenger: lê as conversas de cada conta e guarda só a última mensagem ----
-const guardar = sql.prepare(`INSERT INTO dm_threads (user_id, account, network, thread, person, name, last_text, last_me, ts) VALUES (@user_id, @account, @network, @thread, @person, @name, @last_text, @last_me, @ts)
-  ON CONFLICT (user_id, thread) DO UPDATE SET name = COALESCE(excluded.name, name), last_text = excluded.last_text, last_me = excluded.last_me, ts = excluded.ts`);
+const guardar = sql.prepare(`INSERT INTO dm_threads (user_id, account, network, thread, person, name, last_text, last_me, ts, last_type) VALUES (@user_id, @account, @network, @thread, @person, @name, @last_text, @last_me, @ts, @last_type)
+  ON CONFLICT (user_id, thread) DO UPDATE SET name = COALESCE(excluded.name, name), last_text = excluded.last_text, last_me = excluded.last_me, ts = excluded.ts, last_type = excluded.last_type`);
 const anotar = sql.prepare('INSERT INTO contas_saude (account_id, erro, code, at) VALUES (?, ?, ?, ?) ON CONFLICT (account_id) DO UPDATE SET erro = excluded.erro, code = excluded.code, at = excluded.at');
 
 async function lerConta(a) {
-  const r = await social.graph(`/${a.page_id}/conversations`, { token: a.token, params: { fields: 'participants,updated_time,messages.limit(1){from,created_time,message}', limit: '30', ...(a.network === 'instagram' && { platform: 'instagram' }) } });
+  const r = await direto.pedir(a.network, `/${a.page_id}/conversations`, a.token, (c) => `participants,updated_time,messages.limit(1){${c}}`, { limit: '30', ...(a.network === 'instagram' && { platform: 'instagram' }) });
   for (const c of r.data || []) {
     const outra = (c.participants?.data || []).find((p) => p.id !== a.ext_id && p.id !== a.page_id && (!a.username || p.username !== a.username));
     const m = c.messages?.data?.[0];
     if (!outra || !m) continue;
-    const novo = { user_id: a.user_id, account: a.ext_id, network: a.network, thread: c.id, person: outra.id, name: outra.name || outra.username || null, last_text: String(m.message || '').slice(0, 500), last_me: m.from?.id === outra.id ? 0 : 1, ts: Math.floor(Date.parse(m.created_time) / 1000) };
+    const parte = direto.partes(m).at(-1);
+    const novo = { last_type: parte.tipo, user_id: a.user_id, account: a.ext_id, network: a.network, thread: c.id, person: outra.id, name: outra.name || outra.username || null, last_text: String(m.message || '').slice(0, 500), last_me: m.from?.id === outra.id ? 0 : 1, ts: Math.floor(Date.parse(m.created_time) / 1000) };
     const antes = sql.prepare('SELECT ts FROM dm_threads WHERE user_id = ? AND thread = ?').get(a.user_id, c.id);
     guardar.run(novo);
     if (!novo.last_me && novo.ts > (antes?.ts || 0) && agora() - novo.ts < 3600) {
       const id = `${REDE[a.network]}~${a.ext_id}~${c.id}`;
-      avisos.avisar({ tipo: 'cliente', titulo: `${novo.name || 'Alguém'} escreveu no ${a.network === 'instagram' ? 'Instagram' : 'Messenger'}`, texto: novo.last_text || 'Foto ou outro arquivo', url: `/mensagens#${encodeURIComponent(id)}`, chave: `msg:${id}`, janela: 20 * 60_000 });
+      avisos.avisar({ tipo: 'cliente', titulo: `${novo.name || 'Alguém'} escreveu no ${a.network === 'instagram' ? 'Instagram' : 'Messenger'}`, texto: novo.last_text || `Mandou ${NOME_TIPO[novo.last_type] || 'um arquivo'}`, url: `/mensagens#${encodeURIComponent(id)}`, chave: `msg:${id}`, janela: 20 * 60_000 });
     }
   }
 }
@@ -336,6 +383,9 @@ function saude(uid) {
     .map((a) => ({ nome: a.username ? `@${a.username}` : a.name, rede: a.network, vencida: a.code === 190, semMensagens: a.code === 200, posts: a.code === 190 ? pend(a) : 0 }));
 }
 
+// Quantas contas de cada rede estão funcionando.
+const redes = (uid) => Object.fromEntries(['instagram', 'facebook'].map((n) => [REDE[n], sql.prepare('SELECT COUNT(*) AS n FROM social_accounts a LEFT JOIN contas_saude s ON s.account_id = a.id WHERE a.user_id = ? AND a.network = ? AND s.code IS NULL').get(uid, n).n]));
+
 const ocupado = new Set();
 async function minuto(uid) {
   if (ocupado.has(uid)) return;
@@ -352,4 +402,4 @@ function iniciar() {
 // Os WhatsApps da conta para a tela da IA (bloqueio: motivo para não poder responder pessoas por ele).
 const numerosTela = (uid) => numerosDe(uid).map(({ chave, ...n }) => ({ ...n, escolhido: atend.config(uid).slots.includes(n.slot), bloqueio: numeros.blockedReason(numeros.client(uid, n.slot), { person: true }) }));
 
-module.exports = { numeros: numerosTela, falas, lista, esperando, abrir, responderDireto, resolver, sugerir, minuto, amanhecer, guardarDepois, cancelarDepois, enviarPessoa, citacao, agir, ficha, salvarFicha, prontas, salvarPronta, procurar, nova, sincronizar, saude, iniciar };
+module.exports = { midiaMeta, pedirAntigas, numeros: numerosTela, falas, lista, esperando, abrir, responderDireto, resolver, sugerir, minuto, amanhecer, guardarDepois, cancelarDepois, enviarPessoa, citacao, agir, ficha, salvarFicha, prontas, salvarPronta, procurar, nova, sincronizar, saude, iniciar };

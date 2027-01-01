@@ -17,8 +17,9 @@
   const ic = (n) => document.querySelector(`[data-i="${n}"] svg`).cloneNode(true);
   const redondo = (icone, rotulo, onclick, classe = '') => h('button', { type: 'button', class: `m-red ${classe}`, 'aria-label': rotulo, title: rotulo, onclick }, ic(icone));
   const CANAL = { wa: 'WhatsApp', ig: 'Instagram', fb: 'Messenger' };
-  const TIPO = { image: 'Foto', video: 'Vídeo', audio: 'Áudio', ptt: 'Mensagem de voz', document: 'Documento', sticker: 'Figurinha', location: 'Localização', vcard: 'Contato', poll: 'Enquete', apagada: 'Mensagem apagada' };
-  const ICONE = { image: 'image', video: 'image', audio: 'mic', ptt: 'mic', document: 'file', sticker: 'smile' };
+  const TIPO = { image: 'Foto', video: 'Vídeo', audio: 'Áudio', ptt: 'Mensagem de voz', document: 'Documento', sticker: 'Figurinha', location: 'Localização', vcard: 'Contato', poll: 'Enquete', event: 'Evento', product: 'Produto', order: 'Pedido', story: 'Story', post: 'Publicação', indisponivel: 'Mensagem que só aparece no aplicativo', apagada: 'Mensagem apagada' };
+  const ICONE = { image: 'image', video: 'image', audio: 'mic', ptt: 'mic', document: 'file', sticker: 'smile', location: 'map-pin', vcard: 'user-round', poll: 'vote', event: 'calendar', product: 'zap', order: 'zap', story: 'image', post: 'image', indisponivel: 'triangle-alert' };
+  const marca = (canal, classe = '') => h('img', { class: `m-marca ${classe}`, src: `/static/marcas/${canal}.svg`, alt: CANAL[canal], title: CANAL[canal] });
   const TIPOS = { parceria: 'Parceria', venda: 'Quer comprar', cliente: 'Cliente', problema: 'Problema', pagamento: 'Pagamento', fornecedor: 'Fornecedor', imprensa: 'Imprensa', pessoal: 'Pessoal', propaganda: 'Propaganda', automatica: 'Automática' };
   const fone = (p) => { const m = String(p || '').match(/^55(\d{2})(\d{4,5})(\d{4})$/); return m ? `(${m[1]}) ${m[2]}-${m[3]}` : p ? `+${p}` : ''; };
   const nome = (c) => c.nome || fone(c.telefone) || (c.grupo ? 'Grupo' : 'Sem nome');
@@ -51,7 +52,7 @@
   const cor = (c) => CORES[[...String(c.telefone || c.id || '')].reduce((s, x) => (s * 31 + x.charCodeAt(0)) % 9973, 7) % CORES.length];
   const avatar = (c, classe = '') => {
     const letras = c.nome ? c.nome.replace(/[^\p{L}\p{N} ]/gu, '').trim().split(/\s+/).filter(Boolean).filter((_, i, a) => i === 0 || i === a.length - 1).map((p) => [...p][0]).join('').toUpperCase() : '';
-    return h('span', { class: `m-avatar ${classe}`, style: `background:${cor(c)}`, 'aria-hidden': 'true' }, c.grupo ? ic('users') : letras || ic('user-round'), c.canal && c.canal !== 'wa' && h('i', { class: c.canal }, c.canal === 'ig' ? 'IG' : 'M'));
+    return h('span', { class: `m-avatar ${classe}`, style: `background:${cor(c)}`, 'aria-hidden': 'true' }, c.grupo ? ic('users') : letras || ic('user-round'), c.canal && marca(c.canal));
   };
   const ticks = (estado) => h('i', { class: `m-ticks ${estado >= 2 ? 'lida' : ''}`, role: 'img', 'aria-label': estado >= 2 ? 'Lida' : estado === 1 ? 'Entregue' : 'Enviada' }, ic(estado >= 1 ? 'check-check' : 'check'));
   let sumir;
@@ -71,6 +72,29 @@
       d.style.left = `${Math.max(10, Math.min(ponto.x, innerWidth - r.width - 10))}px`; d.style.top = `${Math.max(10, Math.min(ponto.y, innerHeight - r.height - 10))}px`;
     }
     return d;
+  }
+  // Áudio com botão grande, barra para arrastar e velocidade. Um de cada vez.
+  let tocando = null, ritmo = 1;
+  const minutos = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function tocador(url, falta) {
+    const a = h('audio', { preload: falta ? 'none' : 'metadata' }), bt = h('button', { type: 'button', class: 'm-toca', 'aria-label': 'Tocar áudio' }, ic('play'));
+    const barra = h('input', { type: 'range', min: 0, max: 1000, value: 0, 'aria-label': 'Posição do áudio' }), tempo = h('small', {}, falta ? 'Tocar para baixar' : '0:00'), vel = h('button', { type: 'button', class: 'm-vel', 'aria-label': 'Velocidade' }, '1x');
+    const dur = () => (Number.isFinite(a.duration) ? a.duration : 0);
+    const mostrar = () => { const p = dur() ? a.currentTime / dur() : 0; barra.value = p * 1000; barra.style.setProperty('--p', `${p * 100}%`); tempo.textContent = a.currentTime > 0 ? `${minutos(a.currentTime)} / ${minutos(dur())}` : minutos(dur()); };
+    const estado = (toca) => { bt.replaceChildren(ic(toca ? 'pause' : 'play')); bt.setAttribute('aria-label', toca ? 'Pausar' : 'Tocar áudio'); };
+    bt.addEventListener('click', async () => {
+      if (!a.paused) return a.pause();
+      if (tocando && tocando !== a) tocando.pause();
+      tocando = a; a.playbackRate = ritmo; vel.textContent = `${String(ritmo).replace('.', ',')}x`;
+      if (!a.duration) tempo.textContent = 'Carregando…';
+      try { await a.play(); } catch (e) { if (e.name !== 'AbortError') tempo.textContent = 'Não consegui abrir este áudio'; }
+    });
+    vel.addEventListener('click', () => { ritmo = { 1: 1.5, 1.5: 2, 2: 1 }[ritmo]; a.playbackRate = ritmo; vel.textContent = `${String(ritmo).replace('.', ',')}x`; });
+    barra.addEventListener('input', () => { if (dur()) { a.currentTime = barra.value / 1000 * dur(); mostrar(); } });
+    a.addEventListener('play', () => estado(true)); a.addEventListener('pause', () => estado(false)); a.addEventListener('timeupdate', mostrar); a.addEventListener('loadedmetadata', mostrar);
+    a.addEventListener('ended', () => { a.currentTime = 0; mostrar(); });
+    a.src = url;
+    return h('div', { class: 'm-audio' }, bt, h('div', {}, barra, tempo), vel, a);
   }
   const topoJanela = (titulo) => h('header', {}, h('h2', {}, titulo), redondo('x', 'Fechar', (e) => e.currentTarget.closest('dialog').close()));
   function verMidia(url, video) {
@@ -98,14 +122,15 @@
   const limpa = redondo('x', 'Limpar a busca', () => { campoBusca.value = ''; buscar(); campoBusca.focus(); });
   const campoBusca = h('input', { type: 'text', inputmode: 'search', enterkeyhint: 'search', placeholder: 'Procurar pessoa ou mensagem', 'aria-label': 'Procurar pessoa ou mensagem', oninput: () => buscar() });
   const corpoLista = h('div', { class: 'm-corpo' }), abas = h('div', { class: 'm-abas', role: 'group', 'aria-label': 'Mostrar' }), faixa = h('div', { class: 'm-faixa' });
+  const redes = h('div', { class: 'm-redes', role: 'group', 'aria-label': 'Rede' });
   const conta = h('select', { 'aria-label': 'De qual conta', onchange: () => { canal = conta.value; desenhar(); } });
   const sub = h('p', {});
   const painel = h('section', { class: 'm-lista', 'aria-label': 'Conversas' },
     h('header', {}, h('div', { class: 'm-titulo' }, h('div', {}, h('h1', {}, 'Mensagens'), sub), redondo('plus', 'Nova conversa', () => novaConversa()), redondo('sliders', 'Ajustes da IA', () => { location.hash = 'ia'; })),
-      h('div', { class: 'm-busca' }, ic('search'), campoBusca, limpa), h('div', { class: 'm-filtros' }, abas), faixa), corpoLista);
+      redes, h('div', { class: 'm-busca' }, ic('search'), campoBusca, limpa), h('div', { class: 'm-filtros' }, abas), faixa), corpoLista);
   const vazio = h('section', { class: 'm-vazio-lado' }, h('span', {}, ic('bot')), h('h2', {}, 'Escolha uma conversa'), h('p', {}, 'O que a IA responder sozinha aparece marcado em cada conversa.'));
   const tela = h('div', { class: 'm-app' }, painel, vazio);
-  const canalDe = (c) => (c.canal === 'wa' ? `wa~${c.id.split('~')[1]}` : c.canal);
+  const contaDe = (c) => c.id.split('~').slice(0, 2).join('~');
 
   function buscar() {
     busca = campoBusca.value.trim(); limpa.hidden = !busca; achados = null;
@@ -145,16 +170,17 @@
 
   function desenhar() {
     if (!dados) return;
-    const todas = dados.conversas.filter((c) => !canal || canalDe(c) === canal);
+    const todas = dados.conversas.filter((c) => !canal || c.canal === canal || contaDe(c) === canal), rede = canal.split('~')[0];
+    redes.replaceChildren(...['', 'wa', 'ig', 'fb'].map((k) => { const n = dados.conversas.filter((c) => c.espera && (!k || c.canal === k)).length; return h('button', { type: 'button', 'aria-pressed': String(rede === k), 'aria-label': `${k ? CANAL[k] : 'Todas as redes'}${n ? `, ${n} esperando` : ''}`, onclick: () => { canal = k; if (!dados.conversas.some((c) => c.canal === k && c.espera) && k && filtro === 'espera') filtro = 'todas'; desenhar(); corpoLista.scrollTop = 0; } }, k ? marca(k) : h('span', {}, 'Tudo'), k && h('span', {}, CANAL[k]), n ? h('b', {}, n > 99 ? '99+' : String(n)) : ''); }));
     const grupos = { espera: todas.filter((c) => c.espera), todas: todas.filter((c) => !c.grupo), novas: todas.filter((c) => c.novas && !c.grupo), parceria: todas.filter((c) => c.espera && c.triagem?.tipo === 'parceria'), ia: todas.filter((c) => c.ia), grupos: todas.filter((c) => c.grupo) };
     const rotulos = { espera: 'Para você', todas: 'Todas', novas: 'Não lidas', parceria: 'Parcerias', ia: 'Com a IA', grupos: 'Grupos' };
     const altas = grupos.espera.filter((c) => c.triagem?.nivel === 'alta').length, n = grupos.espera.length;
     sub.textContent = altas ? `${altas === 1 ? '1 prioridade' : `${altas} prioridades`}, ${n} esperando você` : n ? `${n === 1 ? '1 pessoa espera' : `${n} pessoas esperam`} você` : 'Ninguém esperando você';
     document.title = `${n ? `(${n}) ` : ''}Mensagens · Fuse Control`;
     abas.replaceChildren(...Object.keys(rotulos).filter((k) => !['ia', 'parceria'].includes(k) || filtro === k || grupos[k].length).map((k) => h('button', { type: 'button', 'aria-pressed': String(filtro === k), onclick: () => { filtro = k; desenhar(); corpoLista.scrollTop = 0; } }, rotulos[k], ['espera', 'parceria', 'novas'].includes(k) && grupos[k].length ? h('b', {}, String(grupos[k].length)) : '')), conta);
-    const contas = [['', 'Todas as contas'], ...dados.numeros.filter((x) => !x.protegido || x.ligado).map((x) => [`wa~${x.slot}`, x.nome + (x.telefone ? `, final ${x.telefone.slice(-4)}` : '')]), ...['ig', 'fb'].filter((k) => dados.conversas.some((c) => c.canal === k)).map((k) => [k, CANAL[k]])];
+    const contas = !rede ? [] : [[rede, 'Todas as contas'], ...(rede === 'wa' ? dados.numeros.filter((x) => !x.protegido || x.ligado).map((x) => [`wa~${x.slot}`, x.nome + (x.telefone ? `, final ${x.telefone.slice(-4)}` : '')]) : [...new Map(dados.conversas.filter((c) => c.canal === rede).map((c) => [contaDe(c), c.conta]))])];
     conta.hidden = contas.length < 3;
-    if (document.activeElement !== conta) { conta.replaceChildren(...contas.map(([k, r]) => h('option', { value: k }, r))); conta.value = canal; conta.toggleAttribute('data-on', !!canal); }
+    if (document.activeElement !== conta) { conta.replaceChildren(...contas.map(([k, r]) => h('option', { value: k }, r))); conta.value = canal; conta.toggleAttribute('data-on', canal !== rede); }
     const fora = dados.numeros.filter((x) => !x.ligado && !x.protegido), semDirect = dados.contas.filter((c) => c.semMensagens), vencidas = dados.contas.filter((c) => c.vencida);
     const abertos = new Set([...faixa.querySelectorAll('details[open]')].map((x) => x.dataset.k));
     const dica = (k, titulo, ...corpo) => h('details', { class: 'm-dica', 'data-k': k, open: abertos.has(k) }, h('summary', {}, ic('triangle-alert'), h('span', {}, titulo), ic('chevron-down')), h('p', {}, ...corpo));
@@ -174,7 +200,7 @@
       const pessoas = (achados?.contatos || []).filter((c) => !ja.has(String(c.telefone).slice(-8))).map((c) => h('button', { type: 'button', class: 'm-item', onclick: () => novaConversa(c) }, avatar(c), h('span', { class: 'm-meio' }, h('span', { class: 'm-l1' }, h('b', {}, nome(c))), h('span', { class: 'm-l2' }, fone(c.telefone)))));
       const tudo = [...secao('Conversas', lista.map(linha)), ...secao('Mensagens', msgs), ...secao('Contatos', pessoas)];
       corpoLista.replaceChildren(...(tudo.length ? tudo : [h('p', { class: 'm-nada' }, achados || busca.length < 2 ? 'Nada encontrado.' : 'Procurando…')]));
-    } else corpoLista.replaceChildren(...(!lista.length ? [h('p', { class: 'm-nada' }, ic('circle-check'), { espera: 'Tudo respondido.', novas: 'Tudo lido.' }[filtro] || 'Nenhuma conversa aqui.')] : filtro === 'espera' ? porPrioridade(lista) : lista.map(linha)));
+    } else corpoLista.replaceChildren(...(!lista.length ? [h('p', { class: 'm-nada' }, rede && !dados.conversas.some((c) => c.canal === rede) ? [marca(rede, 'grande'), dados.redes?.[rede] ? `Nenhuma conversa no ${CANAL[rede]}.` : `Nenhuma conta do ${CANAL[rede]} conectada agora.`, !dados.redes?.[rede] && h('a', { href: '/campanhas/#ajustes' }, 'Conectar')] : [ic('circle-check'), { espera: 'Tudo respondido.', novas: 'Tudo lido.' }[filtro] || 'Nenhuma conversa aqui.'])] : filtro === 'espera' ? porPrioridade(lista) : lista.map(linha)));
     corpoLista.scrollTop = onde;
   }
   function realce(t) {
@@ -212,7 +238,7 @@
     const num = dados?.numeros.find((n) => n.slot === slot);
     let item = dados?.conversas.find((c) => c.id === id) || { id, canal: can, conta: zap ? num?.nome || 'WhatsApp' : CANAL[can], nome: null, telefone: pessoa ? alvo.split('@')[0] : null, grupo: alvo.endsWith('@g.us') };
     const todas = new Map(), nos = new Map(), fila = filas.get(id) || []; filas.set(id, fila);
-    let vivo = true, mais = false, lendoMais = false, depois = [], novaDesde = null, primeira = true, naoVi = 0, citando = null, editando = null, anexos = [], gravando = null, pode = false, inteira = false;
+    let vivo = true, mais = false, lendoMais = false, depois = [], novaDesde = null, primeira = true, naoVi = 0, citando = null, editando = null, anexos = [], gravando = null, pode = false, inteira = false, buscando = false;
 
     const titulo = h('b', {}), subt = h('small', {}), cara = h('span', {});
     const resolvida = redondo('circle-check', 'Marcar como resolvida', async () => { try { await api('caixa/resolver', { id }); avisar('Resolvida. Se a pessoa escrever, ela volta.'); if (!largo.matches) location.hash = ''; item = { ...item, espera: false }; cabecalho(); carregar(); } catch (e) { avisar(e.message); } });
@@ -266,7 +292,7 @@
     // ----- Cabeçalho e situação -----
     function cabecalho() {
       titulo.textContent = nome(item);
-      subt.textContent = [item.nome && item.telefone ? fone(item.telefone) : '', item.canal !== 'wa' && CANAL[item.canal], item.conta].filter(Boolean).join(' · ');
+      subt.textContent = [item.nome && item.telefone ? fone(item.telefone) : '', item.conta].filter(Boolean).join(' · ');
       cara.replaceChildren(avatar(item, 'medio'));
       resolvida.hidden = !item.espera;
       const t = item.espera && item.triagem;
@@ -278,19 +304,31 @@
     }
 
     // ----- Mensagens -----
+    // Story e publicação podem ser vídeo; o que já saiu da Meta ou do celular vira um aviso com nova tentativa.
+    function semFoto(img, m, url) {
+      const botao = img.closest('button');
+      if (['story', 'post'].includes(m.tipo) && !img.dataset.foi) { const v = h('video', { src: url, controls: true, preload: 'metadata', playsinline: true, onerror: () => v.replaceWith(h('span', { class: 'm-sem' }, ic('image'), `${TIPO[m.tipo]} não está mais disponível`)) }); return botao.replaceWith(v); }
+      botao.replaceWith(h('button', { type: 'button', class: 'm-baixa', onclick: (e) => e.currentTarget.replaceWith(h('button', { type: 'button', class: `m-foto ${m.tipo}`, 'aria-label': 'Ver a foto', onclick: () => verMidia(url) }, h('img', { src: `${url}${url.includes('?') ? '&' : '?'}de=${Date.now()}`, alt: TIPO[m.tipo], onerror: (x) => semFoto(x.target, m, url) }))) }, h('span', {}, ic('download')), h('b', {}, `${TIPO[m.tipo]} não carregou`), h('small', {}, 'Tocar para tentar de novo')));
+    }
+    function contatoDe(m) {
+      return m.texto.split('\n\n').map((c) => { const [n, ...tels] = c.split('\n'), tel = (tels[0] || '').replace(/\D/g, ''); return h('div', { class: 'm-contato' }, avatar({ nome: n, id: n }, 'medio'), h('span', {}, h('b', {}, n), h('small', {}, tels.map((t) => t).join(', '))), tel && h('button', { type: 'button', class: 'small ghost', onclick: () => novaConversa({ nome: n, telefone: tel.length <= 11 ? `55${tel}` : tel }) }, 'Conversar')); });
+    }
     function corpoDe(m) {
       const url = m.local || (m.arquivo && `/campanhas/${m.arquivo}`);
       if (m.tipo === 'apagada') return [h('span', { class: 'm-apagada' }, ic('x'), m.meu ? 'Você apagou esta mensagem' : 'Mensagem apagada')];
-      const figura = ['image', 'sticker'].includes(m.tipo), foto = () => verMidia(url, m.tipo === 'video');
-      const midia = !url ? m.tipo !== 'chat' && h('span', { class: 'm-sem' }, ic(ICONE[m.tipo] || 'file'), TIPO[m.tipo] || 'Arquivo')
-        : figura ? h('button', { type: 'button', class: `m-foto ${m.tipo}`, 'aria-label': 'Ver a foto', onclick: foto }, h('img', { src: url, alt: TIPO[m.tipo], loading: 'lazy', onload: () => { if (colado) irAoFim(); } }))
+      const figura = ['image', 'sticker', 'story', 'post'].includes(m.tipo), foto = (e) => verMidia(url, !e.currentTarget.querySelector('img'));
+      const grande = m.tamanho > 1e6 ? `${(m.tamanho / 1048576).toFixed(m.tamanho > 1e7 ? 0 : 1).replace('.', ',')} MB` : '';
+      const midia = !url ? m.tipo !== 'chat' && h('span', { class: 'm-sem' }, ic(ICONE[m.tipo] || 'file'), TIPO[m.tipo] || 'Arquivo', ['image', 'video', 'audio', 'ptt', 'document', 'sticker'].includes(m.tipo) && h('small', {}, 'não está guardado aqui'))
+        : m.falta && m.tipo === 'video' ? h('button', { type: 'button', class: 'm-baixa', onclick: (e) => e.currentTarget.replaceWith(h('video', { src: url, controls: true, autoplay: true, playsinline: true })) }, h('span', {}, ic('play')), h('b', {}, 'Ver vídeo'), grande && h('small', {}, grande))
+        : figura ? h('button', { type: 'button', class: `m-foto ${m.tipo}`, 'aria-label': 'Ver a foto', onclick: foto }, h('img', { src: url, alt: TIPO[m.tipo], loading: 'lazy', onload: () => { if (colado) irAoFim(); }, onerror: (e) => semFoto(e.target, m, url) }))
           : m.tipo === 'video' ? h('video', { src: url, controls: true, preload: 'metadata', playsinline: true })
-            : m.tipo === 'audio' || m.tipo === 'ptt' ? h('audio', { src: url, controls: true, preload: 'metadata' })
-              : h('a', { class: 'm-doc', href: url, target: '_blank', rel: 'noopener' }, h('span', {}, ic('file')), h('b', {}, m.nomeArquivo || 'Documento'), ic('download'));
+            : m.tipo === 'audio' || m.tipo === 'ptt' ? tocador(url, m.falta)
+              : h('a', { class: 'm-doc', href: url, target: '_blank', rel: 'noopener' }, h('span', {}, ic('file')), h('b', {}, m.nomeArquivo || (!/\s/.test(m.texto) && /\.\w{2,5}$/.test(m.texto) ? m.texto : 'Documento'), grande && h('small', {}, grande)), ic('download'));
       const q = m.cita;
       return [item.grupo && !m.meu && h('b', { class: 'm-autor', style: `color:${cor({ id: m.quem })}` }, /^\d{10,}$/.test(m.quem) ? fone(m.quem) : m.quem || ''),
         q && h('button', { type: 'button', class: 'm-cita', onclick: () => q.id && irPara(q.id) }, h('b', {}, q.meu ? 'Você' : q.quem || nome(item)), h('span', {}, q.texto || TIPO[q.tipo] || 'Mensagem')),
-        midia, m.texto && h('span', { class: `m-texto${!midia && !q && soEmoji(m.texto) ? ' grande' : ''}` }, formatar(m.texto))];
+        midia, m.tipo === 'story' && h('span', { class: 'm-sem' }, ic('image'), m.texto), m.link && h('a', { class: 'm-doc', href: m.link, target: '_blank', rel: 'noopener noreferrer' }, h('span', {}, ic('external-link')), h('b', {}, 'Ver a publicação')), m.tipo === 'vcard' && contatoDe(m),
+        m.texto && !['story', 'vcard'].includes(m.tipo) && !(m.tipo === 'document' && /^\S+\.\w{2,5}$/.test(m.texto)) && h('span', { class: `m-texto${!midia && !q && soEmoji(m.texto) ? ' grande' : ''}` }, formatar(m.texto))];
     }
     function bolha(m, cola) {
       const opcoes = (ponto) => m.tipo !== 'apagada' && !m.tmp && menu(m, ponto);
@@ -306,7 +344,7 @@
       // Segurar abre as opções; arrastar para a direita responde.
       let x0 = 0, y0 = 0, dx = 0, seg = null, puxa = false;
       const larga = () => { clearTimeout(seg); li.style.transform = ''; li.classList.remove('puxa'); };
-      li.addEventListener('touchstart', (e) => { if (e.target.closest('audio,video')) return; [x0, y0, dx, puxa] = [e.touches[0].clientX, e.touches[0].clientY, 0, false]; clearTimeout(seg); seg = setTimeout(() => { seg = null; navigator.vibrate?.(12); opcoes(); }, 480); }, { passive: true });
+      li.addEventListener('touchstart', (e) => { if (e.target.closest('.m-audio,video')) { x0 = 0; return; } [x0, y0, dx, puxa] = [e.touches[0].clientX, e.touches[0].clientY, 0, false]; clearTimeout(seg); seg = setTimeout(() => { seg = null; navigator.vibrate?.(12); opcoes(); }, 480); }, { passive: true });
       li.addEventListener('touchmove', (e) => {
         const ax = e.touches[0].clientX - x0, ay = e.touches[0].clientY - y0;
         if (Math.abs(ax) > 9 || Math.abs(ay) > 9) clearTimeout(seg);
@@ -326,11 +364,12 @@
       const lista = [...todas.values()].sort((a, b) => a.ts - b.ts || (Number(a.id) - Number(b.id) || 0));
       const tudo = [...lista, ...fila, ...depois.map((d) => ({ id: `d${d.id}`, tmp: true, meu: true, tipo: 'chat', texto: d.texto, ts: agora(), hora: '', agendada: d }))];
       if (mais) por('mais', '', () => h('li', { class: 'm-dia' }, h('span', {}, 'Carregando anteriores…')));
+      else if (zap && lista.length) por('antigas', buscando ? 'b' : '', () => h('li', { class: 'm-dia' }, h('button', { type: 'button', class: 'small ghost', disabled: buscando, onclick: maisAntigas }, buscando ? 'Pedindo ao celular…' : 'Buscar mais antigas no celular')));
       for (const m of tudo) {
         if (diaDe(m.ts) !== dia) { dia = diaDe(m.ts); ant = null; por(`dia${dia}`, nomeDia(m.ts), () => h('li', { class: 'm-dia' }, h('span', {}, nomeDia(m.ts)))); }
         if (novaDesde !== null && m.id === novaDesde) { ant = null; por('novas', '', () => h('li', { class: 'm-divisa' }, h('span', {}, 'Mensagens novas'))); }
         const cola = !!ant && ant.meu === m.meu && ant.quem === m.quem && !!ant.ia === !!m.ia && m.ts - ant.ts < 300;
-        por(`m${m.id}`, JSON.stringify([m.tipo, m.texto, m.estado, m.editada, m.reacoes, m.ia, m.arquivo, m.erro, m.cita, cola, m.agendada, item.grupo]), () => { const li = bolha(m, cola); li.dataset.id = m.id; return li; });
+        por(`m${m.id}`, JSON.stringify([m.tipo, m.texto, m.estado, m.editada, m.reacoes, m.ia, m.arquivo, m.erro, m.cita, m.falta && m.tipo !== 'video', m.link, cola, m.agendada, item.grupo]), () => { const li = bolha(m, cola); li.dataset.id = m.id; return li; });
         ant = m;
       }
       if (!tudo.length) por('vazio', '', () => h('li', { class: 'm-dia' }, h('span', {}, 'Nenhuma mensagem guardada ainda')));
@@ -361,6 +400,16 @@
         pintar(); rolo.scrollTop = topo + rolo.scrollHeight - alt;
         return true;
       } catch { return false; } finally { lendoMais = false; }
+    }
+    // O painel só guarda parte da conversa; o celular tem o resto e manda quando a gente pede.
+    async function maisAntigas() {
+      buscando = true; pintar();
+      const n = todas.size;
+      try {
+        await api('caixa/antigas', { id });
+        for (let i = 0; i < 8 && vivo && todas.size === n; i++) { await new Promise((r) => setTimeout(r, 2500)); mais = true; await anteriores(); }
+        if (vivo && todas.size === n) avisar('O celular não mandou mais nada. Confira se ele está ligado e com internet.');
+      } catch (e) { avisar(e.message); } finally { buscando = false; if (vivo) pintar(); }
     }
     async function irPara(mid) {
       for (let i = 0; i < 12 && !todas.has(mid) && await anteriores(); i++);

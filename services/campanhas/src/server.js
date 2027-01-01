@@ -722,12 +722,22 @@ app.post('/api/conversas/:slot/enviar', mediaUpload.array('files', 10), wrap(asy
   const r = await c.sendMessage({ chatId: chat, template: text, files, extras: { preview: true, literal: true, ...extras } });
   res.json({ ok: true, ids: r.ids });
 }));
-app.get('/api/conversas/arquivo/:id', (req, res) => {
-  const uid = req.user.id;
-  const f = conversas.fileOf(numerosMod.SLOTS.map((s) => String(numerosMod.key(uid, s))), req.params.id);
+// Arquivo mandado por outra pessoa: foto, áudio, vídeo e PDF abrem na tela; o resto só baixa.
+function soMidia(res, mime, nome = 'arquivo') {
+  const t = String(mime || '').split(';')[0].trim().toLowerCase();
+  const abre = /^(image\/(?!svg)|audio\/|video\/|application\/pdf$)/.test(t);
+  res.set({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=86400' });
+  res.type(abre ? t : 'application/octet-stream');
+  if (!abre) res.attachment(nome).type('application/octet-stream');
+}
+app.get('/api/conversas/arquivo/:id', wrap(async (req, res) => {
+  const uid = req.user.id, chaves = numerosMod.SLOTS.map((s) => String(numerosMod.key(uid, s)));
+  let f = conversas.fileOf(chaves, req.params.id);
+  if (!f && await conversas.baixar(chaves, req.params.id, wa.get).catch((err) => { console.log('[midia]', String(err.message).slice(0, 120)); return false; })) f = conversas.fileOf(chaves, req.params.id);
   if (!f) return res.status(404).end();
-  res.type(f.mime).sendFile(path.resolve(f.path));
-});
+  soMidia(res, f.mime, f.name);
+  res.sendFile(path.resolve(f.path));
+}));
 
 // ---- Caixa única (tela /mensagens do painel): WhatsApp, Instagram Direct e Messenger ----
 const caixa = require('./caixa');
@@ -738,6 +748,18 @@ app.get('/api/caixa', wrap(async (req, res) => {
   res.json(caixa.lista(req.user.id));
 }));
 app.get('/api/caixa/conversa', wrap(async (req, res) => res.json(await caixa.abrir(req.user.id, String(req.query.id || ''), { vendo: req.query.vendo === '1', antes: Number(req.query.antes) || null }))));
+// Foto, áudio ou vídeo de uma mensagem do Instagram ou do Messenger.
+app.get('/api/caixa/meta', wrap(async (req, res) => {
+  const r = await caixa.midiaMeta(req.user.id, String(req.query.id || ''), String(req.query.msg || ''), String(req.headers.range || ''));
+  if (!r.ok) { await r.body?.cancel(); return res.status(404).end(); }
+  soMidia(res, r.headers.get('content-type'));
+  for (const h of ['content-length', 'content-range', 'accept-ranges']) if (r.headers.get(h)) res.set(h, r.headers.get(h));
+  res.status(r.status);
+  const corpo = require('stream').Readable.fromWeb(r.body);
+  corpo.on('error', () => res.destroy()); res.on('close', () => corpo.destroy());
+  corpo.pipe(res);
+}));
+app.post('/api/caixa/antigas', wrap(async (req, res) => res.json(await caixa.pedirAntigas(req.user.id, String(req.body?.id || '')))));
 app.post('/api/caixa/acao', wrap(async (req, res) => res.json(await caixa.agir(req.user.id, req.body || {}))));
 app.get('/api/caixa/ficha', wrap(async (req, res) => res.json(caixa.ficha(req.user.id, String(req.query.id || '')))));
 app.post('/api/caixa/ficha', wrap(async (req, res) => res.json(caixa.salvarFicha(req.user.id, req.body || {}))));

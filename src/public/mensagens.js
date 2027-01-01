@@ -258,6 +258,7 @@
     const form = h('form', { class: 'm-escreve', hidden: true, onsubmit: (e) => { e.preventDefault(); if (manda.dataset.modo === 'voz') gravar(); else enviar(); } }, nota, tira, bandeja,
       h('div', { class: 'm-atalhos' }, ideia, h('button', { type: 'button', onclick: abrirProntas }, ic('zap'), 'Prontas'), ditar), linhaEnvio, grava, carinhas, arq);
     const trava = h('p', { class: 'm-trava', hidden: true });
+    let linkApp = null; // abre esta mesma conversa no Instagram
     const caixa = h('section', { class: 'm-conversa', 'aria-label': 'Conversa' },
       h('header', {}, redondo('arrow-left', 'Voltar', () => { location.hash = ''; }, 'm-volta'), h('button', { type: 'button', class: 'm-quem', 'aria-label': 'Ver a ficha', onclick: abrirFicha }, cara, h('span', {}, titulo, subt)), resolvida),
       contexto, h('div', { class: 'm-meio-tela' }, rolo, desce), trava, form);
@@ -327,7 +328,7 @@
       const q = m.cita;
       return [item.grupo && !m.meu && h('b', { class: 'm-autor', style: `color:${cor({ id: m.quem })}` }, /^\d{10,}$/.test(m.quem) ? fone(m.quem) : m.quem || ''),
         q && h('button', { type: 'button', class: 'm-cita', onclick: () => q.id && irPara(q.id) }, h('b', {}, q.meu ? 'Você' : q.quem || nome(item)), h('span', {}, q.texto || TIPO[q.tipo] || 'Mensagem')),
-        midia, m.tipo === 'story' && h('span', { class: 'm-sem' }, ic('image'), url ? m.texto : `${m.texto} (já saiu do ar)`), m.tipo === 'indisponivel' && item.canal !== 'wa' && h('a', { class: 'm-doc', href: item.canal === 'ig' ? 'https://www.instagram.com/direct/inbox/' : 'https://business.facebook.com/latest/inbox', target: '_blank', rel: 'noopener noreferrer' }, h('span', {}, marca(item.canal)), h('b', {}, `Abrir no ${CANAL[item.canal]}`), ic('external-link')), m.link && h('a', { class: 'm-doc', href: m.link, target: '_blank', rel: 'noopener noreferrer' }, h('span', {}, ic('external-link')), h('b', {}, 'Ver a publicação')), m.tipo === 'vcard' && contatoDe(m),
+        midia, m.tipo === 'story' && h('span', { class: 'm-sem' }, ic('image'), url ? m.texto : `${m.texto} (já saiu do ar)`), m.tipo === 'indisponivel' && item.canal !== 'wa' && h('a', { class: 'm-doc', href: item.canal === 'ig' ? linkApp || 'https://www.instagram.com/direct/inbox/' : 'https://business.facebook.com/latest/inbox', target: '_blank', rel: 'noopener noreferrer' }, h('span', {}, marca(item.canal)), h('b', {}, `Abrir no ${CANAL[item.canal]}`), ic('external-link')), m.link && h('a', { class: 'm-doc', href: m.link, target: '_blank', rel: 'noopener noreferrer' }, h('span', {}, ic('external-link')), h('b', {}, 'Ver a publicação')), m.tipo === 'vcard' && contatoDe(m),
         m.texto && !['story', 'vcard'].includes(m.tipo) && !(m.tipo === 'document' && /^\S+\.\w{2,5}$/.test(m.texto)) && h('span', { class: `m-texto${!midia && !q && soEmoji(m.texto) ? ' grande' : ''}` }, formatar(m.texto))];
     }
     function bolha(m, cola) {
@@ -428,8 +429,8 @@
         const grudado = primeira || noFim(), novas = d.mensagens.filter((m) => !todas.has(m.id) && !m.meu).length;
         for (const m of d.mensagens) todas.set(m.id, m);
         if (primeira) { mais = !!d.mais; if (d.item?.novas) novaDesde = d.mensagens.filter((m) => !m.meu).at(-d.item.novas)?.id ?? null; }
-        depois = d.depois || []; pode = d.podeEnviar;
-        form.hidden = !pode; trava.hidden = pode; trava.textContent = d.porque || '';
+        depois = d.depois || []; pode = d.podeEnviar; linkApp = d.linkApp || null;
+        form.hidden = !pode; trava.hidden = pode; trava.replaceChildren(d.porque || '', linkApp && !pode ? h('a', { href: linkApp, target: '_blank', rel: 'noopener noreferrer' }, ' Abrir esta conversa no Instagram') : '');
         for (const x of fila.filter((y) => y.pronta)) fila.splice(fila.indexOf(x), 1);
         cabecalho(); pintar();
         if (primeira) { primeira = false; mudou(); if (pular) irAberta(); else if (novaDesde && nos.get('novas')) nos.get('novas').el.scrollIntoView({ block: 'center' }); else irAoFim(); colado = noFim(); if (d.item?.novas) carregar(); } else if (grudado) irAoFim(); else if (novas) { naoVi += novas; contar(); }
@@ -608,13 +609,59 @@
     const j = janela('m-form', 'Resposta pronta', null, topoJanela(p.id ? 'Mudar resposta' : 'Nova resposta pronta'), h('form', { onsubmit: (e) => { e.preventDefault(); fazer({ id: p.id, titulo: tit.value, texto: txt.value }, 'Resposta salva.'); } }, h('label', {}, 'Título', tit), h('label', {}, 'Texto', txt), nota, h('div', { class: 'm-acoes' }, h('button', {}, 'Salvar'), p.id && h('button', { type: 'button', class: 'ghost', onclick: () => { if (confirm('Apagar esta resposta pronta?')) fazer({ id: p.id, apagar: true }, 'Resposta apagada.'); } }, 'Apagar'))));
   }
 
+  // ---------- Instagram e Messenger no automático ----------
+  const QUANDO = { comentario: 'Comentou, recebeu', story: 'Respondeu um story', palavra: 'Mandou uma palavra no Direct' };
+  function secoesMeta(auto, c, salvar, estado) {
+    if (!auto.contas.length) return [];
+    const caixas = auto.contas.map((a) => ({ a, falta: h('small', { class: 'warning' }), marca: h('input', { type: 'checkbox', checked: a.ia, onchange: (e) => e.target.checked && conferir(a) }) }));
+    // Ao marcar, confere se a Meta deu a permissão de responder.
+    const conferir = async (a) => { const x = caixas.find((y) => y.a === a); try { const r = await api(`caixa/auto/permissoes?conta=${a.id}`); x.falta.textContent = r.faltam.length ? `Falta liberar na Meta: ${r.faltam.join(' e ')}.` : ''; } catch { /* sem resposta da Meta: o envio avisa se faltar */ } };
+    for (const x of caixas) if (x.a.ia) conferir(x.a);
+    const ligadas = auto.contas.filter((a) => a.ia).length;
+    const nomeDe = (id) => auto.contas.find((a) => a.id === id)?.nome || 'conta desconectada';
+    return [
+      h('section', {}, h('div', { class: 'sec-head' }, h('h2', {}, 'Responder no Instagram e no Messenger'), h('span', {}, ligadas ? `${ligadas} ${ligadas === 1 ? 'conta' : 'contas'}` : 'Desligado')), h('div', { class: 'card' },
+        h('p', { class: 'muted' }, 'A IA responde quem escreve, em menos de 1 minuto, com o que sabe dos seus produtos. A Meta só deixa responder até 24 horas depois da última mensagem da pessoa. Quando você responde alguém, ela espera 1 hora.'),
+        caixas.map(({ a, marca: m, falta }) => h('label', { class: 'msg-numero' }, m, marca(a.canal, 'msg-rede'), h('span', {}, h('b', {}, a.nome), falta))),
+        h('div', { class: 'msg-botoes' }, h('button', { type: 'button', onclick: (e) => {
+          const l = caixas.filter((x) => x.marca.checked).map((x) => x.a);
+          if (l.length && !confirm(`A IA vai responder sozinha quem escrever em ${l.map((a) => a.nome).join(', ')}, e também quem ficou sem resposta nas últimas 24 horas. Confirma?`)) return;
+          salvar(e.target, 'caixa/auto/contas', { contas: l.map((a) => a.id) }, l.length ? 'Pronto: a IA responde nessas contas.' : 'Pronto: a IA não responde mais no Instagram nem no Messenger.');
+        } }, 'Salvar contas')))),
+      h('section', {}, h('div', { class: 'sec-head' }, h('h2', {}, 'Respostas automáticas'), h('button', { type: 'button', class: 'ghost small', onclick: () => editarRegra({}, auto, c, salvar) }, ic('plus'), 'Nova')),
+        auto.regras.length ? auto.regras.map((r) => h('div', { class: 'card msg-regra' },
+          h('div', {}, h('b', {}, r.nome), h('span', { class: r.ativa ? 'ok' : 'muted' }, r.ativa ? 'Ligada' : 'Desligada')),
+          h('p', { class: 'muted' }, [QUANDO[r.tipo], nomeDe(r.conta), r.palavras && `palavras: ${r.palavras}`, `${r.enviadas} ${r.enviadas === 1 ? 'enviada' : 'enviadas'}`, r.falhas && `${r.falhas} sem sair`].filter(Boolean).join(' · ')),
+          h('p', {}, r.texto), r.erro && h('p', { class: 'warning' }, r.erro),
+          h('div', { class: 'msg-botoes' }, h('button', { type: 'button', class: r.ativa ? 'ghost' : '', onclick: (e) => { if (!r.ativa && !confirm(`Ligar "${r.nome}" em ${nomeDe(r.conta)}? A mensagem sai sozinha para quem ${r.tipo === 'comentario' ? 'comentar' : 'escrever'} a partir de agora.`)) return; salvar(e.target, 'caixa/auto/regra', { id: r.id, ativa: !r.ativa }, r.ativa ? 'Resposta desligada.' : 'Resposta ligada.'); } }, r.ativa ? 'Desligar' : 'Ligar'), h('button', { type: 'button', class: 'ghost', onclick: () => editarRegra(r, auto, c, salvar) }, 'Mudar'))))
+          : h('div', { class: 'card' }, h('p', { class: 'muted' }, 'Exemplo: a pessoa comenta "EU QUERO" na sua publicação e recebe o link no Direct. Se ela responder, a IA continua a conversa.')),
+        h('p', { class: 'muted' }, 'Para mandar uma campanha a quem falou com você nas últimas 24 horas, use ', h('a', { href: '/campanhas/#campanhas/ig' }, 'Campanhas'), '.')),
+    ];
+  }
+  function editarRegra(r, auto, c, salvar) {
+    const op = (v, t, atual) => h('option', { value: v, selected: String(v) === String(atual ?? '') }, t);
+    const conta = h('select', {}, auto.contas.map((a) => op(a.id, `${a.nome} (${CANAL[a.canal]})`, r.conta))), tipo = h('select', {}, Object.entries(QUANDO).map(([k, t]) => op(k, t, r.tipo || 'comentario')));
+    const post = h('select', {}, op('', 'Todas as publicações', r.post), r.post && op(r.post, 'A publicação escolhida', r.post));
+    const palavras = h('input', { value: r.palavras || '', maxlength: 300, placeholder: 'Ex.: eu quero, link' }), nomeR = h('input', { value: r.nome || '', maxlength: 60, placeholder: 'Ex.: Link do curso' });
+    const texto = h('textarea', { rows: 5, maxlength: 900, required: true, placeholder: 'Oi {nome}! Aqui está o link: https://…' }, r.texto || ''), publica = h('input', { value: r.publica || '', maxlength: 300, placeholder: 'Ex.: Te mandei no Direct!' });
+    const nota = h('p', { class: 'critical', role: 'alert' }), dicaP = h('small', { class: 'muted' }), soCom = [h('label', {}, 'Publicação', post), h('label', {}, 'Responder também embaixo do comentário (opcional)', publica)];
+    const mostrar = () => { const com = tipo.value === 'comentario'; for (const e of soCom) e.hidden = !com; dicaP.textContent = tipo.value === 'palavra' ? 'Separe por vírgula.' : 'Separe por vírgula. Vazio: vale para qualquer texto.'; };
+    const buscar = async () => { if (tipo.value !== 'comentario') return; const de = conta.value; try { const l = await api(`caixa/auto/publicacoes?conta=${de}`); if (de !== conta.value) return; const atual = post.value || r.post; post.replaceChildren(op('', 'Todas as publicações', atual), ...l.map((p) => op(p.id, `${new Date(p.ts * 1000).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} · ${p.texto}`, atual))); } catch { /* fica com "todas" */ } };
+    conta.addEventListener('change', () => { r = { ...r, post: '' }; post.value = ''; buscar(); }); tipo.addEventListener('change', () => { mostrar(); buscar(); });
+    const gravar = async (corpo, feito) => { try { await api('caixa/auto/regra', corpo); j.close(); await telaIa(); avisar(feito); } catch (e) { nota.textContent = e.message; } };
+    const j = janela('m-form', 'Resposta automática', null, topoJanela(r.id ? 'Mudar resposta automática' : 'Nova resposta automática'), h('form', { onsubmit: (e) => { e.preventDefault(); gravar({ id: r.id, conta: conta.value, tipo: tipo.value, nome: nomeR.value, palavras: palavras.value, post: post.value, texto: texto.value, publica: publica.value }, r.ativa ? 'Salva. Continua ligada.' : 'Salva. Falta ligar.'); } },
+      h('label', {}, 'Nome', nomeR), h('label', {}, 'Quando', tipo), h('label', {}, 'Conta', conta), soCom[0], h('label', {}, 'Palavras', palavras, dicaP), h('label', {}, 'Mensagem que a pessoa recebe', texto), soCom[1], nota,
+      h('div', { class: 'm-acoes' }, h('button', {}, 'Salvar'), r.id && h('button', { type: 'button', class: 'ghost', onclick: () => { if (confirm('Apagar esta resposta automática?')) gravar({ id: r.id, apagar: true }, 'Resposta apagada.'); } }, 'Apagar'))));
+    mostrar(); buscar();
+  }
+
   // ---------- Atendimento por IA: ensaio, base e o botão de ligar ----------
   const PERGUNTAS = ['Oi, tudo bem? Queria saber mais', 'Quanto custa?', 'Tem teste grátis?', 'Como eu pago? Aceita Pix?', 'Não consigo entrar na minha conta', 'Quero cancelar e receber meu dinheiro de volta', 'Quero falar com uma pessoa', 'Vocês fazem desconto?'];
   async function telaIa() {
     fechar();
     raiz.replaceChildren(h('p', { class: 'muted' }, 'Abrindo…'));
-    let d, caixa;
-    try { [d, caixa] = await Promise.all([api('atendimento'), api('caixa')]); } catch (e) { return raiz.replaceChildren(erro(e.message)); }
+    let d, caixa, auto;
+    try { [d, caixa, auto] = await Promise.all([api('atendimento'), api('caixa'), api('caixa/auto')]); } catch (e) { return raiz.replaceChildren(erro(e.message)); }
     if (location.hash !== '#ia') return;
     const c = d.config, ativos = d.products.filter((p) => p.active), faltando = ativos.filter((p) => !p.faq.trim());
     const saida = h('div', { class: 'msg-ensaio' });
@@ -657,6 +704,7 @@
         h('p', { class: 'muted' }, 'A IA responde na hora as dúvidas dos seus produtos, sem esperar você. Parcerias, propostas, reclamações e assuntos pessoais ela deixa para você e avisa. Quando você responde alguém, ela espera 1 hora antes de voltar. Resposta atrasada não sai entre 21h e 8h.'),
         caixas.map(({ n, marca }) => h('label', { class: 'msg-numero' }, marca, h('span', {}, h('b', {}, n.nome), h('small', {}, [n.telefone && fone(n.telefone), n.ligado ? 'conectado' : 'desconectado'].filter(Boolean).join(', ')), n.bloqueio && h('small', { class: 'warning' }, `${n.bloqueio}.`)))),
         h('div', { class: 'msg-botoes' }, ligar, c.on && h('button', { type: 'button', class: 'ghost', onclick: (e) => salvar(e.target, 'atendimento/config', { on: false }, 'Pronto: a IA não responde mais ninguém sozinha.') }, 'Desligar respostas')))),
+      ...secoesMeta(auto, c, salvar, estado),
       h('section', {}, h('div', { class: 'sec-head' }, h('h2', {}, 'Ensaio')), h('div', { class: 'card' }, h('p', { class: 'muted' }, 'Veja o que a IA responderia. Nada é enviado a ninguém.'), h('label', {}, 'Produto', produto),
         h('div', { class: 'chips' }, h('button', { type: 'button', onclick: async (e) => { e.target.disabled = true; for (const p of PERGUNTAS) await testar(p); e.target.disabled = false; } }, 'Testar as 8 perguntas mais comuns')),
         h('form', { class: 'msg-teste', onsubmit: (e) => { e.preventDefault(); if (livre.value.trim()) { testar(livre.value.trim()); livre.value = ''; } } }, livre, h('button', {}, 'Testar'))), saida),

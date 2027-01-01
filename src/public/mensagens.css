@@ -9,6 +9,8 @@ html:not(.m-tela) .msg{max-width:860px}html:not(.m-tela) .msg>*+*{margin-top:14p
 .msg-numero{display:flex;gap:12px;align-items:flex-start;padding:10px 0;cursor:pointer}.msg-numero input{width:22px;height:22px;min-height:0;flex:none;margin:1px 0 0}.msg-numero b,.msg-numero small{display:block}.msg-numero small{font-weight:400;color:var(--quiet);font-size:13.5px}.msg-numero small.warning{color:var(--warn)}
 .msg .card textarea{width:100%;font-size:16px}.msg-ensaio{display:grid;gap:10px;margin-top:12px}.msg-ensaio p{white-space:pre-wrap;margin-top:6px}.msg-teste{display:flex;gap:8px;margin-top:12px}.msg-teste input{flex:1;min-width:0}
 
+.msg-rede{width:24px;height:24px;flex:none}.msg-regra{margin-top:10px}.msg-regra>div:first-child{display:flex;justify-content:space-between;gap:10px;font-size:14px}.msg-regra>div:first-child b{font-size:16px}.msg-regra p{white-space:pre-wrap;overflow-wrap:anywhere}
+
 /* Estrutura */
 .m-tela .msg{padding:0;max-width:none}.m-tela .fuseco,.m-tela .fuseco-fala{display:none!important}
 .m-lista{background:var(--card)}

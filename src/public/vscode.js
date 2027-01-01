@@ -325,6 +325,7 @@
       if (m.de === 'arquivo') return h('div', { class: 'vs-ia' }, m.texto && md(m.texto), m.arquivos.map((a, n) => anexo(m, a, n)));
       if (m.grupo) return grupo(m);
       if (m.de === 'tarefas') return tarefas(m);
+      if (m.de === 'pergunta') return respondida(m);
       if (m.de === 'voce') return h('div', { class: 'vs-voce' }, minha(m), h('time', {}, hora(m.em)));
       if (m.de === 'aviso') return h('p', { class: 'vs-nota' }, m.texto);
       return h('div', { class: 'vs-ia' }, md(m.texto), m.copia && h('div', { class: 'vs-pos' }, copiar('Copiar resposta', () => m.texto)));
@@ -381,31 +382,73 @@
       avisos.replaceChildren(...(r.erro ? [aviso(r.erro)] : []), ...(r.limite && situacao === 'parada' ? [btn('Trocar de conta e continuar', () => irContas(ia), { icone: 'users', cls: 'forte' })] : []), ...(situacao === 'esperando_pc' ? [aviso('Esta conversa espera uma resposta sua no VS Code do computador. Responda por lá, ou pelo remoto do Claude.', false)] : []));
       avisos.hidden = !avisos.children.length;
       const mp = JSON.stringify(r.pedidos);
-      if (mp !== marcaPedidos) { marcaPedidos = mp; pedidos.replaceChildren(...r.pedidos.map(pedido)); }
-      pedidos.hidden = !r.pedidos.length;
+      const soltos = r.pedidos.filter((p) => !p.perguntas), comPergunta = r.pedidos.find((p) => p.perguntas);
+      if (mp !== marcaPedidos) { marcaPedidos = mp; pedidos.replaceChildren(...soltos.map(pedido)); gaveta.replaceChildren(...(comPergunta ? [abrirGaveta(comPergunta)] : [])); }
+      pedidos.hidden = !soltos.length;
       para.hidden = situacao !== 'trabalhando' && situacao !== 'esperando';
     }
+    // ---- Perguntas da IA: gaveta que sobe de cima da caixa de mensagem, uma pergunta por aba ----
+    const gaveta = h('div', { class: 'vs-gaveta-area' });
+    let fechada = false; // o dono recolheu para ler a conversa
+    function abrirGaveta(p) {
+      const n = p.perguntas.length, esc = p.perguntas.map(() => new Set()), livres = p.perguntas.map(() => ''), outro = p.perguntas.map((g) => !g.options?.length);
+      let i = 0;
+      const valor = (k) => { const l = [...esc[k]], t = outro[k] ? livres[k].trim() : ''; return t ? [...l, t] : l; };
+      const pronta = (k) => valor(k).length > 0, falta = () => p.perguntas.findIndex((g, k) => !pronta(k) && !g.opcional);
+      const abas = h('div', { class: 'vs-g-abas', role: 'tablist', 'aria-label': 'Perguntas' }), corpoG = h('div', { class: 'vs-g-corpo' }), pe = h('div', { class: 'vs-dupla' }), erro = h('p', { class: 'vs-aviso erro', role: 'alert', hidden: true });
+      const mudar = (k) => { i = k; pintarG(); corpoG.scrollTop = 0; };
+      async function responder(x) {
+        cx.querySelectorAll('button, textarea').forEach((b) => { b.disabled = true; });
+        try { await api('responder', { ia, id, pedido: p.id, ...x }); cx.remove(); } catch (e) { cx.querySelectorAll('button, textarea').forEach((b) => { b.disabled = false; }); erro.hidden = false; erro.textContent = e.message; pintarPe(); }
+      }
+      function enviarTudo() {
+        const respostas = {}, escolhas = p.perguntas.map((g, k) => { const l = valor(k); respostas[g.question] = l.join(', '); return l; });
+        responder({ permitir: true, respostas, escolhas });
+      }
+      function pintarAbas() {
+        abas.hidden = n < 2;
+        abas.replaceChildren(...p.perguntas.map((g, k) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === i), class: pronta(k) ? 'feita' : '', onclick: () => mudar(k) }, pronta(k) ? ic('circle-check') : h('i', {}, String(k + 1)), h('span', {}, g.header || `Pergunta ${k + 1}`))));
+        abas.children[i]?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+      }
+      function pintarPe() {
+        const ultima = falta() < 0 || i === n - 1, k = falta();
+        const segue = ultima ? btn(n > 1 ? 'Enviar respostas' : 'Enviar resposta', () => (k >= 0 ? mudar(k) : enviarTudo()), { cls: 'forte', icone: 'arrow-up' }) : btn('Próxima', () => mudar(i + 1), { cls: 'forte' });
+        segue.disabled = ultima ? k >= 0 && k === i : !pronta(i) && !p.perguntas[i].opcional;
+        pe.replaceChildren(i ? btn('Voltar', () => mudar(i - 1)) : btn('Não responder', () => responder({ permitir: false, motivo: 'O dono preferiu não responder.' })), segue);
+      }
+      function pintarG() {
+        const g = p.perguntas[i], varias = Boolean(g.multiSelect);
+        const campoOutro = h('textarea', { class: 'vs-campo', rows: '2', placeholder: 'Escreva a sua resposta', 'aria-label': 'Sua resposta', oninput(e) { livres[i] = e.target.value; pintarAbas(); pintarPe(); } });
+        campoOutro.value = livres[i];
+        const linha = (marcada, rotulo, sobre, tocar, cls = '') => h('button', { type: 'button', class: `vs-g-op ${cls}`, role: varias ? 'checkbox' : 'radio', 'aria-checked': String(marcada), onclick: tocar }, h('i', { class: varias ? 'quadro' : '' }), h('span', {}, h('b', {}, rotulo), sobre));
+        const ops = (g.options || []).map((o) => linha(esc[i].has(o.label), o.label, [o.description && h('small', {}, o.description), o.preview && h('pre', { class: 'vs-pre' }, o.preview)], () => {
+          const k = i, tinha = esc[k].has(o.label);
+          if (!varias) { esc[k].clear(); outro[k] = false; }
+          tinha && varias ? esc[k].delete(o.label) : esc[k].add(o.label);
+          pintarG();
+          // Uma escolha só: passa sozinho para a próxima que falta.
+          if (!varias && k < n - 1) setTimeout(() => { if (i === k && cx.isConnected) mudar(k + 1); }, 320);
+        }));
+        const livre = ops.length ? linha(outro[i], 'Outro', h('small', {}, 'Escrever com as minhas palavras'), () => { outro[i] = !outro[i] || !varias; if (!varias) esc[i].clear(); pintarG(); if (outro[i]) corpoG.querySelector('textarea').focus(); }, 'outro') : '';
+        corpoG.replaceChildren(...[p.texto && h('p', { class: 'vs-g-nota' }, p.texto), h('h3', {}, g.question), (varias || g.opcional) && h('small', {}, [varias && 'Pode marcar mais de uma.', g.opcional && 'Esta é opcional.'].filter(Boolean).join(' ')), h('div', { role: varias ? 'group' : 'radiogroup', 'aria-label': g.question }, ops, livre), outro[i] && campoOutro].filter(Boolean));
+        pintarAbas(); pintarPe();
+      }
+      const recolher = h('button', { type: 'button', class: 'vs-g-topo', onclick: () => { fechada = !fechada; cx.classList.toggle('fechada', fechada); recolher.setAttribute('aria-expanded', String(!fechada)); } }, h('img', { src: '/static/emblema.webp', alt: '', width: '18', height: '22' }), h('b', {}, n > 1 ? `${nomeIa} tem ${n} perguntas` : `${nomeIa} tem uma pergunta`), ic('chevron-right'));
+      recolher.setAttribute('aria-expanded', String(!fechada));
+      const cx = h('section', { class: `vs-gaveta${fechada ? ' fechada' : ''}`, 'aria-label': `Perguntas do ${nomeIa}` }, recolher, h('div', { class: 'vs-g-dentro' }, abas, corpoG, erro, pe));
+      pintarG();
+      return cx;
+    }
+    // Depois de respondida: a pergunta apagada em cima e a resposta em destaque embaixo.
+    const respondida = (m) => h('section', { class: `vs-resp${m.recusada ? ' recusada' : ''}` }, h('header', {}, ic(m.recusada ? 'x' : 'circle-check'), h('b', {}, m.recusada ? 'Você preferiu não responder' : m.itens.length > 1 ? 'Suas respostas' : 'Sua resposta'), h('time', {}, hora(m.em))),
+      m.itens.map((x) => h('div', { class: 'vs-r-item' }, x.tema && h('small', { class: 'vs-r-tema' }, x.tema), h('p', {}, x.pergunta),
+        !m.recusada && [x.escolhidas.map((t) => h('div', { class: 'vs-r-sua' }, ic('circle-check'), h('span', {}, h('small', {}, 'Você escolheu'), h('b', {}, t)))),
+          x.livre && h('div', { class: 'vs-r-sua livre' }, ic('pencil'), h('span', {}, h('small', {}, 'Você escreveu'), h('b', {}, x.livre))),
+          !x.escolhidas.length && !x.livre && h('div', { class: 'vs-r-sua vazia' }, 'Sem resposta')],
+        x.outras.length > 0 && h('details', { 'data-id': `${m.id}:${x.pergunta.slice(0, 20)}` }, h('summary', {}, x.outras.length === 1 ? 'Ver a outra opção' : `Ver as outras ${x.outras.length} opções`), h('ul', {}, x.outras.map((t) => h('li', {}, t)))))));
     function pedido(p) {
       const cx = h('section', { class: 'vs-pedido' });
       const responder = async (x) => { cx.querySelectorAll('button').forEach((b) => { b.disabled = true; }); try { await api('responder', { ia, id, pedido: p.id, ...x }); cx.remove(); } catch (e) { alert(e.message); cx.querySelectorAll('button').forEach((b) => { b.disabled = false; }); } };
-      if (p.perguntas) {
-        if (p.texto) cx.append(h('p', {}, p.texto));
-        const esc = p.perguntas.map(() => new Set()), outros = [];
-        cx.append(h('h2', {}, `${nomeIa} perguntou`), ...p.perguntas.map((g, i) => {
-          const ops = (g.options || []).map((o) => h('button', { type: 'button', class: 'vs-op', 'aria-pressed': 'false', onclick(e) { if (!g.multiSelect) { esc[i].clear(); ops.forEach((b) => b.setAttribute('aria-pressed', 'false')); } const on = !esc[i].has(o.label); on ? esc[i].add(o.label) : esc[i].delete(o.label); e.currentTarget.setAttribute('aria-pressed', String(on)); } }, o.label, o.description && h('small', {}, o.description), o.preview && h('pre', { class: 'vs-pre' }, o.preview)));
-          outros[i] = h('input', { class: 'vs-campo', placeholder: ops.length ? 'Ou escreva sua resposta' : 'Escreva sua resposta', 'aria-label': 'Outra resposta', style: 'margin-top:8px' });
-          return h('div', {}, g.header && h('small', { class: 'vs-tema' }, g.header), h('b', {}, g.question), g.multiSelect && h('small', {}, ' Pode marcar mais de uma.'), ops, outros[i]);
-        }), h('div', { class: 'vs-dupla' }, btn('Não responder', () => responder({ permitir: false, motivo: 'O dono preferiu não responder.' })), btn('Responder', () => {
-          const respostas = {}, escolhas = [];
-          for (const [i, g] of p.perguntas.entries()) {
-            const livre = outros[i].value.trim(), l = g.multiSelect ? [...esc[i], livre].filter(Boolean) : [livre || [...esc[i]][0]].filter(Boolean);
-            if (!l.length && !g.opcional) return alert('Falta responder uma das perguntas.');
-            respostas[g.question] = l.join(', '); escolhas.push(l);
-          }
-          responder({ permitir: true, respostas, escolhas });
-        }, { cls: 'forte' })));
-        return cx;
-      }
       cx.append(h('h2', {}, p.plano ? 'O plano ficou pronto' : `Pode fazer? ${p.nome}`), p.texto && !p.plano ? h('p', {}, p.texto) : '', /^https:\/\//.test(p.link || '') && h('a', { class: 'vs-btn', href: p.link, target: '_blank', rel: 'noopener noreferrer' }, 'Abrir a página'), p.plano ? h('div', { class: 'vs-ia' }, md(p.detalhe)) : p.detalhe && h('pre', { class: 'vs-pre' }, h('code', { class: 'vs-diff' }, /^[+-] /m.test(p.detalhe) ? linhasDiff(p.detalhe) : p.detalhe)),
         h('div', { class: 'vs-dupla' }, btn('Não', () => responder({ permitir: false })), btn(p.plano ? 'Pode fazer' : 'Permitir', () => responder({ permitir: true }), { cls: 'forte' })), p.sempre && !p.plano && btn('Permitir e não perguntar mais nesta conversa', () => responder({ permitir: true, sempre: true })));
       return cx;
@@ -486,7 +529,7 @@
       if (!extra.texto) { campo.value = ''; crescer(); guardar(rascunho, ''); anexados = []; pintarFotos(); }
       indo = { texto, em: Date.now(), anexos: vao.map((x) => ({ nome: x.nome, tam: x.tam, url: x.url })) };
       seguir(r.id);
-      situacao = 'trabalhando'; pintarFim({ pedidos: [], parcial: '', erro: '' }); marcaPedidos = '';
+      situacao = 'trabalhando'; pintarFim({ pedidos: [], parcial: '', erro: '' }); marcaPedidos = ''; fechada = false;
       descer();
     }
 
@@ -611,7 +654,7 @@
       }
       inicio();
     }
-    const pe = h('div', { class: 'vs-escreve vs-chat' }, pensando, h('div', { class: 'vs-caixa' }, cxFotos, campo, h('div', { class: 'vs-barra' }, icBtn('paperclip', 'Anexar fotos e arquivos', () => arquivo.click()), icBtn('sliders', `Ajustes do ${nomeIa}`, ia === 'claude' ? abrirAjustes : abrirFerramentas), modo, h('span', { class: 'espaco' }), mic, para, manda)), arquivo);
+    const pe = h('div', { class: 'vs-escreve vs-chat' }, gaveta, pensando, h('div', { class: 'vs-caixa' }, cxFotos, campo, h('div', { class: 'vs-barra' }, icBtn('paperclip', 'Anexar fotos e arquivos', () => arquivo.click()), icBtn('sliders', `Ajustes do ${nomeIa}`, ia === 'claude' ? abrirAjustes : abrirFerramentas), modo, h('span', { class: 'espaco' }), mic, para, manda)), arquivo);
     tela({ titulo: id ? 'Conversa' : `Nova conversa`, sub: nomeIa, acoes: [icBtn('users', `Contas do ${nomeIa}`, () => irContas(ia))], corpo, pe, volta: () => ir('p', { d }) });
     campo.value = pegar(rascunho); crescer();
     pintarFim({ pedidos: [], parcial: '', erro: '' });

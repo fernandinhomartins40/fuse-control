@@ -373,16 +373,16 @@ function onOutgoing(userId, clientKey, m) {
 }
 
 const enviando = new Set();
-async function sendTo(userId, cfg, phone, text) {
+async function sendTo(userId, cfg, phone, text, mais = {}) {
   const c = conv(userId, phone);
   const client = wa().get(c?.slot ? require('./numeros').key(userId, c.slot) : `${userId}-${cfg.slot}`);
   enviando.add(phone);
-  try { return await enviar(client, phone, text); } finally { setTimeout(() => enviando.delete(phone), 5000).unref(); }
+  try { return await enviar(client, phone, text, mais); } finally { setTimeout(() => enviando.delete(phone), 5000).unref(); }
 }
-async function enviar(client, phone, text) {
+async function enviar(client, phone, text, { files = [], ...extras } = {}) {
   for (let i = 0; ; i++) {
     try {
-      const r = await client.sendMessage({ phone, template: text, extras: { preview: true } });
+      const r = await client.sendMessage({ phone, template: text, files, extras: { preview: true, ...extras } });
       for (const m of r.ids) { sentIds.set(m.id, Date.now()); if (sentIds.size > 500) sentIds.delete(sentIds.keys().next().value); }
       return r;
     } catch (err) {
@@ -495,13 +495,14 @@ async function handoff(userId, cfg, c, reason, { avisarPessoa = true } = {}) {
 }
 
 // Resposta da equipe pelo painel/MCP (sai pelo número de atendimento).
-async function humanReply(userId, convId, text, { keepHuman = true } = {}) {
+async function humanReply(userId, convId, text, { keepHuman = true, ...mais } = {}) {
   const cfg = config(userId);
   const c = convById(userId, convId);
   if (!c) throw new Error('Conversa não encontrada');
-  if (!String(text || '').trim()) throw new Error('Escreva a mensagem');
-  await sendTo(userId, cfg, c.phone, text);
-  addMsg(c.id, 'humano', text);
+  if (!String(text || '').trim() && !mais.files?.length) throw new Error('Escreva a mensagem');
+  await sendTo(userId, cfg, c.phone, text, { literal: true, ...mais });
+  addMsg(c.id, 'humano', text || '[arquivo]');
+  clearTimeout(timers.get(c.id)); timers.delete(c.id);
   if (keepHuman) donoRespondeu(c, 'Respondida pela equipe no painel');
   return convById(userId, c.id);
 }

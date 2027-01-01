@@ -55,7 +55,11 @@ pub async fn run(client: &Client, acks: &Acks, op: &str, req: &Value) -> Option<
                 }
                 "react" => {
                     let c = chat()?;
-                    let sent = client.send_reaction(&own_ref(&c, s(req, "id"))?, s(req, "emoji")).await.map_err(text_err)?;
+                    // Mensagem da outra pessoa: em grupo, precisa dizer quem escreveu.
+                    let from_me = req["from_me"].as_bool().unwrap_or(true);
+                    let who = req["sender"].as_str().filter(|_| !from_me).map(|p| Jid::pn(p.to_owned()));
+                    let target = MessageRef::new(&c, MessageId::new(s(req, "id")).map_err(text_err)?, who.as_ref(), from_me).map_err(text_err)?;
+                    let sent = client.send_reaction(&target, s(req, "emoji")).await.map_err(text_err)?;
                     acks.wait(&sent.message_id.to_string()).await?;
                     Ok(json!({}))
                 }

@@ -148,7 +148,7 @@ async function ler(id, limite = 60) {
     mensagens: c.itens.slice(-limite).map(({ cru, parte, solto, ...m }) => {
       if (m.de === 'voce') { const s = anexos.separar(m.texto); return { ...m, texto: cortar(s.texto, 60000), anexos: [...m.anexos, ...s.anexos] }; }
       if (solto) return { ...m, texto: m.detalhe.replace(/[*#]/g, '').replace(/\s+/g, ' ').trim().slice(0, 160), detalhe: cortar(m.detalhe.trim(), 3000) };
-      return m.de === 'tarefas' ? m : { ...m, texto: cortar(m.texto, 60000) };
+      return ['tarefas', 'pergunta'].includes(m.de) ? m : { ...m, texto: cortar(m.texto, 60000) };
     }), temMais: c.itens.length > limite, parcial: '', erro: c.erro, modo: c.modo, pedidos: [...c.pedidos.values()].map((p) => p.publico) };
 }
 
@@ -177,6 +177,7 @@ async function enviar({ id, caminho, texto, imagens = [], modo = 'auto', modelo 
 function responder({ id, pedido, permitir, sempre, escolhas }) {
   const c = conversas.get(id), p = c?.pedidos.get(pedido);
   if (!p || !srv) throw new Error('Este pedido já foi respondido.');
+  if (p.publico.perguntas) c.itens.push({ id: `m${c.itens.length}`, de: 'pergunta', itens: p.publico.perguntas.map((g, i) => perguntas.respondida(g, permitir ? escolhas?.[i] : '')), recusada: !permitir, em: Date.now() });
   if (p.schema) { srv.escrever({ id: p.rpc, result: permitir ? { action: 'accept', content: perguntas.conteudo(p.schema, escolhas) } : { action: 'decline' } }); c.pedidos.delete(pedido); c.ver++; return { ok: true }; }
   const optionId = permitir ? (sempre && p.sempre) || p.sim : p.nao;
   srv.escrever({ id: p.rpc, result: { outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } } });

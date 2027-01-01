@@ -69,3 +69,20 @@ test('perguntas: Codex e Antigravity viram botões na tela, e a escolha volta no
   agy.vivo('g'); agy.receber(s, { id: '1', method: 'elicitation/create', params: { sessionId: 'g', requestedSchema: schema } });
   assert.strictEqual(agy.conversas.get('g').pedidos.get('1').publico.perguntas[0].question, 'Cor?');
 `));
+
+test('perguntas respondidas: a conversa separa o que foi escolhido, o que ficou de fora e o que foi escrito', () => {
+  const { respondida, daMensagem } = require('../desktop/pc/perguntas'), { mensagens } = require('../desktop/pc/claude');
+  const cor = { header: 'Cor', question: 'Qual cor?', options: [{ label: 'Azul' }, { label: 'Azul, escuro' }, { label: 'Verde' }] };
+  assert.deepEqual(respondida(cor, 'Azul, escuro'), { tema: 'Cor', pergunta: 'Qual cor?', escolhidas: ['Azul, escuro'], outras: ['Azul', 'Verde'], livre: '' });
+  assert.deepEqual(respondida(cor, 'Verde, mais claro'), { tema: 'Cor', pergunta: 'Qual cor?', escolhidas: ['Verde'], outras: ['Azul', 'Azul, escuro'], livre: 'mais claro' });
+  const nome = { question: 'Qual nome?', options: [] };
+  assert.deepEqual(daMensagem([cor, nome], 'Qual cor?: Azul\nQual nome?: Loja Sol').map((x) => [x.escolhidas[0] || '', x.livre]), [['Azul', ''], ['', 'Loja Sol']]);
+  assert.equal(daMensagem([cor, nome], 'continua'), null);
+  const uso = { type: 'assistant', uuid: '1', message: { content: [{ type: 'tool_use', id: 'p1', name: 'AskUserQuestion', input: { questions: [cor] } }] } };
+  const volta = (mais, b = {}) => ({ type: 'user', uuid: '2', message: { content: [{ type: 'tool_result', tool_use_id: 'p1', content: 'ok', ...b }] }, ...mais });
+  const [m] = mensagens([uso, volta({ toolUseResult: { answers: { 'Qual cor?': 'Verde' } } })]);
+  assert.equal(m.de, 'pergunta'); assert.equal(m.recusada, false); assert.deepEqual(m.itens[0].escolhidas, ['Verde']);
+  assert.equal(mensagens([uso, volta({}, { is_error: true })])[0].recusada, true);
+  const [espera] = mensagens([uso]);
+  assert.equal(espera.de, 'acao'); assert.ok(!('perguntas' in espera));
+});

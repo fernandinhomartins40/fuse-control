@@ -1,5 +1,5 @@
-// Mensagens: quem está esperando resposta no WhatsApp, no Instagram e no Messenger, numa tela só.
-// A IA lê quem espera, separa por prioridade e sugere o texto. Responder sozinha, só nos números que o dono ligar.
+// Mensagens: WhatsApp, Instagram e Messenger num mensageiro só. À esquerda a lista, à direita a conversa (no celular, uma tela por vez).
+// A IA lê quem espera, separa por prioridade e sugere o texto. Responde sozinha só nos números que o dono ligar.
 (() => {
   const raiz = document.getElementById('msg');
   const h = (tag, props = {}, ...filhos) => {
@@ -8,17 +8,27 @@
       if (v == null || v === false) continue;
       if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
       else if (k === 'class') e.className = v;
+      else if (k === 'style') e.style.cssText = v; // o atributo style é barrado pela política de segurança
       else e.setAttribute(k, v === true ? '' : v);
     }
     e.append(...filhos.flat(9).filter((f) => f != null && f !== false && f !== ''));
     return e;
   };
   const ic = (n) => document.querySelector(`[data-i="${n}"] svg`).cloneNode(true);
+  const redondo = (icone, rotulo, onclick, classe = '') => h('button', { type: 'button', class: `m-red ${classe}`, 'aria-label': rotulo, title: rotulo, onclick }, ic(icone));
   const CANAL = { wa: 'WhatsApp', ig: 'Instagram', fb: 'Messenger' };
-  const TIPO = { image: 'Foto', video: 'Vídeo', audio: 'Áudio', ptt: 'Áudio', document: 'Documento', sticker: 'Figurinha', location: 'Localização', vcard: 'Contato', poll: 'Enquete' };
+  const TIPO = { image: 'Foto', video: 'Vídeo', audio: 'Áudio', ptt: 'Mensagem de voz', document: 'Documento', sticker: 'Figurinha', location: 'Localização', vcard: 'Contato', poll: 'Enquete', apagada: 'Mensagem apagada' };
+  const ICONE = { image: 'image', video: 'image', audio: 'mic', ptt: 'mic', document: 'file', sticker: 'smile' };
+  const TIPOS = { parceria: 'Parceria', venda: 'Quer comprar', cliente: 'Cliente', problema: 'Problema', pagamento: 'Pagamento', fornecedor: 'Fornecedor', imprensa: 'Imprensa', pessoal: 'Pessoal', propaganda: 'Propaganda', automatica: 'Automática' };
   const fone = (p) => { const m = String(p || '').match(/^55(\d{2})(\d{4,5})(\d{4})$/); return m ? `(${m[1]}) ${m[2]}-${m[3]}` : p ? `+${p}` : ''; };
   const nome = (c) => c.nome || fone(c.telefone) || (c.grupo ? 'Grupo' : 'Sem nome');
-  const hora = (ts) => { const d = new Date(ts * 1000), s = Date.now() / 1000 - ts; return s < 60 ? 'agora' : s < 3600 ? `${Math.floor(s / 60)} min` : d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : s < 6 * 86400 ? d.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '') : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }); };
+  const agora = () => Date.now() / 1000;
+  const relogio = (ts) => new Date(ts * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const diaDe = (ts) => new Date(ts * 1000).toDateString();
+  const ontem = () => { const d = new Date(); d.setDate(d.getDate() - 1); return d.toDateString(); };
+  const hora = (ts) => { const d = new Date(ts * 1000), dia = d.toDateString(); return dia === new Date().toDateString() ? relogio(ts) : dia === ontem() ? 'Ontem' : agora() - ts < 6 * 86400 ? d.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '') : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }); };
+  const nomeDia = (ts) => { const d = new Date(ts * 1000), dia = d.toDateString(); return dia === new Date().toDateString() ? 'Hoje' : dia === ontem() ? 'Ontem' : d.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) }); };
+  const largo = matchMedia('(min-width:1000px)'), toque = matchMedia('(pointer:coarse)');
 
   async function api(url, corpo) {
     let r;
@@ -30,199 +40,522 @@
     return d;
   }
 
-  const TIPOS = { parceria: 'Parceria', venda: 'Quer comprar', cliente: 'Cliente', problema: 'Problema', pagamento: 'Pagamento', fornecedor: 'Fornecedor', imprensa: 'Imprensa', pessoal: 'Pessoal', propaganda: 'Propaganda', automatica: 'Automática' };
-  let dados = null, filtro = 'espera', canal = '', verBaixas = false, busca = '', aberta = null, fechar = () => {};
+  let dados = null, filtro = 'espera', canal = '', verBaixas = false, busca = '', achados = null, aberta = null, pular = null, fechar = () => {};
+  const filas = new Map(); // mensagens saindo ou que não saíram, por conversa: continuam mesmo trocando de conversa
+  const rascunho = (id) => { try { return localStorage.getItem(`msg:${id}`) || ''; } catch { return ''; } };
+  const guardar = (id, t) => { try { if (t.trim()) localStorage.setItem(`msg:${id}`, t); else localStorage.removeItem(`msg:${id}`); } catch { /* sem espaço: segue sem rascunho */ } };
   const erro = (t) => h('p', { class: 'notice critical', role: 'alert' }, t);
 
+  // ---------- Peças ----------
+  const CORES = ['#5a3df0', '#0b7fb8', '#0a8a62', '#b4560a', '#c02a72', '#7a3fc4', '#2f62d9', '#94600a'];
+  const cor = (c) => CORES[[...String(c.telefone || c.id || '')].reduce((s, x) => (s * 31 + x.charCodeAt(0)) % 9973, 7) % CORES.length];
+  const avatar = (c, classe = '') => {
+    const letras = c.nome ? c.nome.replace(/[^\p{L}\p{N} ]/gu, '').trim().split(/\s+/).filter(Boolean).filter((_, i, a) => i === 0 || i === a.length - 1).map((p) => [...p][0]).join('').toUpperCase() : '';
+    return h('span', { class: `m-avatar ${classe}`, style: `background:${cor(c)}`, 'aria-hidden': 'true' }, c.grupo ? ic('users') : letras || ic('user-round'), c.canal && c.canal !== 'wa' && h('i', { class: c.canal }, c.canal === 'ig' ? 'IG' : 'M'));
+  };
+  const ticks = (estado) => h('i', { class: `m-ticks ${estado >= 2 ? 'lida' : ''}`, role: 'img', 'aria-label': estado >= 2 ? 'Lida' : estado === 1 ? 'Entregue' : 'Enviada' }, ic(estado >= 1 ? 'check-check' : 'check'));
+  let sumir;
+  const aviso = h('p', { class: 'm-torrada', role: 'status', hidden: true });
+  const avisar = (t) => { (document.querySelector('dialog[open]') || document.body).append(aviso); aviso.textContent = t; aviso.hidden = false; clearTimeout(sumir); sumir = setTimeout(() => { aviso.hidden = true; }, 3800); };
+  const copiar = async (t) => { try { await navigator.clipboard.writeText(t); avisar('Copiado.'); } catch { avisar('Este navegador não deixou copiar.'); } };
+
+  // Janela: sobe de baixo no celular; no computador fica no meio, ao lado (classe "lado") ou junto do ponto clicado.
+  function janela(classe, rotulo, ponto, ...filhos) {
+    const d = h('dialog', { class: `m-janela ${classe}`, 'aria-label': rotulo }, h('div', { class: 'm-dentro' }, ...filhos));
+    d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+    d.addEventListener('close', () => d.remove());
+    document.body.append(d);
+    d.showModal();
+    if (ponto && largo.matches) {
+      const r = d.getBoundingClientRect();
+      d.style.left = `${Math.max(10, Math.min(ponto.x, innerWidth - r.width - 10))}px`; d.style.top = `${Math.max(10, Math.min(ponto.y, innerHeight - r.height - 10))}px`;
+    }
+    return d;
+  }
+  const topoJanela = (titulo) => h('header', {}, h('h2', {}, titulo), redondo('x', 'Fechar', (e) => e.currentTarget.closest('dialog').close()));
+  function verMidia(url, video) {
+    janela('m-luz', video ? 'Vídeo' : 'Foto', null, h('header', {}, h('a', { class: 'm-red', href: url, download: '', 'aria-label': 'Baixar', title: 'Baixar' }, ic('download')), redondo('x', 'Fechar', (e) => e.currentTarget.closest('dialog').close())),
+      video ? h('video', { src: url, controls: true, autoplay: true, playsinline: true }) : h('img', { src: url, alt: 'Foto em tamanho grande' }));
+  }
+
+  // Texto como no WhatsApp: links, *negrito*, _itálico_, ~riscado~ e ```código```.
+  const MARCA = { '*': 'strong', _: 'em', '~': 's' };
+  function formatar(t) {
+    const out = [], re = /(https?:\/\/[^\s<>"]+)|```([\s\S]+?)```|(?<![\p{L}\p{N}])([*_~])(?=\S)([^\n]*?\S)\3(?![\p{L}\p{N}])/gu;
+    let i = 0;
+    for (const m of t.matchAll(re)) {
+      if (m.index > i) out.push(t.slice(i, m.index));
+      i = m.index + m[0].length;
+      if (m[1]) { const url = m[1].replace(/[.,;:!?)\]]+$/, ''); out.push(h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, url), m[1].slice(url.length)); } else if (m[2]) out.push(h('code', {}, m[2])); else out.push(h(MARCA[m[3]], {}, formatar(m[4])));
+    }
+    out.push(t.slice(i));
+    return out.filter(Boolean);
+  }
+  const soEmoji = (t) => t.length < 30 && /^(?:\p{RI}\p{RI}|\p{Extended_Pictographic}(?:\p{EMod}|\uFE0F)?(?:\u200D\p{Extended_Pictographic}\uFE0F?)*\s*){1,3}$/u.test(t);
+
   // ---------- Lista ----------
-  const campoBusca = h('input', { type: 'search', placeholder: 'Procurar nome, número ou texto', 'aria-label': 'Procurar conversa', oninput: () => { busca = campoBusca.value; desenhar(); } });
-  const corpoLista = h('div', { class: 'msg-corpo' });
-  const abas = h('div', { class: 'msg-abas', role: 'group', 'aria-label': 'Mostrar' });
-  const faixa = h('div');
-  const cabeca = h('div', { class: 'head msg-topo' }, h('div', {}, h('h1', {}, 'Mensagens'), h('p', { id: 'msg-sub' })), h('button', { type: 'button', class: 'ghost', 'aria-label': 'Ajustes da IA', onclick: () => { location.hash = 'ia'; } }, ic('sliders'), h('span', {}, 'Ajustes da IA')));
-  const canais = h('div', { class: 'msg-canais', role: 'group', 'aria-label': 'De qual conta' });
+  let demora;
+  const limpa = redondo('x', 'Limpar a busca', () => { campoBusca.value = ''; buscar(); campoBusca.focus(); });
+  const campoBusca = h('input', { type: 'text', inputmode: 'search', enterkeyhint: 'search', placeholder: 'Procurar pessoa ou mensagem', 'aria-label': 'Procurar pessoa ou mensagem', oninput: () => buscar() });
+  const corpoLista = h('div', { class: 'm-corpo' }), abas = h('div', { class: 'm-abas', role: 'group', 'aria-label': 'Mostrar' }), faixa = h('div', { class: 'm-faixa' });
+  const conta = h('select', { 'aria-label': 'De qual conta', onchange: () => { canal = conta.value; desenhar(); } });
+  const sub = h('p', {});
+  const painel = h('section', { class: 'm-lista', 'aria-label': 'Conversas' },
+    h('header', {}, h('div', { class: 'm-titulo' }, h('div', {}, h('h1', {}, 'Mensagens'), sub), redondo('plus', 'Nova conversa', () => novaConversa()), redondo('sliders', 'Ajustes da IA', () => { location.hash = 'ia'; })),
+      h('div', { class: 'm-busca' }, ic('search'), campoBusca, limpa), h('div', { class: 'm-filtros' }, abas), faixa), corpoLista);
+  const vazio = h('section', { class: 'm-vazio-lado' }, h('span', {}, ic('bot')), h('h2', {}, 'Escolha uma conversa'), h('p', {}, 'O que a IA responder sozinha aparece marcado em cada conversa.'));
+  const tela = h('div', { class: 'm-app' }, painel, vazio);
   const canalDe = (c) => (c.canal === 'wa' ? `wa~${c.id.split('~')[1]}` : c.canal);
 
-  // Uma linha da lista. Com a leitura da IA, mostra o que a pessoa quer e o próximo passo.
-  function linha(c) {
-    const t = c.espera && c.triagem;
-    const texto = c.motivo ? `Pediu você: ${c.motivo}` : `${c.meu ? 'Você: ' : ''}${c.texto || TIPO[c.tipo] || 'Mensagem'}`;
-    return h('a', { class: 'msg-item', href: `#${encodeURIComponent(c.id)}`, 'aria-current': aberta === c.id ? 'true' : null },
-      h('span', { class: `msg-foto ${c.canal}` }, c.grupo ? ic('users') : nome(c).replace(/^[+(]/, '').charAt(0).toUpperCase()),
-      h('span', {}, h('b', {}, nome(c)), h('small', { class: t?.resumo ? 'msg-quer' : '' }, t?.resumo || texto), t?.fazer && t.nivel !== 'baixa' && h('small', { class: 'msg-fazer' }, t.fazer),
-        h('em', {}, TIPOS[t?.tipo] && h('i', { class: `msg-tipo ${t.nivel}` }, TIPOS[t.tipo]), c.canal === 'wa' ? c.conta : `${CANAL[c.canal]}, ${c.conta}`)),
-      h('span', {}, h('small', {}, hora(c.ts)), c.espera ? h('i', { class: `msg-ponto ${t?.nivel || ''}`, title: 'Esperando você' }) : ''));
+  function buscar() {
+    busca = campoBusca.value.trim(); limpa.hidden = !busca; achados = null;
+    clearTimeout(demora);
+    if (busca.length > 1) demora = setTimeout(async () => { const q = busca; try { const r = await api(`caixa/procurar?q=${encodeURIComponent(q)}`); if (q === busca) { achados = r; desenhar(); } } catch { /* a busca na lista continua valendo */ } }, 350);
+    desenhar();
   }
-  const secao = (titulo, itens, extra) => itens.length ? [h('div', { class: 'msg-secao' }, h('h2', {}, titulo), h('span', {}, String(itens.length)), extra), h('div', { class: 'msg-lista' }, itens.map(linha))] : [];
+  // Com a leitura da IA, a linha mostra o que a pessoa quer.
+  function linha(c) {
+    const t = c.espera && c.triagem, ras = aberta !== c.id && rascunho(c.id), resumo = !ras && !c.motivo && t?.resumo, tipoIa = TIPOS[t?.tipo], parada = (filas.get(c.id) || []).some((x) => x.erro);
+    const previa = parada ? [h('b', { class: 'critical' }, 'Não saiu. '), 'Abra para tentar de novo'] : ras ? [h('b', { class: 'm-rascunho' }, 'Rascunho: '), ras] : c.motivo ? c.motivo : resumo || [c.meu && (c.canal === 'wa' ? ticks(c.estado || 0) : 'Você: '), c.tipo !== 'chat' && ICONE[c.tipo] && ic(ICONE[c.tipo]), c.texto || TIPO[c.tipo] || 'Mensagem'];
+    return h('a', { class: `m-item${c.novas ? ' nova' : ''}`, href: `#${encodeURIComponent(c.id)}`, 'aria-current': aberta === c.id ? 'true' : null }, avatar(c),
+      h('span', { class: 'm-meio' }, h('span', { class: 'm-l1' }, h('b', {}, nome(c)), h('time', {}, hora(c.ts))),
+        h('span', { class: 'm-l2' }, h('span', { class: resumo || c.motivo ? 'duas' : '' }, previa), c.novas ? h('b', { class: 'm-novas', 'aria-label': `${c.novas} não lidas` }, c.novas > 99 ? '99+' : String(c.novas)) : c.espera && h('i', { class: `m-ponto ${t?.nivel || ''}`, title: 'Esperando você' })),
+        h('span', { class: 'm-l3' }, c.chamou && h('i', { class: 'm-tag alta' }, 'A IA chamou você'), c.ia && h('i', { class: 'm-tag ia' }, ic('sparkles'), 'IA atendendo'), tipoIa && h('i', { class: `m-tag ${t.nivel}` }, tipoIa), h('small', {}, c.conta))));
+  }
+  const secao = (titulo, itens, extra) => (itens.length ? [h('h2', { class: 'm-secao' }, titulo, h('span', {}, String(itens.length)), extra), ...itens] : []);
   function porPrioridade(l) {
     const n = (x) => l.filter((c) => (c.triagem?.nivel || 'media') === x), baixas = n('baixa');
     const limpar = h('button', { type: 'button', class: 'ghost small', onclick: async (e) => {
       if (!confirm(`Marcar ${baixas.length === 1 ? 'esta conversa' : `estas ${baixas.length} conversas`} como resolvida${baixas.length === 1 ? '' : 's'}? Se a pessoa escrever de novo, ela volta.`)) return;
       e.target.disabled = true;
-      try { for (const c of baixas) await api('caixa/resolver', { id: c.id }); } catch (x) { alert(x.message); }
+      try { for (const c of baixas) await api('caixa/resolver', { id: c.id }); } catch (x) { avisar(x.message); }
       carregar();
     } }, 'Resolver todas');
-    return [
-      ...secao('Atenda primeiro', n('alta')), ...secao(dados.triagem.ligada ? 'Precisam de resposta' : 'Esperando você', n('media')),
-      ...(baixas.length ? [h('details', { class: 'msg-baixas', open: verBaixas, ontoggle: (e) => { verBaixas = e.target.open; } }, h('summary', {}, `Podem esperar (${baixas.length})`), h('div', { class: 'msg-limpar' }, h('span', { class: 'muted' }, 'Propaganda, mensagens automáticas e conversas encerradas.'), limpar), h('div', { class: 'msg-lista' }, baixas.map(linha)))] : []),
-    ];
+    return [...secao('Atenda primeiro', n('alta').map(linha)), ...secao(dados.triagem.ligada ? 'Precisam de resposta' : 'Esperando você', n('media').map(linha)),
+      baixas.length && h('details', { class: 'm-baixas', open: verBaixas, ontoggle: (e) => { verBaixas = e.target.open; } }, h('summary', {}, `Podem esperar (${baixas.length})`, ic('chevron-down')), h('div', { class: 'm-limpar' }, h('span', {}, 'Propaganda, mensagens automáticas e conversas encerradas.'), limpar), baixas.map(linha))].filter(Boolean);
   }
   // O que a IA está fazendo agora, em uma frase.
   function situacaoIa() {
     const t = dados.triagem, lendo = dados.conversas.filter((c) => c.espera && (!c.triagem || c.triagem.antiga)).length;
-    const lidos = dados.numeros.filter((n) => n.ligado && !n.protegido).length, resp = dados.numeros.filter((n) => n.ia).map((n) => n.nome);
-    const [classe, texto] = !dados.ia.temChave ? ['critical', 'A IA está parada: falta a chave da Fusai.']
-      : !t.ligada ? ['', 'A separação por prioridade está desligada.']
-        : t.erro ? ['critical', `A IA parou de ler: ${t.erro}.`]
-          : t.limite ? ['', 'A IA chegou ao limite de leituras de hoje. Amanhã ela continua.']
-            : ['', lendo ? `A IA está lendo ${lendo === 1 ? '1 conversa' : `${lendo} conversas`}…` : `A IA acompanha ${lidos === 1 ? '1 WhatsApp' : `${lidos} WhatsApps`} e separa o que é prioridade.`];
-    return h('p', { class: `msg-estado ${classe}` }, ic('sparkles'), h('span', {}, texto, ' ', !dados.ia.temChave ? h('a', { href: '/chaves#FUSAI_API_KEY' }, 'Colocar a chave') : resp.length ? `Responde sozinha no ${resp.join(', ')}.` : 'Ela não responde ninguém sozinha.'));
+    const resp = dados.numeros.filter((n) => n.ia).map((n) => n.nome.replace('WhatsApp ', ''));
+    const [classe, texto] = !dados.ia.temChave ? ['critical', 'IA parada: falta a chave da Fusai'] : t.erro ? ['critical', `A IA parou de ler: ${t.erro}`]
+      : resp.length ? ['on', `IA respondendo no WhatsApp ${resp.length > 1 ? `${resp.slice(0, -1).join(', ')} e ${resp.at(-1)}` : resp[0]}`] : ['', t.limite ? 'IA no limite de leituras de hoje' : lendo ? `IA lendo ${lendo === 1 ? '1 conversa' : `${lendo} conversas`}` : 'A IA não responde ninguém sozinha'];
+    return h('a', { class: `m-ia ${classe}`, href: dados.ia.temChave ? '#ia' : '/chaves#FUSAI_API_KEY' }, ic('sparkles'), h('span', {}, texto), ic('chevron-right'));
   }
 
   function desenhar() {
     if (!dados) return;
-    const doCanal = (c) => !canal || canalDe(c) === canal;
-    const todas = dados.conversas.filter(doCanal);
-    const grupos = { espera: todas.filter((c) => c.espera), parceria: todas.filter((c) => c.espera && c.triagem?.tipo === 'parceria'), pessoas: todas.filter((c) => !c.grupo), ia: todas.filter((c) => c.ia), grupos: todas.filter((c) => c.grupo) };
-    const rotulos = { espera: 'Para você', parceria: 'Parcerias', pessoas: 'Todas', ia: 'Com a IA', grupos: 'Grupos' };
-    const altas = grupos.espera.filter((c) => c.triagem?.nivel === 'alta').length;
-    document.getElementById('msg-sub').textContent = altas ? `${altas === 1 ? '1 conversa é prioridade' : `${altas} conversas são prioridade`}, de ${grupos.espera.length} esperando você.` : grupos.espera.length ? `${grupos.espera.length === 1 ? '1 pessoa espera' : `${grupos.espera.length} pessoas esperam`} a sua resposta.` : 'Ninguém esperando resposta agora.';
-    abas.replaceChildren(...Object.keys(rotulos).filter((k) => (k !== 'ia' || dados.ia.ligada || grupos.ia.length) && (k !== 'parceria' || grupos.parceria.length || filtro === k)).map((k) => h('button', { type: 'button', 'aria-pressed': String(filtro === k), onclick: () => { filtro = k; desenhar(); } }, rotulos[k], ['espera', 'parceria'].includes(k) && grupos[k].length ? h('b', {}, String(grupos[k].length)) : '')));
-    // Cada conta com quantas pessoas esperam nela.
-    const contas = [...dados.numeros.filter((n) => !n.protegido || n.ligado).map((n) => [`wa~${n.slot}`, n.nome, n.telefone ? fone(n.telefone) : '']), ...['ig', 'fb'].filter((k) => dados.conversas.some((c) => c.canal === k)).map((k) => [k, CANAL[k], ''])];
-    canais.hidden = contas.length < 2;
-    canais.replaceChildren(...[['', 'Todas as contas', ''], ...contas].map(([k, rotulo, tel]) => { const n = dados.conversas.filter((c) => c.espera && (!k || canalDe(c) === k)).length; return h('button', { type: 'button', 'aria-pressed': String(canal === k), onclick: () => { canal = k; desenhar(); } }, h('span', {}, rotulo, tel && h('small', {}, tel)), n ? h('b', {}, String(n)) : ''); }));
-    const fora = dados.numeros.filter((n) => !n.ligado && !n.protegido);
-    const semDirect = dados.contas.filter((c) => c.semMensagens), vencidas = dados.contas.filter((c) => c.vencida);
+    const todas = dados.conversas.filter((c) => !canal || canalDe(c) === canal);
+    const grupos = { espera: todas.filter((c) => c.espera), todas: todas.filter((c) => !c.grupo), novas: todas.filter((c) => c.novas && !c.grupo), parceria: todas.filter((c) => c.espera && c.triagem?.tipo === 'parceria'), ia: todas.filter((c) => c.ia), grupos: todas.filter((c) => c.grupo) };
+    const rotulos = { espera: 'Para você', todas: 'Todas', novas: 'Não lidas', parceria: 'Parcerias', ia: 'Com a IA', grupos: 'Grupos' };
+    const altas = grupos.espera.filter((c) => c.triagem?.nivel === 'alta').length, n = grupos.espera.length;
+    sub.textContent = altas ? `${altas === 1 ? '1 prioridade' : `${altas} prioridades`}, ${n} esperando você` : n ? `${n === 1 ? '1 pessoa espera' : `${n} pessoas esperam`} você` : 'Ninguém esperando você';
+    document.title = `${n ? `(${n}) ` : ''}Mensagens · Fuse Control`;
+    abas.replaceChildren(...Object.keys(rotulos).filter((k) => !['ia', 'parceria'].includes(k) || filtro === k || grupos[k].length).map((k) => h('button', { type: 'button', 'aria-pressed': String(filtro === k), onclick: () => { filtro = k; desenhar(); corpoLista.scrollTop = 0; } }, rotulos[k], ['espera', 'parceria', 'novas'].includes(k) && grupos[k].length ? h('b', {}, String(grupos[k].length)) : '')), conta);
+    const contas = [['', 'Todas as contas'], ...dados.numeros.filter((x) => !x.protegido || x.ligado).map((x) => [`wa~${x.slot}`, x.nome + (x.telefone ? `, final ${x.telefone.slice(-4)}` : '')]), ...['ig', 'fb'].filter((k) => dados.conversas.some((c) => c.canal === k)).map((k) => [k, CANAL[k]])];
+    conta.hidden = contas.length < 3;
+    if (document.activeElement !== conta) { conta.replaceChildren(...contas.map(([k, r]) => h('option', { value: k }, r))); conta.value = canal; conta.toggleAttribute('data-on', !!canal); }
+    const fora = dados.numeros.filter((x) => !x.ligado && !x.protegido), semDirect = dados.contas.filter((c) => c.semMensagens), vencidas = dados.contas.filter((c) => c.vencida);
+    const abertos = new Set([...faixa.querySelectorAll('details[open]')].map((x) => x.dataset.k));
+    const dica = (k, titulo, ...corpo) => h('details', { class: 'm-dica', 'data-k': k, open: abertos.has(k) }, h('summary', {}, ic('triangle-alert'), h('span', {}, titulo), ic('chevron-down')), h('p', {}, ...corpo));
     faixa.replaceChildren(...[
       situacaoIa(),
-      fora.length && h('p', { class: 'notice' }, `${fora.map((n) => n.nome).join(', ')} ${fora.length === 1 ? 'está desligado' : 'estão desligados'}: mensagens novas não chegam. `, h('a', { href: '/campanhas/#hoje' }, 'Ver conexões')),
-      semDirect.length && h('details', { class: 'msg-dica' }, h('summary', {}, `Falta liberar o Direct de ${semDirect.map((c) => c.nome).join(' e ')}`), h('p', {}, 'No aplicativo do Instagram dessa conta: Configurações, Mensagens e respostas aos stories, Controles de mensagens, Ferramentas conectadas, e ligue "Permitir acesso às mensagens".')),
-      vencidas.length && h('details', { class: 'msg-dica' }, h('summary', {}, `${vencidas.length} ${vencidas.length === 1 ? 'conta' : 'contas'} da Meta sem acesso`), h('p', {}, `${vencidas.map((c) => c.nome).join(', ')}. O Facebook encerrou a conexão delas. ${vencidas.some((c) => c.posts) ? 'Há postagens esperando nelas. ' : 'Nenhuma postagem depende delas agora. '}`, h('a', { href: '/campanhas/#ajustes' }, 'Conectar de novo'))),
+      fora.length && h('a', { class: 'm-ia critical', href: '/campanhas/#hoje' }, ic('triangle-alert'), h('span', {}, `${fora.map((x) => x.nome).join(', ')} ${fora.length === 1 ? 'desligado' : 'desligados'}: não chega mensagem`), ic('chevron-right')),
+      semDirect.length && dica('direct', `Falta liberar o Direct de ${semDirect.map((c) => c.nome).join(' e ')}`, 'No aplicativo do Instagram dessa conta: Configurações, Mensagens e respostas aos stories, Controles de mensagens, Ferramentas conectadas, e ligue "Permitir acesso às mensagens".'),
+      vencidas.length && dica('meta', `${vencidas.length} ${vencidas.length === 1 ? 'conta' : 'contas'} da Meta sem acesso`, `${vencidas.map((c) => c.nome).join(', ')}. O Facebook encerrou a conexão delas. ${vencidas.some((c) => c.posts) ? 'Há postagens esperando nelas. ' : 'Nenhuma postagem depende delas agora. '}`, h('a', { href: '/campanhas/#ajustes' }, 'Conectar de novo')),
     ].filter(Boolean));
-    const s = busca.trim().toLowerCase(), so = s.replace(/\D/g, '');
-    const lista = (s ? todas : grupos[filtro]).filter((c) => !s || nome(c).toLowerCase().includes(s) || c.texto.toLowerCase().includes(s) || (so.length > 3 && String(c.telefone || '').includes(so))).slice(0, 200);
-    corpoLista.replaceChildren(...(!lista.length ? [h('div', { class: 'msg-lista' }, h('p', { class: 'msg-vazio' }, s ? 'Nada encontrado.' : filtro === 'espera' ? 'Tudo respondido.' : 'Nenhuma conversa aqui.'))]
-      : !s && filtro === 'espera' ? porPrioridade(lista) : [h('div', { class: 'msg-lista' }, lista.map(linha))]));
+    faixa.hidden = !!busca;
+    const s = busca.toLowerCase(), so = s.replace(/\D/g, '');
+    const lista = (s ? todas : grupos[filtro]).filter((c) => !s || nome(c).toLowerCase().includes(s) || (so.length > 3 && String(c.telefone || '').includes(so))).slice(0, 200);
+    const onde = corpoLista.scrollTop;
+    if (s) {
+      const msgs = (achados?.mensagens || []).map((m) => h('a', { class: 'm-item', href: `#${encodeURIComponent(m.id)}`, onclick: () => { pular = m.msg; if (aberta === m.id) irAberta(); } }, avatar({ ...m, canal: 'wa' }), h('span', { class: 'm-meio' }, h('span', { class: 'm-l1' }, h('b', {}, nome(m)), h('time', {}, hora(m.ts))), h('span', { class: 'm-l2' }, h('span', { class: 'duas' }, m.meu && 'Você: ', realce(m.texto))), h('span', { class: 'm-l3' }, h('small', {}, m.conta)))));
+      const ja = new Set(lista.map((c) => String(c.telefone || '').slice(-8)));
+      const pessoas = (achados?.contatos || []).filter((c) => !ja.has(String(c.telefone).slice(-8))).map((c) => h('button', { type: 'button', class: 'm-item', onclick: () => novaConversa(c) }, avatar(c), h('span', { class: 'm-meio' }, h('span', { class: 'm-l1' }, h('b', {}, nome(c))), h('span', { class: 'm-l2' }, fone(c.telefone)))));
+      const tudo = [...secao('Conversas', lista.map(linha)), ...secao('Mensagens', msgs), ...secao('Contatos', pessoas)];
+      corpoLista.replaceChildren(...(tudo.length ? tudo : [h('p', { class: 'm-nada' }, achados || busca.length < 2 ? 'Nada encontrado.' : 'Procurando…')]));
+    } else corpoLista.replaceChildren(...(!lista.length ? [h('p', { class: 'm-nada' }, ic('circle-check'), { espera: 'Tudo respondido.', novas: 'Tudo lido.' }[filtro] || 'Nenhuma conversa aqui.')] : filtro === 'espera' ? porPrioridade(lista) : lista.map(linha)));
+    corpoLista.scrollTop = onde;
+  }
+  function realce(t) {
+    const i = t.toLowerCase().indexOf(busca.toLowerCase());
+    if (i < 0) return t.slice(0, 120);
+    const de = Math.max(0, i - 30);
+    return [de ? '…' : '', t.slice(de, i), h('mark', {}, t.slice(i, i + busca.length)), t.slice(i + busca.length, i + 120)];
   }
   async function carregar(forcar) {
-    try { dados = await api(`caixa${forcar ? '?atualizar=1' : ''}`); desenhar(); } catch (e) { if (!dados) corpoLista.replaceChildren(erro(e.message)); }
+    try { dados = await api(`caixa${forcar ? '?atualizar=1' : ''}`); const c = aberta && !document.hidden && dados.conversas.find((x) => x.id === aberta); if (c) c.novas = 0; desenhar(); } catch (e) { if (!dados) corpoLista.replaceChildren(erro(e.message)); }
+  }
+
+  function novaConversa(quem) {
+    const livres = (dados?.numeros || []).filter((n) => n.ligado && !n.protegido);
+    if (!livres.length) return avisar('Nenhum WhatsApp conectado para começar uma conversa.');
+    const tel = h('input', { type: 'tel', inputmode: 'tel', placeholder: '(43) 99999-0000', required: true, value: quem ? fone(quem.telefone) : null });
+    const de = h('select', {}, livres.map((n) => h('option', { value: n.slot }, `${n.nome}${n.telefone ? `, ${fone(n.telefone)}` : ''}`)));
+    const nota = h('p', { class: 'critical', role: 'alert' }), vai = h('button', {}, 'Abrir conversa');
+    const j = janela('m-form', 'Nova conversa', null, topoJanela(quem?.nome || 'Nova conversa'), h('form', { onsubmit: async (e) => {
+      e.preventDefault(); vai.disabled = true; nota.textContent = '';
+      try { const r = await api('caixa/nova', { conta: de.value, telefone: tel.value }); j.close(); campoBusca.value = ''; buscar(); location.hash = encodeURIComponent(r.id); } catch (x) { nota.textContent = x.message; vai.disabled = false; }
+    } }, h('label', {}, 'Telefone com DDD', tel), livres.length > 1 && h('label', {}, 'Mandar por', de), nota, vai));
+    if (!quem) tel.focus();
   }
 
   // ---------- Conversa ----------
-  function bolha(m, grupo) {
-    const url = m.arquivo && `/campanhas/${m.arquivo}`;
-    const midia = !url ? (m.tipo !== 'chat' && h('span', { class: 'muted' }, TIPO[m.tipo] || 'Arquivo'))
-      : m.tipo === 'image' || m.tipo === 'sticker' ? h('a', { href: url, target: '_blank', rel: 'noopener' }, h('img', { src: url, alt: TIPO[m.tipo], loading: 'lazy' }))
-        : m.tipo === 'video' ? h('video', { src: url, controls: true, preload: 'metadata', playsinline: true })
-          : m.tipo === 'audio' || m.tipo === 'ptt' ? h('audio', { src: url, controls: true, preload: 'none' }) : h('a', { href: url, target: '_blank', rel: 'noopener' }, 'Abrir documento');
-    return h('li', { class: m.meu ? 'meu' : '' }, grupo && !m.meu && h('b', {}, m.quem || ''), midia, m.texto && h('span', {}, m.texto), h('small', {}, new Date(m.ts * 1000).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })));
-  }
+  const EMOJIS = '😀 😃 😄 😁 😅 😂 🤣 😊 🙂 😉 😍 🥰 😘 😋 😎 🤩 🥳 🤔 🤗 🤝 😮 😲 😢 😭 😤 😡 😴 😬 🙄 😇 👍 👎 👏 🙌 🙏 💪 👌 ✌️ 🤞 👋 👉 👇 ☝️ ❤️ 🧡 💛 💚 💙 💜 🖤 💯 🔥 ✨ ⭐ 🎉 🎁 🎯 🚀 💡 ⚡ ✅ ❌ ⚠️ ❓ ❗ ⏰ 📅 📌 📎 📷 🎥 🎤 📱 💻 📦 🛒 🛍️ 💰 💳 🧾 📈 📊 🏪 🏠 🚗 🚚 ☕ 🍕 🍔 🍰 🎂 🌞 🌙 🌈 🐶 🐱'.split(' ');
+  const RAPIDAS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+  let irAberta = () => {};
 
   function abrir(id) {
     fechar();
     aberta = id;
-    const msgs = h('ul', { class: 'msg-falas' }, h('li', { class: 'msg-nota' }, 'Carregando…'));
-    const titulo = h('b', {}, '…'), sub = h('small', {});
-    const nota = h('div', { class: 'msg-aviso', role: 'status' });
-    const campo = h('textarea', { rows: 1, placeholder: 'Escreva a resposta', 'aria-label': 'Resposta' });
-    const crescer = () => { campo.style.height = 'auto'; campo.style.height = `${Math.min(campo.scrollHeight + 2, 200)}px`; };
-    const mic = h('button', { type: 'button', class: 'ghost redondo' }, ic('mic'));
-    const calar = window.fuseMicrofone(mic, campo, crescer);
-    const arq = h('input', { type: 'file', hidden: true, onchange: () => { nota.textContent = arq.files[0] ? `Vai junto: ${arq.files[0].name}` : ''; } });
-    const foto = h('button', { type: 'button', class: 'ghost redondo', 'aria-label': 'Mandar foto ou arquivo', onclick: () => arq.click() }, ic('image'));
-    const ideia = h('button', { type: 'button', class: 'ghost', onclick: sugerir }, ic('sparkles'), 'Sugerir resposta');
-    const manda = h('button', { type: 'submit', class: 'redondo', 'aria-label': 'Enviar' }, ic('arrow-up'));
-    const resolvida = h('button', { type: 'button', class: 'ghost redondo', 'aria-label': 'Marcar como resolvida', title: 'Marcar como resolvida', hidden: true, onclick: async () => { try { await api('caixa/resolver', { id }); location.hash = ''; carregar(); } catch (e) { nota.textContent = e.message; } } }, ic('circle-check'));
-    const daIa = h('div', { class: 'msg-ia' });
-    const form = h('form', { class: 'msg-escreve', onsubmit: enviar }, nota, campo, h('div', {}, foto, mic, ideia, h('span'), manda), arq);
-    const caixa = h('section', { class: 'msg-tela', role: 'dialog', 'aria-label': 'Conversa' },
-      h('header', {}, h('button', { type: 'button', class: 'ghost redondo', 'aria-label': 'Voltar', onclick: () => { location.hash = ''; } }, ic('arrow-left')), h('div', {}, titulo, sub), resolvida), daIa, msgs, form);
-    raiz.append(caixa);
-    document.documentElement.classList.add('msg-aberta');
-    campo.addEventListener('input', crescer);
-    desenhar();
-    let ultima = '', item = null, vivo = true, quieto = false, ultimaDela = 0;
+    const [can, slot, ...resto] = id.split('~'), alvo = resto.join('~'), zap = can === 'wa', pessoa = zap && alvo.endsWith('@s.whatsapp.net');
+    const num = dados?.numeros.find((n) => n.slot === slot);
+    let item = dados?.conversas.find((c) => c.id === id) || { id, canal: can, conta: zap ? num?.nome || 'WhatsApp' : CANAL[can], nome: null, telefone: pessoa ? alvo.split('@')[0] : null, grupo: alvo.endsWith('@g.us') };
+    const todas = new Map(), nos = new Map(), fila = filas.get(id) || []; filas.set(id, fila);
+    let vivo = true, mais = false, lendoMais = false, depois = [], novaDesde = null, primeira = true, naoVi = 0, citando = null, editando = null, anexos = [], gravando = null, pode = false, inteira = false;
 
-    async function ler(primeira) {
-      try {
-        const d = await api(`caixa/conversa?id=${encodeURIComponent(id)}`);
-        if (!vivo) return;
-        item = d.item || item;
-        titulo.textContent = item ? nome(item) : 'Conversa';
-        sub.textContent = item ? [item.canal !== 'wa' && CANAL[item.canal], item.conta, item.nome && item.telefone ? fone(item.telefone) : ''].filter(Boolean).join(', ') : '';
-        resolvida.hidden = !item?.espera;
-        form.hidden = !d.podeEnviar;
-        const t = item?.espera && item.triagem;
-        daIa.replaceChildren(...[
-          t?.resumo && h('div', { class: 'msg-leitura' }, h('p', {}, TIPOS[t.tipo] && h('i', { class: `msg-tipo ${t.nivel}` }, TIPOS[t.tipo]), t.resumo), t.fazer && h('small', {}, t.fazer)),
-          !d.podeEnviar && h('p', {}, d.porque),
-          item?.atendimento && h('p', {}, item.ia ? 'A IA está respondendo esta pessoa. ' : item.chamou ? 'A IA chamou você aqui. ' : 'Com você: a IA está quieta aqui. ', h('button', { type: 'button', class: 'ghost small', onclick: async (e) => { e.target.disabled = true; try { await api(`atendimento/conversas/${item.atendimento}/situacao`, { para: item.ia ? 'equipe' : 'ia' }); await ler(); } catch (x) { nota.textContent = x.message; e.target.disabled = false; } } }, item.ia ? 'Assumir' : 'Devolver para a IA')),
-          ...(d.depois || []).map((x) => h('p', { class: x.erro ? 'critical' : '' }, x.erro ? `Não saiu (${x.erro}): ` : `Vai às ${new Date(x.quando * 1000).toLocaleString('pt-BR', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', timeZone: 'America/Sao_Paulo' })}: `, `“${x.texto.slice(0, 90)}${x.texto.length > 90 ? '…' : ''}” `,
-            h('button', { type: 'button', class: 'ghost small', onclick: async (e) => { e.target.disabled = true; try { await api('caixa/depois', { cancelar: x.id }); if (!campo.value.trim()) { campo.value = x.texto; crescer(); } await ler(); } catch (y) { nota.textContent = y.message; e.target.disabled = false; } } }, 'Cancelar'))),
-        ].filter(Boolean));
-        ultimaDela = d.mensagens.findLast((m) => !m.meu)?.ts || 0;
-        const marca = JSON.stringify(d.mensagens.map((m) => m.id));
-        if (marca !== ultima) {
-          const noFim = primeira || msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 90;
-          msgs.replaceChildren(...(d.mensagens.length ? d.mensagens.map((m) => bolha(m, item?.grupo)) : [h('li', { class: 'msg-nota' }, 'Sem mensagens guardadas ainda.')]));
-          ultima = marca;
-          if (noFim) msgs.scrollTop = msgs.scrollHeight;
-        }
-      } catch (e) { if (vivo && primeira) msgs.replaceChildren(h('li', { class: 'msg-nota' }, e.message)); }
+    const titulo = h('b', {}), subt = h('small', {}), cara = h('span', {});
+    const resolvida = redondo('circle-check', 'Marcar como resolvida', async () => { try { await api('caixa/resolver', { id }); avisar('Resolvida. Se a pessoa escrever, ela volta.'); if (!largo.matches) location.hash = ''; item = { ...item, espera: false }; cabecalho(); carregar(); } catch (e) { avisar(e.message); } });
+    const contexto = h('div', { class: 'm-contexto' });
+    const msgs = h('ol', { class: 'm-falas', 'aria-label': 'Mensagens' }), rolo = h('div', { class: 'm-rolo' }, msgs);
+    const contador = h('b', { hidden: true }), desce = h('button', { type: 'button', class: 'm-desce', hidden: true, 'aria-label': 'Ir para a última mensagem', onclick: () => rolo.scrollTo({ top: rolo.scrollHeight, behavior: 'smooth' }) }, contador, ic('chevron-down'));
+    const nota = h('div', { class: 'm-nota', role: 'status' });
+    const tira = h('div', { class: 'm-tira', hidden: true }), bandeja = h('div', { class: 'm-bandeja', hidden: true }), carinhas = h('div', { class: 'm-carinhas', hidden: true });
+    const campo = h('textarea', { rows: 1, placeholder: 'Mensagem', 'aria-label': 'Mensagem', enterkeyhint: toque.matches ? 'enter' : 'send' });
+    const arq = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { anexar(arq.files); arq.value = ''; } });
+    const ditar = h('button', { type: 'button' }, ic('mic'), h('span', {}, 'Ditar'));
+    const ideia = h('button', { type: 'button', class: 'm-ideia', onclick: sugerir }, ic('sparkles'), 'Sugerir resposta');
+    const manda = h('button', { type: 'submit', class: 'm-manda' });
+    const caixaTexto = h('div', { class: 'm-campo' }, redondo('smile', 'Emojis', () => { carinhas.hidden = !carinhas.hidden; if (!carinhas.hidden && !carinhas.firstChild) carinhas.append(...EMOJIS.map((x) => h('button', { type: 'button', 'aria-label': x, onclick: () => inserir(x) }, x))); }), h('div', { class: 'm-escrita' }, campo), zap && redondo('paperclip', 'Mandar foto ou arquivo', () => arq.click()));
+    const linhaEnvio = h('div', { class: 'm-linha' }, caixaTexto, manda);
+    const grava = h('div', { class: 'm-grava', hidden: true });
+    const form = h('form', { class: 'm-escreve', hidden: true, onsubmit: (e) => { e.preventDefault(); if (manda.dataset.modo === 'voz') gravar(); else enviar(); } }, nota, tira, bandeja,
+      h('div', { class: 'm-atalhos' }, ideia, h('button', { type: 'button', onclick: abrirProntas }, ic('zap'), 'Prontas'), ditar), linhaEnvio, grava, carinhas, arq);
+    const trava = h('p', { class: 'm-trava', hidden: true });
+    const caixa = h('section', { class: 'm-conversa', 'aria-label': 'Conversa' },
+      h('header', {}, redondo('arrow-left', 'Voltar', () => { location.hash = ''; }, 'm-volta'), h('button', { type: 'button', class: 'm-quem', 'aria-label': 'Ver a ficha', onclick: abrirFicha }, cara, h('span', {}, titulo, subt)), resolvida),
+      contexto, h('div', { class: 'm-meio-tela' }, rolo, desce), trava, form);
+    vazio.hidden = true; tela.append(caixa);
+    document.documentElement.classList.add('m-aberta');
+
+    const noFim = () => rolo.scrollHeight - rolo.scrollTop - rolo.clientHeight < 90;
+    const irAoFim = () => { rolo.scrollTop = rolo.scrollHeight; };
+    function mudou() {
+      campo.style.height = 'auto'; campo.style.height = `${Math.min(campo.scrollHeight, 168)}px`;
+      const modo = zap && !campo.value.trim() && !anexos.length && !editando && window.MediaRecorder ? 'voz' : 'texto';
+      if (manda.dataset.modo !== modo) { manda.dataset.modo = modo; manda.replaceChildren(ic(modo === 'voz' ? 'mic' : 'arrow-up')); manda.setAttribute('aria-label', modo === 'voz' ? 'Gravar mensagem de voz' : 'Enviar'); }
+      if (!editando) guardar(id, campo.value);
     }
-    async function sugerir() {
-      if (!await calar.terminar()) return;
-      ideia.disabled = true; nota.textContent = 'A IA está escrevendo uma sugestão…';
+    const calar = window.fuseMicrofone(ditar, campo, mudou);
+    function inserir(t) {
+      const [a, b] = [campo.selectionStart, campo.selectionEnd];
+      campo.setRangeText(t, a, b, 'end'); mudou();
+      if (!toque.matches) campo.focus();
+    }
+    campo.addEventListener('input', mudou);
+    campo.addEventListener('focus', () => { if (toque.matches) carinhas.hidden = true; });
+    campo.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !toque.matches) { e.preventDefault(); if (campo.value.trim() || anexos.length) enviar(); }
+      if (e.key === 'Escape' && (citando || editando)) { e.stopPropagation(); soltarTira(); }
+      if (e.key === 'ArrowUp' && !campo.value && zap) { const m = [...todas.values()].findLast((x) => x.meu && x.tipo === 'chat'); if (m && agora() - m.ts < 900) { e.preventDefault(); editar(m); } }
+    });
+    campo.addEventListener('paste', (e) => { if (zap && e.clipboardData.files.length) { e.preventDefault(); anexar(e.clipboardData.files); } });
+    caixa.addEventListener('dragover', (e) => { if (zap && pode) e.preventDefault(); });
+    caixa.addEventListener('drop', (e) => { if (zap && pode && e.dataTransfer.files.length) { e.preventDefault(); anexar(e.dataTransfer.files); } });
+
+    // ----- Cabeçalho e situação -----
+    function cabecalho() {
+      titulo.textContent = nome(item);
+      subt.textContent = [item.nome && item.telefone ? fone(item.telefone) : '', item.canal !== 'wa' && CANAL[item.canal], item.conta].filter(Boolean).join(' · ');
+      cara.replaceChildren(avatar(item, 'medio'));
+      resolvida.hidden = !item.espera;
+      const t = item.espera && item.triagem;
+      const mudar = (rotulo, para) => h('button', { type: 'button', class: 'small ghost', onclick: async (e) => { e.target.disabled = true; try { await api(`atendimento/conversas/${item.atendimento}/situacao`, { para }); await ler(); carregar(); } catch (x) { avisar(x.message); e.target.disabled = false; } } }, rotulo);
+      contexto.replaceChildren(...[
+        item.atendimento && h('div', { class: `m-vez ${item.ia ? 'ia' : item.chamou ? 'chamou' : ''}` }, ic(item.ia ? 'sparkles' : 'user-round'), h('span', {}, item.ia ? 'A IA está atendendo esta pessoa' : item.chamou ? `A IA chamou você${item.motivo ? `: ${item.motivo}` : ''}` : 'Você está atendendo: a IA fica quieta'), item.ia ? mudar('Assumir', 'equipe') : mudar('Devolver à IA', 'ia')),
+        t?.resumo && h('div', { class: `m-leitura${inteira ? ' inteira' : ''}`, onclick: () => { inteira = !inteira; cabecalho(); } }, h('p', {}, TIPOS[t.tipo] && h('i', { class: `m-tag ${t.nivel}` }, TIPOS[t.tipo]), t.resumo), t.fazer && h('small', {}, t.fazer)),
+      ].filter(Boolean));
+    }
+
+    // ----- Mensagens -----
+    function corpoDe(m) {
+      const url = m.local || (m.arquivo && `/campanhas/${m.arquivo}`);
+      if (m.tipo === 'apagada') return [h('span', { class: 'm-apagada' }, ic('x'), m.meu ? 'Você apagou esta mensagem' : 'Mensagem apagada')];
+      const figura = ['image', 'sticker'].includes(m.tipo), foto = () => verMidia(url, m.tipo === 'video');
+      const midia = !url ? m.tipo !== 'chat' && h('span', { class: 'm-sem' }, ic(ICONE[m.tipo] || 'file'), TIPO[m.tipo] || 'Arquivo')
+        : figura ? h('button', { type: 'button', class: `m-foto ${m.tipo}`, 'aria-label': 'Ver a foto', onclick: foto }, h('img', { src: url, alt: TIPO[m.tipo], loading: 'lazy', onload: () => { if (colado) irAoFim(); } }))
+          : m.tipo === 'video' ? h('video', { src: url, controls: true, preload: 'metadata', playsinline: true })
+            : m.tipo === 'audio' || m.tipo === 'ptt' ? h('audio', { src: url, controls: true, preload: 'metadata' })
+              : h('a', { class: 'm-doc', href: url, target: '_blank', rel: 'noopener' }, h('span', {}, ic('file')), h('b', {}, m.nomeArquivo || 'Documento'), ic('download'));
+      const q = m.cita;
+      return [item.grupo && !m.meu && h('b', { class: 'm-autor', style: `color:${cor({ id: m.quem })}` }, /^\d{10,}$/.test(m.quem) ? fone(m.quem) : m.quem || ''),
+        q && h('button', { type: 'button', class: 'm-cita', onclick: () => q.id && irPara(q.id) }, h('b', {}, q.meu ? 'Você' : q.quem || nome(item)), h('span', {}, q.texto || TIPO[q.tipo] || 'Mensagem')),
+        midia, m.texto && h('span', { class: `m-texto${!midia && !q && soEmoji(m.texto) ? ' grande' : ''}` }, formatar(m.texto))];
+    }
+    function bolha(m, cola) {
+      const opcoes = (ponto) => m.tipo !== 'apagada' && !m.tmp && menu(m, ponto);
+      const li = h('li', { class: `m-b${m.meu ? ' meu' : ''}${m.ia ? ' ia' : ''}${cola ? ' cola' : ''}${m.erro ? ' falhou' : ''}${m.tipo === 'apagada' ? ' sumiu' : ''}${m.tipo === 'sticker' ? ' figurinha' : ''}` },
+        h('div', { class: 'm-bolha' }, corpoDe(m),
+          h('span', { class: 'm-rodape' }, m.ia && h('i', { class: 'm-feita' }, ic('sparkles'), 'IA'), m.editada && m.tipo !== 'apagada' && h('span', {}, 'editada'), m.hora ?? relogio(m.ts), m.tmp ? h('i', { class: 'm-ticks', role: 'img', 'aria-label': m.erro ? 'Não saiu' : 'Enviando' }, ic(m.erro ? 'triangle-alert' : 'clock')) : m.meu && zap && m.tipo !== 'apagada' && ticks(m.estado || 0)),
+          m.tipo !== 'apagada' && !m.tmp && h('button', { type: 'button', class: 'm-seta', 'aria-label': 'Opções da mensagem', onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); opcoes({ x: r.left - 120, y: r.bottom }); } }, ic('chevron-down'))),
+        m.reacoes?.length > 0 && h('button', { type: 'button', class: 'm-reacoes', 'aria-label': `Reações: ${m.reacoes.map((r) => `${r.emoji} ${r.quem}`).join(', ')}`, onclick: () => avisar(m.reacoes.map((r) => `${r.emoji} ${r.quem}`).join(', ')) }, [...new Set(m.reacoes.map((r) => r.emoji))].join(''), m.reacoes.length > 1 && h('small', {}, String(m.reacoes.length))),
+        m.erro && h('div', { class: 'm-falha' }, h('span', {}, m.erro), h('button', { type: 'button', class: 'small', onclick: () => { m.erro = null; pintar(); mandar(m); } }, 'Tentar de novo'), h('button', { type: 'button', class: 'small ghost', onclick: () => { fila.splice(fila.indexOf(m), 1); if (!campo.value) { campo.value = m.texto; mudou(); } pintar(); } }, 'Tirar')),
+        m.agendada && h('div', { class: 'm-falha' }, h('span', {}, m.agendada.erro ? `Não saiu: ${m.agendada.erro}` : `Sai ${new Date(m.agendada.quando * 1000).toLocaleString('pt-BR', { weekday: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })}`), h('button', { type: 'button', class: 'small ghost', onclick: async (e) => { e.target.disabled = true; try { await api('caixa/depois', { cancelar: m.agendada.id }); if (!campo.value.trim()) { campo.value = m.texto; mudou(); } await ler(); } catch (x) { avisar(x.message); e.target.disabled = false; } } }, 'Cancelar')));
+      if (m.tipo === 'apagada' || m.tmp) return li;
+      li.addEventListener('contextmenu', (e) => { if (e.target.closest('a')) return; e.preventDefault(); if (!toque.matches) opcoes({ x: e.clientX, y: e.clientY }); });
+      // Segurar abre as opções; arrastar para a direita responde.
+      let x0 = 0, y0 = 0, dx = 0, seg = null, puxa = false;
+      const larga = () => { clearTimeout(seg); li.style.transform = ''; li.classList.remove('puxa'); };
+      li.addEventListener('touchstart', (e) => { if (e.target.closest('audio,video')) return; [x0, y0, dx, puxa] = [e.touches[0].clientX, e.touches[0].clientY, 0, false]; clearTimeout(seg); seg = setTimeout(() => { seg = null; navigator.vibrate?.(12); opcoes(); }, 480); }, { passive: true });
+      li.addEventListener('touchmove', (e) => {
+        const ax = e.touches[0].clientX - x0, ay = e.touches[0].clientY - y0;
+        if (Math.abs(ax) > 9 || Math.abs(ay) > 9) clearTimeout(seg);
+        if (!zap || !pode || x0 < 24) return;
+        if (!puxa && ax > 12 && ax > Math.abs(ay) * 1.6) { puxa = true; li.classList.add('puxa'); }
+        if (puxa) { dx = Math.max(0, Math.min(ax, 76)); li.style.transform = `translateX(${dx}px)`; }
+      }, { passive: true });
+      li.addEventListener('touchend', (e) => { if (puxa && dx > 54) responder(m); if (seg === null && e.cancelable && document.querySelector('.m-menu')) e.preventDefault(); larga(); });
+      li.addEventListener('touchcancel', larga);
+      return li;
+    }
+    // Só troca o que mudou: refazer tudo cortaria um áudio tocando.
+    function pintar() {
+      const quer = [], usados = new Set();
+      const por = (chave, marca, criar) => { let n = nos.get(chave); if (!n || n.marca !== marca) { n = { marca, el: criar() }; nos.set(chave, n); } usados.add(chave); quer.push(n.el); };
+      let dia = '', ant = null;
+      const lista = [...todas.values()].sort((a, b) => a.ts - b.ts || (Number(a.id) - Number(b.id) || 0));
+      const tudo = [...lista, ...fila, ...depois.map((d) => ({ id: `d${d.id}`, tmp: true, meu: true, tipo: 'chat', texto: d.texto, ts: agora(), hora: '', agendada: d }))];
+      if (mais) por('mais', '', () => h('li', { class: 'm-dia' }, h('span', {}, 'Carregando anteriores…')));
+      for (const m of tudo) {
+        if (diaDe(m.ts) !== dia) { dia = diaDe(m.ts); ant = null; por(`dia${dia}`, nomeDia(m.ts), () => h('li', { class: 'm-dia' }, h('span', {}, nomeDia(m.ts)))); }
+        if (novaDesde !== null && m.id === novaDesde) { ant = null; por('novas', '', () => h('li', { class: 'm-divisa' }, h('span', {}, 'Mensagens novas'))); }
+        const cola = !!ant && ant.meu === m.meu && ant.quem === m.quem && !!ant.ia === !!m.ia && m.ts - ant.ts < 300;
+        por(`m${m.id}`, JSON.stringify([m.tipo, m.texto, m.estado, m.editada, m.reacoes, m.ia, m.arquivo, m.erro, m.cita, cola, m.agendada, item.grupo]), () => { const li = bolha(m, cola); li.dataset.id = m.id; return li; });
+        ant = m;
+      }
+      if (!tudo.length) por('vazio', '', () => h('li', { class: 'm-dia' }, h('span', {}, 'Nenhuma mensagem guardada ainda')));
+      for (const k of nos.keys()) if (!usados.has(k)) nos.delete(k);
+      const fica = new Set(quer);
+      for (const el of [...msgs.children]) if (!fica.has(el)) el.remove();
+      quer.forEach((el, i) => { if (msgs.children[i] !== el) msgs.insertBefore(el, msgs.children[i] || null); });
+    }
+    let colado = true;
+    const contar = () => { contador.hidden = !naoVi; contador.textContent = String(naoVi); desce.setAttribute('aria-label', naoVi ? `${naoVi} mensagens novas` : 'Ir para a última mensagem'); };
+    rolo.addEventListener('scroll', () => { colado = noFim(); desce.hidden = colado; if (colado && naoVi) { naoVi = 0; contar(); } if (rolo.scrollTop < 240) anteriores(); }, { passive: true });
+    const olho = new ResizeObserver(() => { if (colado) irAoFim(); }); olho.observe(rolo); // teclado do celular ou campo crescendo
+
+    // No celular o teclado cobre a página: a conversa ocupa só a parte visível.
+    const vv = window.visualViewport, caber = () => { const c = !largo.matches && vv; caixa.style.height = c ? `${vv.height}px` : ''; caixa.style.top = c ? `${vv.offsetTop}px` : ''; };
+    vv?.addEventListener('resize', caber); vv?.addEventListener('scroll', caber); caber();
+
+    async function anteriores() {
+      if (!mais || lendoMais || !todas.size) return false;
+      lendoMais = true;
       try {
-        const r = await api('caixa/sugerir', { id, pedido: campo.value.trim() });
+        const prim = [...todas.values()].reduce((a, b) => (b.ts < a.ts || (b.ts === a.ts && b.id < a.id) ? b : a));
+        const d = await api(`caixa/conversa?id=${encodeURIComponent(id)}&antes=${prim.id}`);
+        if (!vivo) return false;
+        for (const m of d.mensagens) todas.set(m.id, m);
+        mais = d.mais;
+        const alt = rolo.scrollHeight, topo = rolo.scrollTop;
+        pintar(); rolo.scrollTop = topo + rolo.scrollHeight - alt;
+        return true;
+      } catch { return false; } finally { lendoMais = false; }
+    }
+    async function irPara(mid) {
+      for (let i = 0; i < 12 && !todas.has(mid) && await anteriores(); i++);
+      const li = nos.get(`m${mid}`)?.el;
+      if (!li || !vivo) return avisar('Essa mensagem é antiga e não está guardada aqui.');
+      li.scrollIntoView({ block: 'center' }); li.classList.remove('pisca'); void li.offsetWidth; li.classList.add('pisca');
+    }
+    irAberta = () => { const m = pular; pular = null; if (m) irPara(m); };
+
+    async function ler() {
+      try {
+        const d = await api(`caixa/conversa?id=${encodeURIComponent(id)}${document.hidden ? '' : '&vendo=1'}`);
         if (!vivo) return;
-        campo.value = r.texto; crescer(); campo.focus();
-        nota.textContent = r.texto.includes('[') ? 'Complete o que está entre colchetes, confira e envie.' : 'Confira e envie, ou mude o que quiser.';
-      } catch (e) { nota.textContent = e.message; } finally { ideia.disabled = false; }
+        if (d.item) item = d.item;
+        const grudado = primeira || noFim(), novas = d.mensagens.filter((m) => !todas.has(m.id) && !m.meu).length;
+        for (const m of d.mensagens) todas.set(m.id, m);
+        if (primeira) { mais = !!d.mais; if (d.item?.novas) novaDesde = d.mensagens.filter((m) => !m.meu).at(-d.item.novas)?.id ?? null; }
+        depois = d.depois || []; pode = d.podeEnviar;
+        form.hidden = !pode; trava.hidden = pode; trava.textContent = d.porque || '';
+        for (const x of fila.filter((y) => y.pronta)) fila.splice(fila.indexOf(x), 1);
+        cabecalho(); pintar();
+        if (primeira) { primeira = false; mudou(); if (pular) irAberta(); else if (novaDesde && nos.get('novas')) nos.get('novas').el.scrollIntoView({ block: 'center' }); else irAoFim(); colado = noFim(); if (d.item?.novas) carregar(); } else if (grudado) irAoFim(); else if (novas) { naoVi += novas; contar(); }
+        if (novas && !primeira) { const c = dados?.conversas.find((x) => x.id === id); if (c) c.novas = 0; }
+      } catch (e) { if (vivo && primeira) msgs.replaceChildren(h('li', { class: 'm-dia' }, h('span', {}, e.message), h('button', { type: 'button', class: 'small ghost', onclick: () => ler() }, 'Tentar de novo'))); }
+    }
+
+    // ----- Opções de uma mensagem -----
+    async function agir(m, acao, mais2 = {}) { try { await api('caixa/acao', { id, msg: m.id, acao, ...mais2 }); await ler(); return true; } catch (e) { avisar(e.message); return false; } }
+    function menu(m, ponto) {
+      const minha = m.reacoes?.find((r) => r.meu)?.emoji, faz = (f) => () => { j.close(); f(); };
+      const op = (icone, rotulo, f, classe) => h('button', { type: 'button', class: classe, onclick: faz(f) }, ic(icone), rotulo);
+      const j = janela('m-menu', 'Opções da mensagem', ponto,
+        zap && pode && h('div', { class: 'm-rapidas' }, RAPIDAS.map((x) => h('button', { type: 'button', 'aria-label': `Reagir com ${x}`, 'aria-pressed': String(minha === x), onclick: faz(() => agir(m, 'reagir', { emoji: minha === x ? '' : x })) }, x))),
+        zap && pode && op('reply', 'Responder', () => responder(m)),
+        m.texto && op('copy', 'Copiar', () => copiar(m.texto)),
+        m.texto && op('zap', 'Salvar como resposta pronta', () => editarPronta({ texto: m.texto })),
+        m.arquivo && h('a', { href: `/campanhas/${m.arquivo}`, download: '', onclick: () => j.close() }, ic('download'), 'Baixar'),
+        zap && pode && m.meu && m.tipo === 'chat' && agora() - m.ts < 900 && op('pencil', 'Editar', () => editar(m)),
+        zap && pode && m.meu && agora() - m.ts < 2 * 86400 && op('trash-2', 'Apagar para todos', () => { if (confirm('Apagar esta mensagem para todos?')) agir(m, 'apagar'); }, 'critical'));
+    }
+    function mostrarTira(icone, t, texto) { tira.hidden = false; tira.replaceChildren(ic(icone), h('span', {}, h('b', {}, t), h('small', {}, texto)), redondo('x', 'Cancelar', soltarTira)); campo.focus(); }
+    function soltarTira() { if (editando) { campo.value = rascunho(id); } citando = editando = null; tira.hidden = true; mudou(); }
+    function responder(m) { if (editando) soltarTira(); citando = m; mostrarTira('reply', m.meu ? 'Respondendo a você' : `Respondendo a ${m.quem && item.grupo ? m.quem : nome(item)}`, m.texto || TIPO[m.tipo]); }
+    function editar(m) { citando = null; editando = m; campo.value = m.texto; mudou(); mostrarTira('pencil', 'Editando a mensagem', m.texto); }
+
+    // ----- Escrever e enviar -----
+    function anexar(lista) {
+      for (const f of lista) { if (anexos.length >= 10) { avisar('São até 10 arquivos por vez.'); break; } if (f.size > 100 * 1024 * 1024) { avisar(`${f.name}: passa de 100 MB.`); continue; } anexos.push({ f, url: /^(image|video)\//.test(f.type) ? URL.createObjectURL(f) : null }); }
+      mostrarAnexos(); campo.focus();
+    }
+    function mostrarAnexos() {
+      bandeja.hidden = !anexos.length;
+      bandeja.replaceChildren(...anexos.map((a) => h('div', {}, a.url && a.f.type.startsWith('image/') ? h('img', { src: a.url, alt: a.f.name }) : a.url ? h('video', { src: a.url, muted: true, preload: 'metadata' }) : h('span', {}, ic('file'), h('small', {}, a.f.name)), redondo('x', `Tirar ${a.f.name}`, () => { anexos = anexos.filter((x) => x !== a); mostrarAnexos(); }))));
+      mudou();
     }
     // De noite, para quem não está conversando agora, pergunta antes: a mensagem acordaria a pessoa.
     function acordaria() {
-      if (!/^wa~[^~]+~\d+@s\.whatsapp\.net$/.test(id) || Date.now() / 1000 - ultimaDela < 1800) return false;
+      const dela = Math.max(0, ...[...todas.values()].filter((m) => !m.meu).map((m) => m.ts));
+      if (!pessoa || agora() - dela < 1800) return false;
       const hr = Number(new Intl.DateTimeFormat('pt-BR', { hour: 'numeric', hourCycle: 'h23', timeZone: 'America/Sao_Paulo' }).format(new Date()));
       return hr < 8 || hr >= 21;
     }
-    function perguntarHora(temArquivo) {
-      const depois = h('button', { type: 'button', onclick: async () => {
-        depois.disabled = true;
-        try { await api('caixa/depois', { id, texto: campo.value.trim() }); campo.value = ''; crescer(); nota.textContent = 'Guardada. Sai às 8h.'; await ler(); carregar(); } catch (x) { nota.textContent = x.message; }
+    function perguntarHora(soTexto, seguir) {
+      const manha = h('button', { type: 'button', class: 'small', onclick: async () => {
+        manha.disabled = true;
+        try { await api('caixa/depois', { id, texto: campo.value.trim() }); campo.value = ''; soltarTira(); nota.replaceChildren(); await ler(); irAoFim(); carregar(); } catch (x) { avisar(x.message); manha.disabled = false; }
       } }, 'Enviar às 8h');
-      nota.replaceChildren(h('p', {}, `São ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })}. Esta pessoa pode estar dormindo.`),
-        h('div', { class: 'msg-botoes' }, !temArquivo && depois, h('button', { type: 'button', class: 'ghost', onclick: () => enviar(null, true) }, 'Enviar agora')));
+      nota.replaceChildren(h('p', {}, `São ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })}. Esta pessoa pode estar dormindo.`), h('div', {}, soTexto && manha, h('button', { type: 'button', class: `small ${soTexto ? 'ghost' : ''}`, onclick: () => { nota.replaceChildren(); seguir(); } }, 'Enviar agora'), h('button', { type: 'button', class: 'small ghost', onclick: () => nota.replaceChildren() }, 'Agora não')));
     }
-    async function enviar(e, agora) {
-      e?.preventDefault();
-      if (quieto) return;
-      manda.disabled = true;
-      const falou = await calar.terminar(); // a fala ainda gravando entra na mensagem
-      manda.disabled = false;
+    let ocupado = false;
+    async function enviar(jaPerguntou) {
+      if (ocupado) return;
+      ocupado = true;
+      const falou = await calar.terminar(); // a fala ainda sendo ditada entra na mensagem
+      ocupado = false;
       if (!falou || !vivo) return;
-      const texto = campo.value.trim(), f = arq.files[0];
-      if ((!texto && !f) || quieto) return;
-      if (agora !== true && acordaria()) return perguntarHora(!!f);
-      quieto = true; manda.disabled = true; nota.textContent = 'Enviando…';
-      try {
-        const [canal, conta, ...resto] = id.split('~');
-        if (canal === 'wa') {
-          const fd = new FormData();
-          fd.append('chat', resto.join('~')); fd.append('text', texto); if (f) fd.append('files', f);
-          await api(`conversas/${conta}/enviar`, fd);
-        } else {
-          if (f) throw new Error('No Instagram e no Messenger dá para mandar só texto por aqui.');
-          await api('caixa/responder', { id, texto });
-        }
-        campo.value = ''; arq.value = ''; nota.textContent = ''; crescer();
-        await ler(true); carregar();
-      } catch (x) { nota.textContent = x.message; } finally { quieto = false; manda.disabled = false; }
+      const texto = campo.value.trim();
+      if (!texto && !anexos.length) return;
+      if (editando) { const m = editando; if (texto === m.texto || await agir(m, 'editar', { texto })) { campo.value = ''; guardar(id, ''); editando = null; soltarTira(); } return; }
+      if (jaPerguntou !== true && acordaria()) return perguntarHora(!anexos.length, () => enviar(true));
+      por(texto, anexos, citando);
+      campo.value = ''; anexos = []; mostrarAnexos(); soltarTira(); nota.replaceChildren(); carinhas.hidden = true;
     }
-    ler(true);
-    const t = setInterval(() => { if (!document.hidden && !quieto) ler(); }, id.startsWith('wa') ? 5000 : 20000);
-    fechar = () => { vivo = false; clearInterval(t); calar(); caixa.remove(); document.documentElement.classList.remove('msg-aberta'); aberta = null; fechar = () => {}; desenhar(); };
+    // Aparece na hora na conversa; sai uma de cada vez, na ordem.
+    function por(texto, arquivos, cita, voz) {
+      const tipoDe = (f) => (voz ? 'ptt' : f.type.startsWith('image/') ? 'image' : f.type.startsWith('video/') ? 'video' : f.type.startsWith('audio/') ? 'audio' : 'document');
+      const a = arquivos[0];
+      const m = { id: `t${Date.now()}${Math.random()}`, tmp: true, meu: true, ts: Math.floor(agora()), tipo: a ? tipoDe(a.f) : 'chat', texto: texto + (arquivos.length > 1 ? `${texto ? '\n' : ''}(e mais ${arquivos.length - 1} ${arquivos.length === 2 ? 'arquivo' : 'arquivos'})` : ''), local: a?.url || (voz ? URL.createObjectURL(a.f) : null), nomeArquivo: a?.f.name, cita: cita && { id: cita.id, meu: cita.meu, quem: cita.quem, tipo: cita.tipo, texto: cita.texto }, envio: { texto, arquivos, voz } };
+      if (a && !m.local) m.tipo = 'document';
+      fila.push(m); pintar(); irAoFim(); mandar(m);
+    }
+    function mandar(m) {
+      fila.corrente = (fila.corrente || Promise.resolve()).then(async () => {
+        try {
+          if (zap) {
+            const fd = new FormData();
+            fd.append('chat', alvo); fd.append('text', m.envio.texto); if (m.cita) fd.append('cita', m.cita.id); if (m.envio.voz) fd.append('voz', '1');
+            for (const a of m.envio.arquivos) fd.append('files', a.f, a.f.name);
+            await api(`conversas/${slot}/enviar`, fd);
+          } else await api('caixa/responder', { id, texto: m.envio.texto });
+          m.pronta = true;
+          if (vivo) await ler();
+          if (fila.includes(m) && !vivo) fila.splice(fila.indexOf(m), 1);
+        } catch (x) { m.erro = x.message; if (vivo) { pintar(); irAoFim(); } else avisar(`A mensagem para ${nome(item)} não saiu.`); }
+        carregar();
+      });
+    }
+    async function sugerir() {
+      if (!await calar.terminar()) return;
+      ideia.disabled = true; nota.replaceChildren(h('p', { class: 'm-pensando' }, 'A IA está escrevendo uma sugestão'));
+      try {
+        const r = await api('caixa/sugerir', { id, pedido: campo.value.trim() });
+        if (!vivo) return;
+        campo.value = r.texto; mudou(); campo.focus();
+        nota.replaceChildren(h('p', {}, r.texto.includes('[') ? 'Complete o que está entre colchetes, confira e envie.' : 'Confira e envie, ou mude o que quiser.'));
+      } catch (e) { nota.replaceChildren(h('p', { class: 'critical' }, e.message)); } finally { ideia.disabled = false; }
+    }
+
+    // ----- Mensagem de voz -----
+    async function gravar() {
+      if (gravando) return;
+      let fluxo; gravando = { soltar() { this.cancelada = true; } };
+      const eu = gravando;
+      try { fluxo = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); } catch (e) { gravando = null; return avisar(e.name === 'NotAllowedError' ? 'O microfone está bloqueado para este site. Libere nas permissões do navegador.' : 'Não consegui usar o microfone deste aparelho.'); }
+      const largar = () => fluxo.getTracks().forEach((t) => t.stop());
+      if (eu.cancelada) { gravando = null; return largar(); }
+      const tipo = ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported(t)), partes = [];
+      const rec = new MediaRecorder(fluxo, { ...(tipo && { mimeType: tipo }), audioBitsPerSecond: 32000 }), ini = Date.now();
+      const tempo = h('b', {}, '0:00'), t = setInterval(() => { const s = Math.floor((Date.now() - ini) / 1000); tempo.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; if (s >= 600) rec.stop(); }, 250);
+      const fim = (vale) => { eu.vale = vale; if (rec.state !== 'inactive') rec.stop(); };
+      eu.soltar = () => fim(false); eu.vale = null;
+      rec.ondataavailable = (e) => { if (e.data.size) partes.push(e.data); };
+      rec.onstop = () => {
+        clearInterval(t); largar(); gravando = null; grava.hidden = true; linhaEnvio.hidden = false;
+        const mime = (rec.mimeType || tipo || 'audio/webm').split(';')[0], b = new Blob(partes, { type: mime });
+        if (eu.vale === false || !vivo || !b.size) return;
+        if (eu.vale === true && Date.now() - ini < 900) return avisar('Gravação muito curta.');
+        const arquivo = [{ f: new File([b], `voz-${Date.now()}.${{ 'audio/ogg': 'ogg', 'audio/mp4': 'm4a' }[mime] || 'webm'}`, { type: mime }) }], cita = citando;
+        const vai = () => { por('', arquivo, cita, true); soltarTira(); };
+        if (acordaria()) perguntarHora(false, vai); else vai();
+      };
+      rec.start(1000);
+      grava.replaceChildren(redondo('trash-2', 'Descartar a gravação', () => fim(false), 'critical'), h('span', {}, h('i', {}), tempo, 'Gravando'), h('button', { type: 'button', class: 'm-manda', 'aria-label': 'Enviar a mensagem de voz', onclick: () => fim(true) }, ic('arrow-up')));
+      grava.hidden = false; linhaEnvio.hidden = true; carinhas.hidden = true;
+    }
+
+    // ----- Respostas prontas -----
+    async function abrirProntas() {
+      const lista = h('div', { class: 'm-prontas' }, h('p', { class: 'muted' }, 'Abrindo…'));
+      const j = janela('m-form', 'Respostas prontas', null, topoJanela('Respostas prontas'), lista);
+      const usar = (t) => { j.close(); inserir((campo.value && !/\s$/.test(campo.value) ? ' ' : '') + t); campo.focus(); };
+      const mostrar = (d) => lista.replaceChildren(
+        h('button', { type: 'button', class: 'ghost', onclick: () => { j.close(); editarPronta({ texto: campo.value.trim() }); } }, ic('plus'), 'Nova resposta pronta'),
+        ...(d.prontas.length ? d.prontas.map((p) => h('div', { class: 'm-pronta' }, h('button', { type: 'button', onclick: () => usar(p.texto) }, h('b', {}, p.titulo), h('small', {}, p.texto)), redondo('pencil', `Mudar ${p.titulo}`, () => { j.close(); editarPronta(p); }))) : [h('p', { class: 'muted' }, 'Guarde aqui o que você escreve sempre. Dá para salvar também segurando uma mensagem.')]),
+        ...(d.produtos.length ? [h('h3', {}, 'Links dos produtos'), ...d.produtos.map((p) => h('details', {}, h('summary', {}, p.nome, ic('chevron-down')), p.links.map((l) => h('button', { type: 'button', onclick: () => usar(l.url) }, h('b', {}, l.rotulo), h('small', {}, l.url)))))] : []));
+      try { mostrar(await api('caixa/prontas')); } catch (e) { lista.replaceChildren(erro(e.message)); }
+    }
+
+    // ----- Ficha -----
+    async function abrirFicha() {
+      const corpo = h('div', { class: 'm-ficha' }, h('div', { class: 'm-cara' }, avatar(item, 'enorme'), h('h3', {}, nome(item)), h('p', { class: 'muted' }, [CANAL[item.canal], item.conta].join(' · '))));
+      janela('m-lado', 'Ficha', null, topoJanela(item.grupo ? 'Grupo' : 'Ficha'), corpo);
+      if (!pessoa) return;
+      let f;
+      try { f = await api(`caixa/ficha?id=${encodeURIComponent(id)}`); } catch (e) { return corpo.append(erro(e.message)); }
+      let tags = new Set(f.etiquetas);
+      const nomeDela = h('input', { value: f.nome || '', maxlength: 80, placeholder: 'Nome' }), chips = h('div', { class: 'm-chips' }), nova = h('input', { placeholder: 'Nova etiqueta', 'aria-label': 'Nova etiqueta', onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); somar(); } } });
+      const somar = () => { const t = nova.value.trim().replace(/,/g, ' '); if (t) { tags.add(t); f.todas = [...new Set([...f.todas, t])]; nova.value = ''; pintarTags(); } };
+      const pintarTags = () => chips.replaceChildren(...[...new Set([...tags, ...f.todas])].map((t) => h('button', { type: 'button', 'aria-pressed': String(tags.has(t)), onclick: () => { if (!tags.delete(t)) tags.add(t); pintarTags(); } }, t)));
+      pintarTags();
+      const salvar = h('button', { type: 'button', onclick: async () => { somar(); salvar.disabled = true; try { f = await api('caixa/ficha', { id, nome: nomeDela.value, etiquetas: [...tags].join(',') }); tags = new Set(f.etiquetas); pintarTags(); avisar('Ficha salva.'); await ler(); carregar(); } catch (e) { avisar(e.message); } finally { salvar.disabled = false; } } }, 'Salvar ficha');
+      corpo.append(...[
+        h('div', { class: 'm-dado' }, h('span', {}, h('small', {}, 'Telefone'), h('b', {}, fone(f.telefone))), redondo('copy', 'Copiar o telefone', () => copiar(fone(f.telefone)))),
+        f.produto && h('div', { class: 'm-dado' }, h('span', {}, h('small', {}, f.interessado ? 'Interesse confirmado' : 'Produto da conversa'), h('b', {}, f.produto))),
+        f.saiu && h('p', { class: 'notice' }, 'Esta pessoa pediu para não receber campanhas.'),
+        h('label', {}, 'Nome', nomeDela), h('div', {}, h('p', { class: 'm-rotulo' }, 'Etiquetas'), chips, h('div', { class: 'm-nova' }, nova, h('button', { type: 'button', class: 'ghost small', onclick: somar }, 'Adicionar'))), salvar,
+        f.midias.length > 0 && h('div', {}, h('p', { class: 'm-rotulo' }, 'Fotos e vídeos'), h('div', { class: 'm-midias' }, f.midias.map((m) => h('button', { type: 'button', 'aria-label': TIPO[m.tipo], onclick: () => verMidia(`/campanhas/${m.arquivo}`, m.tipo === 'video') }, m.tipo === 'video' ? h('video', { src: `/campanhas/${m.arquivo}#t=0.1`, preload: 'metadata', muted: true }) : h('img', { src: `/campanhas/${m.arquivo}`, alt: '', loading: 'lazy' }))))),
+        f.campanhas.length > 0 && h('div', {}, h('p', { class: 'm-rotulo' }, 'Campanhas que recebeu'), f.campanhas.map((c) => h('details', { class: 'm-campanha' }, h('summary', {}, h('span', {}, h('b', {}, c.nome), h('small', {}, c.quando ? new Date(`${String(c.quando).replace(' ', 'T')}`).toLocaleDateString('pt-BR') : '')), ic('chevron-down')), h('p', {}, c.texto ? formatar(c.texto) : 'Texto não guardado.')))),
+      ].filter(Boolean));
+    }
+
+    campo.value = rascunho(id);
+    msgs.append(h('li', { class: 'm-dia' }, h('span', {}, 'Carregando…')));
+    cabecalho(); mudou(); desenhar(); ler();
+    if (fila.length) pintar();
+    const t = setInterval(() => { if (!document.hidden) ler(); }, zap ? 4000 : 20000);
+    const voltou = () => { if (!document.hidden) ler(); };
+    document.addEventListener('visibilitychange', voltou);
+    fechar = () => { vivo = false; clearInterval(t); olho.disconnect(); vv?.removeEventListener('resize', caber); vv?.removeEventListener('scroll', caber); document.removeEventListener('visibilitychange', voltou); gravando?.soltar(); calar(); document.querySelectorAll('dialog.m-janela').forEach((d) => d.close()); caixa.remove(); vazio.hidden = false; document.documentElement.classList.remove('m-aberta'); aberta = null; irAberta = () => {}; fechar = () => {}; desenhar(); };
+  }
+
+  function editarPronta(p) {
+    const tit = h('input', { value: p.titulo || '', maxlength: 60, placeholder: 'Ex.: Dados do Pix' }), txt = h('textarea', { rows: 6, required: true }, p.texto || ''), nota = h('p', { class: 'critical', role: 'alert' });
+    const fazer = async (corpo, feito) => { try { await api('caixa/prontas', corpo); j.close(); avisar(feito); } catch (e) { nota.textContent = e.message; } };
+    const j = janela('m-form', 'Resposta pronta', null, topoJanela(p.id ? 'Mudar resposta' : 'Nova resposta pronta'), h('form', { onsubmit: (e) => { e.preventDefault(); fazer({ id: p.id, titulo: tit.value, texto: txt.value }, 'Resposta salva.'); } }, h('label', {}, 'Título', tit), h('label', {}, 'Texto', txt), nota, h('div', { class: 'm-acoes' }, h('button', {}, 'Salvar'), p.id && h('button', { type: 'button', class: 'ghost', onclick: () => { if (confirm('Apagar esta resposta pronta?')) fazer({ id: p.id, apagar: true }, 'Resposta apagada.'); } }, 'Apagar'))));
   }
 
   // ---------- Atendimento por IA: ensaio, base e o botão de ligar ----------
@@ -284,13 +617,14 @@
   // ---------- Rotas ----------
   function rota() {
     const a = decodeURIComponent(location.hash.slice(1));
+    document.documentElement.classList.toggle('m-tela', a !== 'ia');
     if (a === 'ia') return telaIa();
-    if (!raiz.contains(corpoLista)) { fechar(); raiz.replaceChildren(cabeca, faixa, canais, abas, campoBusca, corpoLista); }
+    if (!raiz.contains(tela)) { fechar(); raiz.replaceChildren(tela); }
     if (/^(wa|ig|fb)~/.test(a)) { if (a !== aberta) abrir(a); } else fechar();
     carregar();
   }
+  limpa.hidden = true;
   window.addEventListener('hashchange', rota);
   setInterval(() => { if (!document.hidden && location.hash !== '#ia' && dados) carregar(); }, 15_000);
-  raiz.replaceChildren();
   rota();
 })();

@@ -222,7 +222,16 @@ async function ler(id, limite = 60) {
   const v = await versao(id);
   const c = conversas.get(id);
   const msgs = [], vistos = new Set();
-  const por = (it, em) => { if (vistos.has(it.id)) return; vistos.add(it.id); const m = mensagem(c?.itens.get(it.id) || it, em); if (m) msgs.push(m); };
+  let perguntou = null; // a resposta de uma pergunta com opções vem como a mensagem seguinte do dono
+  const por = (it, em) => {
+    if (vistos.has(it.id)) return; vistos.add(it.id);
+    it = c?.itens.get(it.id) || it;
+    const m = mensagem(it, em);
+    if (it.type === 'userMessage' && perguntou && m) { const l = perguntas.daMensagem(perguntou, m.texto); if (l) Object.assign(m, { de: 'pergunta', itens: l, recusada: false }); }
+    if (it.type === 'userMessage') perguntou = null; else if (it.questions?.length) perguntou = it.questions.map((x) => ({ question: x.title, options: x.options }));
+    if (m) msgs.push(m);
+    for (const r of c?.respondidas?.filter((r) => r.depois === it.id) || []) msgs.push(r.msg);
+  };
   for (const turno of t?.turns || []) for (const it of turno.items) por(it, (turno.startedAt || 0) * 1000);
   if (c?.trabalhando) for (const it of c.itens.values()) por(it, Date.now());
   if (c?.plano?.length) msgs.push({ id: 'plano', de: 'tarefas', itens: c.plano, em: 0 });
@@ -272,6 +281,7 @@ async function responder({ id, pedido, permitir, sempre, escolhas }) {
   const especial = q.perguntas ? { answers: Object.fromEntries(q.perguntas.map((p, i) => [p.id, { answers: permitir ? escolhas?.[i] || [] : [] }])) }
     : q.permissoes ? { permissions: permitir ? q.permissoes : {}, scope: permitir && sempre ? 'session' : 'turn' }
       : q.schema ? { action: permitir ? 'accept' : 'decline', content: permitir && q.schema.properties ? perguntas.conteudo(q.schema, escolhas) : null, _meta: null } : null;
+  if (especial && q.publico.perguntas) (c.respondidas ||= []).push({ depois: [...c.itens.keys()].at(-1), msg: { id: `r${pedido}:${Date.now()}`, de: 'pergunta', itens: q.publico.perguntas.map((p, i) => perguntas.respondida(p, permitir ? escolhas?.[i] : '')), recusada: !permitir, em: Date.now() } });
   if (especial) { c.srv.escrever({ id: q.rpc, result: especial }); c.pedidos.delete(pedido); c.ver++; return { ok: true }; }
   c.srv.escrever({ id: q.rpc, result: { decision: permitir ? (sempre ? 'acceptForSession' : 'accept') : 'decline' } });
   c.pedidos.delete(pedido); c.ver++;

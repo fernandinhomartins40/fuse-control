@@ -50,7 +50,7 @@ function lista(uid) {
       const pendente = !c.group && !n.protegido && !c.last_me && t - c.ts < VALE && (ja.get(id) || 0) < c.ts;
       // A IA chamou o dono: espera por ele mesmo que a última fala seja o "vou chamar a equipe" dela.
       const chamou = conv?.precisa && !n.protegido && t - conv.precisa < VALE && (ja.get(id) || 0) < conv.precisa;
-      out.push({ id, canal: 'wa', conta: n.nome, nome: c.name, telefone: c.phone, texto: c.last_body || '', tipo: c.last_type, meu: !!c.last_me, ts: c.ts, novas: c.unread || 0, grupo: c.group,
+      out.push({ id, canal: 'wa', conta: n.nome, nome: c.name, telefone: c.phone, texto: c.last_apagada ? '' : c.last_body || '', tipo: c.last_apagada ? 'apagada' : c.last_type, estado: c.last_estado, meu: !!c.last_me, ts: c.ts, novas: c.unread || 0, grupo: c.group,
         // Com a IA ligada neste número, só espera o dono quem ela passou para a equipe ou deixou 10 minutos sem resposta.
         espera: conv ? !!chamou || (pendente && (conv.human || (t - c.ts > 600 && conv.lida_ts < c.ts))) : pendente, ia: !!conv && !conv.human && !chamou, chamou: !!chamou, motivo: conv?.human || chamou ? conv.reason || null : null, atendimento: conv?.id || null, produto: conv?.product || null });
     }
@@ -82,15 +82,31 @@ function threadDe(uid, p) {
   return { d, acc };
 }
 
-async function abrir(uid, id) {
+async function abrir(uid, id, { vendo = false, antes = null } = {}) {
   const p = partes(id);
   const item = lista(uid).conversas.find((c) => c.id === id) || null;
   if (p.canal === 'wa') {
     if (!Object.hasOwn(numeros.LABEL, p.conta)) throw new Error('WhatsApp inválido');
     const chave = String(numeros.key(uid, p.conta));
-    const msgs = conversas.messages(chave, p.alvo, { limit: 80 }).map((m) => ({ id: m.id, meu: m.from_me, quem: m.name || m.sender, tipo: m.type, texto: m.body, ts: m.ts, arquivo: m.file ? `api/conversas/arquivo/${m.id}` : null }));
-    conversas.markRead(chave, p.alvo);
-    return { item, mensagens: msgs, depois: sql.prepare('SELECT id, texto, quando, erro FROM caixa_depois WHERE user_id = ? AND conversa = ? ORDER BY id').all(uid, id), podeEnviar: !numeros.blockedReason(numeros.client(uid, p.conta), { person: !p.alvo.endsWith('@g.us') }), porque: numeros.blockedReason(numeros.client(uid, p.conta), { person: !p.alvo.endsWith('@g.us') }) };
+    const cliente = numeros.client(uid, p.conta), grupo = p.alvo.endsWith('@g.us');
+    const nomeDe = (fone) => (fone === 'eu' ? 'Você' : conversas.nameOf(chave, `${fone}@s.whatsapp.net`) || fone);
+    // O que a IA mandou aparece marcado, para o dono saber o que não foi ele que escreveu.
+    const cv = grupo ? null : atend.conv(uid, p.alvo.split('@')[0]), daIa = new Set(cv ? sql.prepare("SELECT trim(text) AS t FROM att_msgs WHERE conv_id = ? AND role = 'ia' ORDER BY id DESC LIMIT 200").all(cv.id).map((x) => x.t) : []);
+    const crus = conversas.messages(chave, p.alvo, { limit: 80, before: antes }), citadas = new Map(crus.map((m) => [m.wid, m]));
+    const msgs = crus.map((m) => {
+      const q = m.quote && (citadas.get(m.quote.wid) || conversas.porWid(chave, m.quote.wid));
+      return { id: m.id, meu: m.from_me, quem: m.name || m.sender, tipo: m.apagada ? 'apagada' : m.type, texto: m.apagada ? '' : m.body, ts: m.ts, arquivo: m.file && !m.apagada ? `api/conversas/arquivo/${m.id}` : null, mime: m.mime, estado: m.estado, editada: m.editada, ia: m.from_me && daIa.has(m.body.trim()),
+        reacoes: m.reacoes ? Object.entries(m.reacoes).map(([de, emoji]) => ({ emoji, meu: de === 'eu', quem: nomeDe(de) })) : [],
+        cita: m.quote ? { id: q?.id || null, meu: !!q?.from_me, quem: q ? (q.from_me ? null : q.name || nomeDe(q.sender || p.alvo.split('@')[0])) : null, tipo: m.quote.type, texto: m.quote.body } : null };
+    });
+    if (antes) return { mensagens: msgs, mais: msgs.length === 80 };
+    if (vendo) {
+      // Quem abre a conversa no painel leu: a pessoa vê o ✓✓ azul. O número protegido não avisa nada.
+      const novas = grupo || numeros.isProtected(uid, cliente) ? [] : conversas.naoVistas(chave, p.alvo);
+      if (novas.length && cliente.state === 'ready') cliente.request('seen', { chat: p.alvo, ids: novas }).catch(() => {});
+      conversas.markRead(chave, p.alvo);
+    }
+    return { item, mensagens: msgs, mais: msgs.length === 80, depois: sql.prepare('SELECT id, texto, quando, erro FROM caixa_depois WHERE user_id = ? AND conversa = ? ORDER BY id').all(uid, id), podeEnviar: !numeros.blockedReason(numeros.client(uid, p.conta), { person: !p.alvo.endsWith('@g.us') }), porque: numeros.blockedReason(numeros.client(uid, p.conta), { person: !p.alvo.endsWith('@g.us') }) };
   }
   const { d, acc } = threadDe(uid, p);
   const r = await social.graph(`/${d.thread}`, { token: acc.token, params: { fields: 'messages.limit(50){id,message,from,created_time,attachments}' } });
@@ -178,11 +194,99 @@ async function mandarDepois(uid) {
   }
 }
 // Resposta do dono: se a IA também atende a pessoa, conta como resposta da equipe.
-async function enviarPessoa(uid, slot, fone, texto, files = []) {
+async function enviarPessoa(uid, slot, fone, texto, mais = {}) {
   const c = atend.listConvs(uid, { limit: 5000 }).find((x) => x.phone === fone && (x.slot || atend.config(uid).slot) === slot && (x.campaign_id || atend.atende(uid, slot)));
-  if (c && texto.trim() && !files.length) return atend.humanReply(uid, c.id, texto);
-  const r = await wa.get(numeros.key(uid, slot)).sendMessage({ phone: fone, template: texto, files, extras: { preview: true } });
+  if (c) return atend.humanReply(uid, c.id, texto, mais).then(() => ({ ok: true }));
+  const { files = [], ...extras } = mais;
+  const r = await wa.get(numeros.key(uid, slot)).sendMessage({ phone: fone, template: texto, files, extras: { preview: true, literal: true, ...extras } });
   return { ok: true, ids: r.ids };
+}
+
+// ---- Recursos de mensageiro ----
+// Mensagem citada, no formato que o motor espera.
+function citacao(uid, slot, chat, msgId) {
+  const m = msgId && conversas.umaMsg(String(numeros.key(uid, slot)), chat, msgId);
+  return m ? { id: m.wid, type: m.type, body: m.body || NOME_TIPO[m.type] || '', from_me: !!m.from_me, sender: m.from_me ? undefined : m.sender || undefined } : undefined;
+}
+async function agir(uid, { id, msg, acao, emoji, texto }) {
+  const p = partes(id);
+  if (p.canal !== 'wa' || !Object.hasOwn(numeros.LABEL, p.conta)) throw new Error('Isso só funciona no WhatsApp');
+  const chave = String(numeros.key(uid, p.conta)), c = numeros.client(uid, p.conta), m = conversas.umaMsg(chave, p.alvo, msg);
+  if (!m || m.apagada) throw new Error('Mensagem não encontrada');
+  const trava = numeros.blockedReason(c, { person: !p.alvo.endsWith('@g.us') });
+  if (trava) throw new Error(trava);
+  const idade = agora() - m.ts;
+  if (acao === 'reagir') {
+    await c.action('react', { chat: p.alvo, id: m.wid, emoji: String(emoji || '').slice(0, 16), from_me: !!m.from_me, sender: m.sender || undefined });
+    conversas.onReaction(chave, { id: m.wid, emoji, de: 'eu' });
+  } else if (acao === 'editar') {
+    if (!m.from_me || m.type !== 'chat') throw new Error('Só dá para editar um texto seu');
+    if (idade > 15 * 60) throw new Error('O WhatsApp só deixa editar até 15 minutos depois do envio');
+    const t = String(texto || '').trim().slice(0, 4000);
+    if (!t) throw new Error('Escreva a mensagem');
+    await c.action('edit', { chat: p.alvo, id: m.wid, text: t });
+    conversas.onEdit(chave, { id: m.wid, body: t });
+  } else if (acao === 'apagar') {
+    if (!m.from_me) throw new Error('Só dá para apagar uma mensagem sua');
+    if (idade > 2 * DIA) throw new Error('O WhatsApp só deixa apagar para todos até 2 dias depois do envio');
+    await c.action('revoke', { chat: p.alvo, id: m.wid });
+    conversas.onRevoke(chave, { id: m.wid });
+  } else throw new Error('Ação inválida');
+  return { ok: true };
+}
+// Ficha da pessoa: cadastro, etiquetas, campanhas que recebeu e o que ela quer.
+function ficha(uid, id) {
+  const p = partes(id);
+  if (p.canal !== 'wa' || p.alvo.endsWith('@g.us')) return { nome: null, telefone: null, campanhas: [], etiquetas: [], midias: [] };
+  const fone = p.alvo.split('@')[0], ct = store.contactByPhone(uid, fone), cv = atend.conv(uid, fone), chave = String(numeros.key(uid, p.conta));
+  return {
+    nome: ct?.name || conversas.nameOf(chave, p.alvo), telefone: fone, cadastrado: !!ct, saiu: !!ct?.opted_out, etiquetas: String(ct?.tags || '').split(',').filter(Boolean), todas: store.allTags(uid).map((t) => t.tag ?? t.name ?? t).slice(0, 60),
+    produto: cv?.product_id ? atend.product(uid, cv.product_id)?.name || null : null, interessado: !!cv?.lead,
+    campanhas: ct ? sql.prepare("SELECT k.name AS nome, i.status, i.sent_at AS quando, (SELECT message FROM send_log l WHERE l.campaign_id = k.id AND l.contact_id = i.contact_id AND l.status = 'sent' ORDER BY l.id DESC LIMIT 1) AS texto FROM campaign_items i JOIN campaigns k ON k.id = i.campaign_id WHERE k.user_id = ? AND i.contact_id = ? AND i.status = 'sent' ORDER BY i.sent_at DESC LIMIT 12").all(uid, ct.id) : [],
+    midias: sql.prepare("SELECT id, type AS tipo, mime FROM wa_msgs WHERE client = ? AND chat = ? AND file IS NOT NULL AND apagada = 0 AND type IN ('image', 'video') ORDER BY ts DESC LIMIT 12").all(chave, p.alvo).map((m) => ({ ...m, arquivo: `api/conversas/arquivo/${m.id}` })),
+  };
+}
+function salvarFicha(uid, { id, nome, etiquetas }) {
+  const p = partes(id), fone = p.alvo.split('@')[0];
+  if (p.canal !== 'wa' || !/^\d{8,15}$/.test(fone)) throw new Error('Só dá para salvar uma pessoa do WhatsApp');
+  const novoNome = nome === undefined ? undefined : String(nome).trim().slice(0, 80);
+  if (!store.contactByPhone(uid, fone)) db.addContacts(uid, [{ phone: fone, name: novoNome || null }]);
+  store.updateContact(uid, store.contactByPhone(uid, fone).id, { name: novoNome, tags: etiquetas });
+  return ficha(uid, id);
+}
+// Respostas prontas do dono e os links dos produtos, para inserir com um toque.
+sql.exec('CREATE TABLE IF NOT EXISTS caixa_prontas (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, titulo TEXT NOT NULL, texto TEXT NOT NULL)');
+const prontas = (uid) => ({ prontas: sql.prepare('SELECT id, titulo, texto FROM caixa_prontas WHERE user_id = ? ORDER BY titulo COLLATE NOCASE').all(uid), produtos: atend.products(uid).filter((p) => p.links).map((p) => ({ nome: p.name, links: p.links.split('\n').map((l) => l.match(/^(.*?):?\s*(https?:\/\/\S+)/)).filter(Boolean).map((m) => ({ rotulo: m[1] || 'Link', url: m[2] })) })).filter((p) => p.links.length) });
+function salvarPronta(uid, { id, titulo, texto, apagar }) {
+  if (apagar) sql.prepare('DELETE FROM caixa_prontas WHERE user_id = ? AND id = ?').run(uid, Number(id));
+  else {
+    const t = String(texto || '').trim().slice(0, 4000), n = String(titulo || '').trim().slice(0, 60) || t.slice(0, 40);
+    if (!t) throw new Error('Escreva o texto da resposta');
+    if (id) sql.prepare('UPDATE caixa_prontas SET titulo = ?, texto = ? WHERE user_id = ? AND id = ?').run(n, t, uid, Number(id));
+    else sql.prepare('INSERT INTO caixa_prontas (user_id, titulo, texto) VALUES (?, ?, ?)').run(uid, n, t);
+  }
+  return prontas(uid);
+}
+// Procura nas mensagens e nos contatos (para achar uma fala antiga ou começar uma conversa).
+function procurar(uid, q) {
+  const t = String(q || '').trim().slice(0, 80);
+  if (t.length < 2) return { mensagens: [], contatos: [] };
+  const nums = numerosDe(uid), de = new Map(nums.map((n) => [n.chave, n])), dig = t.replace(/\D/g, ''), like = `%${t.replace(/[!%_]/g, '!$&')}%`;
+  return {
+    mensagens: conversas.procurar([...de.keys()], t).map((m) => ({ msg: m.id, id: `wa~${de.get(m.client).slot}~${m.chat}`, conta: de.get(m.client).nome, nome: conversas.nameOf(m.client, m.chat), telefone: m.chat.endsWith('@g.us') ? null : m.chat.split('@')[0], grupo: m.chat.endsWith('@g.us'), meu: !!m.from_me, texto: m.body, ts: m.ts })),
+    contatos: sql.prepare(`SELECT name AS nome, phone AS telefone FROM contacts WHERE user_id = ? AND (name LIKE ? ESCAPE '!' ${dig.length > 3 ? 'OR phone LIKE ?' : ''}) ORDER BY name LIMIT 12`).all(...[uid, like, ...(dig.length > 3 ? [`%${dig}%`] : [])]),
+  };
+}
+async function nova(uid, { conta, telefone }) {
+  const fone = require('./phone').normalizePhone(telefone);
+  if (!fone) throw new Error('Confira o telefone, com DDD');
+  if (!Object.hasOwn(numeros.LABEL, conta)) throw new Error('Escolha o WhatsApp');
+  const c = numeros.client(uid, conta), trava = numeros.blockedReason(c, { person: true });
+  if (trava) throw new Error(trava);
+  if (c.state !== 'ready') throw new Error(`${numeros.LABEL[conta]} não está conectado`);
+  const r = await c.request('check', { phone: fone });
+  if (!r.exists) throw new Error('Este número não tem WhatsApp');
+  return { id: `wa~${conta}~${r.phone || fone}@s.whatsapp.net`, nome: r.name || null };
 }
 
 // ---- Instagram Direct e Messenger: lê as conversas de cada conta e guarda só a última mensagem ----
@@ -248,4 +352,4 @@ function iniciar() {
 // Os WhatsApps da conta para a tela da IA (bloqueio: motivo para não poder responder pessoas por ele).
 const numerosTela = (uid) => numerosDe(uid).map(({ chave, ...n }) => ({ ...n, escolhido: atend.config(uid).slots.includes(n.slot), bloqueio: numeros.blockedReason(numeros.client(uid, n.slot), { person: true }) }));
 
-module.exports = { numeros: numerosTela, falas, lista, esperando, abrir, responderDireto, resolver, sugerir, minuto, amanhecer, guardarDepois, cancelarDepois, enviarPessoa, sincronizar, saude, iniciar };
+module.exports = { numeros: numerosTela, falas, lista, esperando, abrir, responderDireto, resolver, sugerir, minuto, amanhecer, guardarDepois, cancelarDepois, enviarPessoa, citacao, agir, ficha, salvarFicha, prontas, salvarPronta, procurar, nova, sincronizar, saude, iniciar };

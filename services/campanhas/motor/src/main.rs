@@ -206,7 +206,12 @@ async fn save_media(client: &Client, id: &str, m: &wa::Message) -> Option<(Strin
 // Conversa como o servidor guarda: pessoa = "<telefone>@s.whatsapp.net"; grupo = "...@g.us".
 fn msg_json(chat: &str, group: bool, from_me: bool, sender: Option<String>, name: Option<String>, id: &str, ts: i64, m: &wa::Message) -> Option<Value> {
     let (kind, body) = kind_and_text(m)?;
-    Some(json!({"chat": chat, "group": group, "from_me": from_me, "sender": sender, "name": name, "id": id, "ts": ts, "type": kind, "body": body.chars().take(4000).collect::<String>()}))
+    // Mensagem que esta responde (citação).
+    let quote = m.context_info().and_then(|c| {
+        let (k, t) = c.quoted_message.as_option().and_then(kind_and_text).unwrap_or(("chat", String::new()));
+        Some(json!({"id": c.stanza_id.as_ref()?, "type": k, "body": t.chars().take(300).collect::<String>()}))
+    });
+    Some(json!({"chat": chat, "group": group, "from_me": from_me, "sender": sender, "name": name, "id": id, "ts": ts, "type": kind, "body": body.chars().take(4000).collect::<String>(), "quote": quote}))
 }
 
 async fn on_message(client: &Client, info: &MessageInfo, message: &wa::Message) {
@@ -226,6 +231,9 @@ async fn on_message(client: &Client, info: &MessageInfo, message: &wa::Message) 
             "name": (!info.push_name.is_empty()).then(|| info.push_name.to_string()),
             "payload": hex(vote.enc_payload.as_deref().unwrap_or_default()), "iv": hex(vote.enc_iv.as_deref().unwrap_or_default()),
         }));
+        return;
+    }
+    if change_msg(client, info, message).await {
         return;
     }
     live_msg(client, info, message).await;
@@ -252,25 +260,52 @@ async fn on_message(client: &Client, info: &MessageInfo, message: &wa::Message) 
     }
 }
 
+// Conversa de uma mensagem, como o servidor guarda, e se é grupo. Status, canais e listas ficam de fora.
+async fn chat_of(client: &Client, src: &whatsapp_rust::types::message::MessageSource) -> Option<(String, bool)> {
+    if src.chat.to_string().ends_with("@g.us") {
+        return Some((src.chat.to_string(), true));
+    }
+    if !(src.chat.is_pn() || src.chat.is_lid()) {
+        return None;
+    }
+    let other = if src.is_from_me { &src.chat } else { &src.sender };
+    let alt = if src.is_from_me { &src.recipient_alt } else { &src.sender_alt };
+    let phone = match alt.as_ref().filter(|a| a.is_pn()) {
+        Some(a) if !other.is_pn() => user(a),
+        _ => phone_of(client, other).await?,
+    };
+    Some((format!("{phone}@s.whatsapp.net"), false))
+}
+
+// Reação, texto editado ou mensagem apagada: muda uma mensagem que o servidor já tem. Devolve false se for mensagem comum.
+async fn change_msg(client: &Client, info: &MessageInfo, message: &wa::Message) -> bool {
+    use wa::message::protocol_message::Type;
+    let b = message.get_base_message();
+    let who = |src: &whatsapp_rust::types::message::MessageSource| if src.is_from_me { "eu".to_owned() } else { user(&src.sender) };
+    let mut v = if let Some(r) = b.reaction_message.as_option() {
+        json!({"ev": "reacao", "id": r.key.id, "emoji": r.text.clone().unwrap_or_default(), "de": who(&info.source)})
+    } else if let Some(p) = b.protocol_message.as_option() {
+        match p.r#type {
+            Some(Type::REVOKE) => json!({"ev": "apagada", "id": p.key.id}),
+            Some(Type::MESSAGE_EDIT) => match p.edited_message.as_option().and_then(kind_and_text) {
+                Some((_, text)) => json!({"ev": "editada", "id": p.key.id, "body": text.chars().take(4000).collect::<String>()}),
+                None => return true,
+            },
+            _ => return true,
+        }
+    } else {
+        return false;
+    };
+    if let Some((chat, _)) = chat_of(client, &info.source).await {
+        v["chat"] = json!(chat);
+        out(v);
+    }
+    true
+}
+
 async fn live_msg(client: &Client, info: &MessageInfo, message: &wa::Message) {
     let src = &info.source;
-    let group = src.chat.to_string().ends_with("@g.us");
-    if !(group || src.chat.is_pn() || src.chat.is_lid()) {
-        return; // status, canais e listas de transmissão ficam de fora
-    }
-    let chat = if group {
-        src.chat.to_string()
-    } else {
-        let other = if src.is_from_me { &src.chat } else { &src.sender };
-        let alt = if src.is_from_me { &src.recipient_alt } else { &src.sender_alt };
-        match alt.as_ref().filter(|a| a.is_pn()) {
-            Some(a) if !other.is_pn() => format!("{}@s.whatsapp.net", user(a)),
-            _ => match phone_of(client, other).await {
-                Some(p) => format!("{p}@s.whatsapp.net"),
-                None => return,
-            },
-        }
-    };
+    let Some((chat, group)) = chat_of(client, src).await else { return };
     let sender = if src.is_from_me { None } else if group { match src.sender_alt.as_ref().filter(|a| a.is_pn()) { Some(a) => Some(user(a)), None => phone_of(client, &src.sender).await } } else { Some(user(&parse(&chat).unwrap_or_else(|| src.sender.clone()))) };
     let name = (!src.is_from_me && !info.push_name.is_empty()).then(|| info.push_name.to_string());
     let id = info.id.to_string();
@@ -369,6 +404,16 @@ async fn on_event(event: &Event, client: &Client, acks: &Acks) {
                 on_message(client, &m.info, &m.message).await;
             }
         }
+        // Entregue e lida, das mensagens que nós mandamos para uma pessoa.
+        Event::Receipt(r) if !r.source.is_from_me && (r.source.chat.is_pn() || r.source.chat.is_lid()) => {
+            use whatsapp_rust::types::presence::ReceiptType as T;
+            let level = match r.r#type {
+                T::Delivered => 1,
+                T::Read | T::Played => 2,
+                _ => return,
+            };
+            out(json!({"ev": "recibo", "ids": r.message_ids.iter().map(|i| i.to_string()).collect::<Vec<_>>(), "nivel": level}));
+        }
         Event::HistorySync(lazy) => on_history(client, lazy).await,
         Event::ContactUpdate(c) => {
             let name = c.action.full_name.clone().or(c.action.first_name.clone());
@@ -417,8 +462,8 @@ async fn text_message(client: &Client, text: &str, preview: &Value) -> wa::Messa
     m
 }
 
-// Menções (aparecem em azul e avisam a pessoa) e visualização única.
-fn mark(m: &mut wa::Message, req: &Value) {
+// Menções (aparecem em azul e avisam a pessoa), resposta citando outra mensagem e visualização única.
+fn mark(m: &mut wa::Message, req: &Value, me: Option<String>, to: &str) {
     let mentions: Vec<String> = req["mentions"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect()).unwrap_or_default();
     if !mentions.is_empty() {
         if let Some(text) = m.conversation.take() {
@@ -438,6 +483,19 @@ fn mark(m: &mut wa::Message, req: &Value) {
         } else if let Some(x) = m.video_message.as_option_mut() {
             x.context_info = ci();
         }
+    }
+    let q = &req["quote"];
+    if let Some(id) = q["id"].as_str() {
+        if let Some(text) = m.conversation.take() {
+            let mut x = wa::message::ExtendedTextMessage::default();
+            x.text = Some(text);
+            m.extended_text_message = whatsapp_rust::waproto::protobuf::MessageField::some(x);
+        }
+        let mut c = wa::ContextInfo::default();
+        c.stanza_id = Some(id.to_owned());
+        c.participant = if q["from_me"].as_bool() == Some(true) { me } else { Some(q["sender"].as_str().map(|s| format!("{s}@s.whatsapp.net")).unwrap_or_else(|| to.to_owned())) };
+        c.quoted_message = whatsapp_rust::waproto::protobuf::MessageField::some(wa::Message::text(q["body"].as_str().unwrap_or("")));
+        m.set_context_info(c);
     }
     if req["view_once"].as_bool() == Some(true) {
         if let Some(x) = m.image_message.as_option_mut() {
@@ -605,11 +663,18 @@ async fn run(client: &Arc<Client>, acks: &Acks, req: &Value) -> Res<Value> {
             } else {
                 file_message(client, req).await?
             };
-            mark(&mut message, req);
+            mark(&mut message, req, client.pn().map(|j| Jid::pn(user(&j)).to_string()), &jid.to_string());
             let sent = client.send_message(jid, message).await.map_err(text_err)?;
             let id = sent.message_id.to_string();
             acks.wait(&id).await?;
             Ok(json!({"id": id}))
+        }
+        // Marca como lidas (o ✓✓ azul do outro lado).
+        "seen" => {
+            let chat = parse(&get("chat")).ok_or("conversa inválida")?;
+            let ids: Vec<&str> = req["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+            client.mark_as_read(&chat, None, &ids).await.map_err(text_err)?;
+            Ok(json!({}))
         }
         "groups" => {
             let list = client.groups().list_participating().await.map_err(text_err)?;

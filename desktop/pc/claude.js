@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 const contas = require('./contas');
 const anexos = require('./anexos');
+const perguntas = require('./perguntas');
 
 const CASA = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 const PROJETOS = path.join(CASA, 'projects');
@@ -151,6 +152,10 @@ function mensagens(itens, max = 3000) {
           const a = acoes.get(b.tool_use_id);
           a.pronta = true; a.erro = Boolean(b.is_error); a.saida = cortar(textoDe(b.content), max);
           const f = fotosDe(b.content); if (f.length) a.imagens = f;
+          if (a.perguntas) {
+            const r = x.toolUseResult?.answers, l = a.perguntas; delete a.perguntas;
+            if (r || b.is_error) Object.assign(a, { de: 'pergunta', texto: '', detalhe: '', saida: '', itens: l.map((p) => perguntas.respondida(p, r?.[p.question])), recusada: !r });
+          }
         }
       }
       const s = anexos.separar(limpar(textoDe(c))), t = s.texto;
@@ -167,11 +172,12 @@ function mensagens(itens, max = 3000) {
         out.push({ id: b.id, de: 'tarefas', itens: b.input.todos.map((t) => ({ texto: String(t.content || ''), estado: { completed: 'feita', in_progress: 'fazendo' }[t.status] || '' })), em });
       } else if (b.type === 'tool_use' && b.name === 'SendUserFile') out.push({ id: b.id, de: 'arquivo', texto: String(b.input?.caption || ''), arquivos: (Array.isArray(b.input?.files) ? b.input.files : []).filter((f) => typeof f === 'string').map((f) => anexos.publico(path.resolve(x.cwd || '.', f))), em });
       else if (b.type === 'tool_use') {
-        const a = { id: b.id, de: 'acao', tipo: TIPO[b.name] || 'outro', ...mudou(b.name, b.input), nome: nomeAcao(b.name), fazendo: fazendo(b.name, b.input), texto: resumo(b.name, b.input), detalhe: cortar(detalhe(b.name, b.input), max), pronta: false, em };
+        const a = { id: b.id, de: 'acao', tipo: TIPO[b.name] || 'outro', ...mudou(b.name, b.input), nome: nomeAcao(b.name), fazendo: fazendo(b.name, b.input), texto: resumo(b.name, b.input), detalhe: cortar(detalhe(b.name, b.input), max), pronta: false, em, ...(b.name === 'AskUserQuestion' && Array.isArray(b.input?.questions) && { perguntas: b.input.questions }) };
         acoes.set(b.id, a); out.push(a);
       }
     }
   }
+  for (const a of acoes.values()) delete a.perguntas;
   return out;
 }
 

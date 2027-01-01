@@ -197,6 +197,14 @@ class WhatsAppClient {
         return void safe(() => require('./conversas').onMessage(this.key, m));
       case 'msgs':
         return void safe(() => require('./conversas').onHistory(this.key, m));
+      case 'recibo':
+        return void safe(() => require('./conversas').onReceipt(this.key, m));
+      case 'reacao':
+        return void safe(() => require('./conversas').onReaction(this.key, m));
+      case 'editada':
+        return void safe(() => require('./conversas').onEdit(this.key, m));
+      case 'apagada':
+        return void safe(() => require('./conversas').onRevoke(this.key, m));
       case 'eu':
         return void module.exports.onOutgoing?.(this.key, m);
       case 'voto':
@@ -414,7 +422,7 @@ class WhatsAppClient {
         to = r.phone || phone; // já com o número corrigido pelo WhatsApp (ex.: 9º dígito)
       }
       const isGroup = String(to).endsWith('@g.us');
-      const text = renderText(template, listName, new Date(), vars);
+      const text = x.literal ? String(template || '').trim() : renderText(template, listName, new Date(), vars);
       // Menções: todos do grupo (avisa até quem silenciou) e/ou telefones escolhidos.
       let mentions = (x.mentions || []).map((p) => `${p}@s.whatsapp.net`);
       if (x.mentionAll && isGroup) {
@@ -453,6 +461,7 @@ class WhatsAppClient {
       let pollSent = null;
       for (const [i, step] of steps.entries()) {
         // "Digitando..." antes da primeira mensagem, como uma pessoa (não em canal).
+        if (i === 0 && x.quote) step.quote = x.quote;
         if (i === 0 && !String(to).endsWith('@newsletter')) step.typing = 1200 + Math.floor(Math.random() * 1800);
         const r = await this.sendStep(to, step);
         if (r?.id) ids.push({ kind: step.poll ? 'enquete' : step.text ? 'texto' : step.kind, id: r.id });

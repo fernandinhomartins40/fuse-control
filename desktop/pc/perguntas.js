@@ -18,4 +18,21 @@ function conteudo(schema, escolhas) {
   });
   return out;
 }
-module.exports = { deFormulario, conteudo };
+// Como a tela mostra depois de respondida: o que foi escolhido, o que ficou de fora e o que o dono escreveu.
+function respondida(pergunta, resposta) {
+  const ops = (pergunta.options || []).map((o) => String(o.label ?? o));
+  let resto = `, ${Array.isArray(resposta) ? resposta.join(', ') : resposta || ''}, `;
+  const escolhidas = [];
+  for (const o of [...ops].sort((a, b) => b.length - a.length)) if (resto.includes(`, ${o}, `)) { escolhidas.push(o); resto = resto.replace(`, ${o}, `, ', '); }
+  return { tema: String(pergunta.header || ''), pergunta: String(pergunta.question || pergunta.title || ''), escolhidas: ops.filter((o) => escolhidas.includes(o)), outras: ops.filter((o) => !escolhidas.includes(o)), livre: resto.replace(/^(, ?)+|(, ?)+$/g, '').trim() };
+}
+// Codex: uma pergunta volta só com a resposta; várias, uma por linha ("pergunta: resposta"). Outro texto é conversa normal.
+function daMensagem(lista, texto) {
+  const t = String(texto || '').trim();
+  if (!t) return null;
+  if (lista.length === 1) return [respondida(lista[0], t)];
+  const pos = lista.map((p) => t.indexOf(`${p.question}: `));
+  if (pos.some((p, i) => p < 0 || (i && p <= pos[i - 1]))) return null;
+  return lista.map((p, i) => respondida(p, t.slice(pos[i] + p.question.length + 2, pos[i + 1]).trim()));
+}
+module.exports = { deFormulario, conteudo, respondida, daMensagem };

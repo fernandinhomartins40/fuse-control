@@ -31,14 +31,19 @@ sql.exec(`
   );
 `);
 
-const insert = sql.prepare(`INSERT OR IGNORE INTO wa_msgs (client, chat, wid, from_me, sender, name, type, body, file, mime, ts)
-  VALUES (@client, @chat, @wid, @from_me, @sender, @name, @type, @body, @file, @mime, @ts)`);
+// q_*: mensagem que esta responde. estado: 0 enviada, 1 entregue, 2 lida. reacoes: {"eu":"👍","5511...":"❤️"}.
+for (const [col, def] of [['q_wid', 'TEXT'], ['q_type', 'TEXT'], ['q_body', 'TEXT'], ['estado', 'INTEGER NOT NULL DEFAULT 0'], ['reacoes', 'TEXT'], ['editada', 'INTEGER NOT NULL DEFAULT 0'], ['apagada', 'INTEGER NOT NULL DEFAULT 0']]) {
+  if (!sql.prepare('PRAGMA table_info(wa_msgs)').all().some((c) => c.name === col)) sql.exec(`ALTER TABLE wa_msgs ADD COLUMN ${col} ${def}`);
+}
+
+const insert = sql.prepare(`INSERT OR IGNORE INTO wa_msgs (client, chat, wid, from_me, sender, name, type, body, file, mime, ts, q_wid, q_type, q_body)
+  VALUES (@client, @chat, @wid, @from_me, @sender, @name, @type, @body, @file, @mime, @ts, @q_wid, @q_type, @q_body)`);
 const nameChat = sql.prepare(`INSERT INTO wa_chats (client, chat, name) VALUES (?, ?, ?)
   ON CONFLICT (client, chat) DO UPDATE SET name = COALESCE(excluded.name, name)`);
 const row = (client, m) => ({
   client: String(client), chat: String(m.chat), wid: String(m.id || `local-${Date.now()}-${Math.random()}`), from_me: m.from_me ? 1 : 0,
   sender: m.sender || null, name: m.name || null, type: m.type || 'chat', body: String(m.body || '').slice(0, 4000), file: m.file || null, mime: m.mime || null,
-  ts: Number(m.ts) || Math.floor(Date.now() / 1000),
+  ts: Number(m.ts) || Math.floor(Date.now() / 1000), q_wid: m.quote?.id || null, q_type: m.quote?.type || null, q_body: m.quote?.id ? String(m.quote.body || '').slice(0, 300) : null,
 });
 const valid = (m) => /@(s\.whatsapp\.net|g\.us)$/.test(String(m?.chat || ''));
 
@@ -62,8 +67,24 @@ function onSent(client, to, step, id) {
   if (!valid({ chat })) return;
   const type = step.poll ? 'poll' : step.text ? 'chat' : step.location ? 'location' : step.contact ? 'vcard' : step.kind || 'document';
   const body = step.text || step.poll?.name || step.location?.name || step.contact?.name || '';
-  insert.run(row(client, { chat, id, from_me: true, type, body, file: step.path || null, mime: step.mime || null }));
+  insert.run(row(client, { chat, id, from_me: true, type, body, file: step.path || null, mime: step.mime || null, quote: step.quote }));
 }
+// Do motor: entregue/lida, reação, texto editado e mensagem apagada.
+const porWid = (client, wid) => sql.prepare('SELECT * FROM wa_msgs WHERE client = ? AND wid = ?').get(String(client), String(wid));
+const onReceipt = (client, { ids, nivel }) => { const u = sql.prepare('UPDATE wa_msgs SET estado = MAX(estado, ?) WHERE client = ? AND wid = ? AND from_me = 1'); for (const id of ids || []) u.run(Number(nivel), String(client), String(id)); };
+function onReaction(client, { id, emoji, de }) {
+  const m = porWid(client, id);
+  if (!m) return;
+  const r = JSON.parse(m.reacoes || '{}');
+  if (emoji) r[de] = String(emoji).slice(0, 16); else delete r[de];
+  sql.prepare('UPDATE wa_msgs SET reacoes = ? WHERE id = ?').run(Object.keys(r).length ? JSON.stringify(r) : null, m.id);
+}
+const onEdit = (client, { id, body }) => { if (String(body || '').trim()) sql.prepare('UPDATE wa_msgs SET body = ?, editada = 1 WHERE client = ? AND wid = ?').run(String(body).slice(0, 4000), String(client), String(id)); };
+const onRevoke = (client, { id }) => { sql.prepare('UPDATE wa_msgs SET apagada = 1 WHERE client = ? AND wid = ?').run(String(client), String(id)); };
+const umaMsg = (client, chat, id) => sql.prepare('SELECT * FROM wa_msgs WHERE client = ? AND chat = ? AND id = ?').get(String(client), chat, Number(id));
+// O que a pessoa escreveu e ainda não foi visto no painel.
+const naoVistas = (client, chat) => sql.prepare('SELECT wid FROM wa_msgs m WHERE client = ? AND chat = ? AND from_me = 0 AND ts > COALESCE((SELECT read_ts FROM wa_chats c WHERE c.client = m.client AND c.chat = m.chat), 0) ORDER BY ts DESC LIMIT 50').all(String(client), chat).map((m) => m.wid);
+const procurar = (clients, texto, limit = 40) => sql.prepare(`SELECT id, client, chat, from_me, body, ts FROM wa_msgs WHERE client IN (${clients.map(() => '?').join(',')}) AND apagada = 0 AND body LIKE ? ESCAPE '!' ORDER BY ts DESC LIMIT ?`).all(...clients, `%${texto.replace(/[!%_]/g, '!$&')}%`, limit);
 
 const nameOf = (client, chat, groups) => {
   const n = sql.prepare('SELECT name FROM wa_chats WHERE client = ? AND chat = ?').get(String(client), chat)?.name;
@@ -79,6 +100,8 @@ function chats(client, { search = '', limit = 200, groups = null } = {}) {
       (SELECT body FROM wa_msgs x WHERE x.client = m.client AND x.chat = m.chat ORDER BY x.ts DESC, x.id DESC LIMIT 1) AS last_body,
       (SELECT type FROM wa_msgs x WHERE x.client = m.client AND x.chat = m.chat ORDER BY x.ts DESC, x.id DESC LIMIT 1) AS last_type,
       (SELECT from_me FROM wa_msgs x WHERE x.client = m.client AND x.chat = m.chat ORDER BY x.ts DESC, x.id DESC LIMIT 1) AS last_me,
+      (SELECT estado FROM wa_msgs x WHERE x.client = m.client AND x.chat = m.chat ORDER BY x.ts DESC, x.id DESC LIMIT 1) AS last_estado,
+      (SELECT apagada FROM wa_msgs x WHERE x.client = m.client AND x.chat = m.chat ORDER BY x.ts DESC, x.id DESC LIMIT 1) AS last_apagada,
       SUM(m.from_me = 0 AND m.ts > COALESCE(c.read_ts, 0)) AS unread
     FROM wa_msgs m LEFT JOIN wa_chats c ON c.client = m.client AND c.chat = m.chat
     WHERE m.client = ? GROUP BY m.chat ORDER BY ts DESC LIMIT ?`).all(String(client), Math.min(Number(limit) || 200, 1000));
@@ -88,9 +111,10 @@ function chats(client, { search = '', limit = 200, groups = null } = {}) {
 }
 
 function messages(client, chat, { before = null, limit = 80 } = {}) {
-  const rows = sql.prepare(`SELECT * FROM wa_msgs WHERE client = ? AND chat = ? ${before ? 'AND id < ?' : ''} ORDER BY ts DESC, id DESC LIMIT ?`)
+  const rows = sql.prepare(`SELECT * FROM wa_msgs WHERE client = ? AND chat = ? ${before ? 'AND (ts, id) < (SELECT ts, id FROM wa_msgs WHERE id = ?)' : ''} ORDER BY ts DESC, id DESC LIMIT ?`)
     .all(...[String(client), chat, ...(before ? [Number(before)] : []), Math.min(Number(limit) || 80, 300)]);
-  return rows.reverse().map((m) => ({ id: m.id, wid: m.wid, from_me: !!m.from_me, sender: m.sender, name: m.name, type: m.type, body: m.body, ts: m.ts, file: !!(m.file && fs.existsSync(m.file)), mime: m.mime }));
+  return rows.reverse().map((m) => ({ id: m.id, wid: m.wid, from_me: !!m.from_me, sender: m.sender, name: m.name, type: m.type, body: m.body, ts: m.ts, file: !!(m.file && fs.existsSync(m.file)), mime: m.mime,
+    estado: m.estado, editada: !!m.editada, apagada: !!m.apagada, reacoes: m.reacoes ? JSON.parse(m.reacoes) : null, quote: m.q_wid ? { wid: m.q_wid, type: m.q_type, body: m.q_body } : null }));
 }
 function markRead(client, chat) {
   const ts = sql.prepare('SELECT MAX(ts) AS ts FROM wa_msgs WHERE client = ? AND chat = ?').get(String(client), chat)?.ts || 0;
@@ -113,4 +137,4 @@ function prune() {
 }
 setInterval(() => { try { prune(); } catch (err) { console.error('[conversas]', err.message); } }, 6 * 3600000).unref();
 
-module.exports = { onMessage, onHistory, onSent, chats, messages, markRead, fileOf };
+module.exports = { nameOf, porWid, umaMsg, naoVistas, procurar, onReceipt, onReaction, onEdit, onRevoke, onMessage, onHistory, onSent, chats, messages, markRead, fileOf };

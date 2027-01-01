@@ -705,20 +705,21 @@ app.get('/api/conversas/:slot/chats/:chat', wrap(async (req, res) => {
 }));
 app.post('/api/conversas/:slot/chats/:chat/lido', wrap(async (req, res) => { conversas.markRead(slotKey(req.user.id, req.params.slot), String(req.params.chat)); res.json({ ok: true }); }));
 // Enviar: texto e/ou um arquivo (que também vai para a biblioteca, pasta "Conversas").
-app.post('/api/conversas/:slot/enviar', mediaUpload.array('files', 1), wrap(async (req, res) => {
+app.post('/api/conversas/:slot/enviar', mediaUpload.array('files', 10), wrap(async (req, res) => {
   const uid = req.user.id;
   const key = slotKey(uid, req.params.slot);
   const chat = String(req.body?.chat || '');
   if (!/@(s\.whatsapp\.net|g\.us)$/.test(chat)) throw new Error('Conversa inválida');
   const { saved, errors } = saveUploads(req);
   if (errors.length) throw new Error(errors[0]);
-  const files = [...saved.values()].map((m) => { media.move(uid, [m.id], 'Conversas'); return { path: media.fullPath(uid, m), kind: m.kind, mime: m.mime, name: m.name }; });
+  const files = [...saved.values()].map((m) => { media.move(uid, [m.id], 'Conversas'); return { path: media.fullPath(uid, m), kind: req.body?.voz === '1' ? 'audio' : m.kind, mime: m.mime, name: m.name }; }); // a voz gravada no Android chega em webm, que pela extensão seria vídeo
   const text = String(req.body?.text || '');
   if (!text.trim() && !files.length) throw new Error('Escreva a mensagem ou escolha um arquivo');
   const c = wa.get(key);
   const isGroup = chat.endsWith('@g.us');
-  if (!isGroup) return res.json(await caixa.enviarPessoa(uid, req.params.slot, chat.split('@')[0], text, files));
-  const r = await c.sendMessage({ chatId: chat, template: text, files, extras: { preview: true } });
+  const extras = { quote: caixa.citacao(uid, req.params.slot, chat, req.body?.cita), ...(req.body?.voz === '1' && { voice: true }) };
+  if (!isGroup) return res.json(await caixa.enviarPessoa(uid, req.params.slot, chat.split('@')[0], text, { files, ...extras }));
+  const r = await c.sendMessage({ chatId: chat, template: text, files, extras: { preview: true, literal: true, ...extras } });
   res.json({ ok: true, ids: r.ids });
 }));
 app.get('/api/conversas/arquivo/:id', (req, res) => {
@@ -736,7 +737,14 @@ app.get('/api/caixa', wrap(async (req, res) => {
   else caixa.sincronizar(req.user.id).catch((err) => console.error('[caixa]', err.message));
   res.json(caixa.lista(req.user.id));
 }));
-app.get('/api/caixa/conversa', wrap(async (req, res) => res.json(await caixa.abrir(req.user.id, String(req.query.id || '')))));
+app.get('/api/caixa/conversa', wrap(async (req, res) => res.json(await caixa.abrir(req.user.id, String(req.query.id || ''), { vendo: req.query.vendo === '1', antes: Number(req.query.antes) || null }))));
+app.post('/api/caixa/acao', wrap(async (req, res) => res.json(await caixa.agir(req.user.id, req.body || {}))));
+app.get('/api/caixa/ficha', wrap(async (req, res) => res.json(caixa.ficha(req.user.id, String(req.query.id || '')))));
+app.post('/api/caixa/ficha', wrap(async (req, res) => res.json(caixa.salvarFicha(req.user.id, req.body || {}))));
+app.get('/api/caixa/prontas', wrap(async (req, res) => res.json(caixa.prontas(req.user.id))));
+app.post('/api/caixa/prontas', wrap(async (req, res) => res.json(caixa.salvarPronta(req.user.id, req.body || {}))));
+app.get('/api/caixa/procurar', wrap(async (req, res) => res.json(caixa.procurar(req.user.id, req.query.q))));
+app.post('/api/caixa/nova', wrap(async (req, res) => res.json(await caixa.nova(req.user.id, req.body || {}))));
 app.post('/api/caixa/triagem', wrap(async (req, res) => {
   triagem.salvar(req.user.id, req.body || {});
   triagem.rodar(req.user.id, { forcar: true }).catch((err) => console.error('[triagem]', err.message));

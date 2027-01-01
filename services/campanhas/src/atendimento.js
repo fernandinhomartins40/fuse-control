@@ -511,7 +511,7 @@ async function simulate(userId, text, { productId, campanha = false, vars = null
   const cfg = config(userId);
   if (!cfg.key) throw new Error('Falta a chave da IA (Fusai) nos ajustes do atendimento');
   const k = knowledge(userId, cfg, campanha ? productId : null);
-  return ask(cfg, [{ role: 'system', content: SYSTEM(k, cfg, { product_id: productId || null, campaign_id: campanha ? -1 : null, name: nome, vars: vars && JSON.stringify(vars) }) }, ...historico, { role: 'user', content: String(text).slice(0, 2000) }]);
+  return ask(cfg, [{ role: 'system', content: SYSTEM(k, cfg, { product_id: productId || null, campaign_id: campanha ? -1 : null, name: nome, vars: vars && JSON.stringify(vars), nossas: nossas(userId, historico.map((m) => ({ from_me: m.role === 'assistant', body: m.content, ts: agoraS() }))) }) }, ...historico, { role: 'user', content: String(text).slice(0, 2000) }]);
 }
 
 // Sugestão para o dono revisar e mandar (não envia nada). `pedido`: o que ele quer dizer, em poucas palavras.

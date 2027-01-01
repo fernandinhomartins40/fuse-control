@@ -215,7 +215,7 @@ function knowledge(userId, cfg, only = null) {
 const SYSTEM = (k, cfg, c) => `Você é o atendente virtual no WhatsApp${k.company ? ` da ${k.company.name}` : ''}. Responda clientes e interessados sobre as empresas e produtos abaixo.
 Regras:
 - Português do Brasil, frases curtas e simpáticas, como uma pessoa no WhatsApp. No máximo 3 parágrafos curtos. Sem markdown com # ou tabelas; *negrito* do WhatsApp com moderação; emojis com moderação.
-- Use SOMENTE as informações da base abaixo. Nunca invente preço, prazo, desconto, funcionalidade ou link. Se não souber, diga que vai chamar alguém da equipe (humano=true).
+- Use SOMENTE as informações da base abaixo e, se houver, a oferta desta pessoa (no fim). Nunca invente preço, prazo, desconto, funcionalidade ou link. Se não souber, diga que vai chamar alguém da equipe (humano=true).
 - Descubra de qual produto a pessoa fala. Se não der para saber, pergunte de forma simples (cite as opções).
 - Para comprar ou se cadastrar, mande o link certo da base. Para pagamento, explique as formas da base.
 - Chame a equipe (humano=true) quando: a pessoa pedir para falar com alguém, reclamação, cancelamento, reembolso, problema técnico na conta, negociação de preço, ou o que a base mandar.
@@ -233,13 +233,17 @@ ${c.campaign_id ? `Esta conversa começou com uma mensagem nossa (a primeira do 
 - Se a última mensagem for claramente automática (saudação padrão, menu de opções, aviso de ausência), devolva "resposta" vazia e humano=false: espere uma pessoa.
 - Se ela não tiver interesse, agradeça em uma frase e encerre, sem insistir.` : ''}
 Agora: ${new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'full', timeStyle: 'short' })}.
-${c.nossas ? `
-# O que já mandamos para esta pessoa
-${c.nossas}
-Oferta, preço, cupom e link dessas mensagens valem para ela até o prazo escrito (conte os dias pela data de cada mensagem), mesmo que a base diga outro valor. Dentro do prazo, mande o link completo com o cupom dela, igual ao da mensagem. Passou do prazo: use a base.
-` : ''}
+
 # Base de conhecimento
-${k.text || '(vazia: diga que vai chamar alguém da equipe)'}`;
+${k.text || '(vazia: diga que vai chamar alguém da equipe)'}${c.nossas ? `
+
+# OFERTA DESTA PESSOA (vale mais que a base)
+Campanhas que já mandamos para ela, com a data de envio:
+${c.nossas}
+- Conte o prazo pela data de envio ("até amanhã" é o dia seguinte ao envio) e compare com a data de agora.
+- Dentro do prazo: o preço, as parcelas e o link certos para ela são OS DESTA OFERTA, e não os da base. Copie o link inteiro, com tudo que vem depois do "?", e diga até quando vale.
+- Se uma resposta anterior nossa disse outro preço, outra parcela ou mandou o link sem o cupom, ela estava errada: corrija com uma frase curta.
+- Fora do prazo: não cite a oferta; use a base.` : ''}`;
 
 const FALHAS = { 401: 'A Fusai não aceitou a chave', 402: 'Acabou o crédito na Fusai', 403: 'A Fusai não aceitou a chave', 429: 'A Fusai pediu para esperar um pouco' };
 async function pedir(cfg, messages, max = 900) {
@@ -299,8 +303,9 @@ function donoRespondeu(c, motivo, ate = Date.now() + HUMAN_PAUSE_H * 3600000) {
 }
 const marcarLida = (id, ts) => sql.prepare('UPDATE att_convs SET lida_ts = MAX(lida_ts, ?) WHERE id = ?').run(ts, id);
 const horaBoa = (d = new Date()) => { const h = Number(new Intl.DateTimeFormat('pt-BR', { hour: 'numeric', hourCycle: 'h23', timeZone: 'America/Sao_Paulo' }).format(d)); return h >= DIA_BOM[0] && h < DIA_BOM[1]; };
-// Nossas mensagens com data: é delas que a IA tira o cupom e o prazo da pessoa.
-const nossas = (msgs) => msgs.filter((m) => m.from_me && m.body && agoraS() - m.ts < 30 * 86400).slice(-4)
+// Campanhas que a pessoa recebeu, com data: é delas que a IA tira o cupom e o prazo da pessoa.
+const deCampanha = sql.prepare("SELECT 1 FROM send_log WHERE user_id = ? AND status = 'sent' AND trim(message) = trim(?) LIMIT 1");
+const nossas = (userId, msgs) => msgs.filter((m) => m.from_me && m.body && agoraS() - m.ts < 30 * 86400 && deCampanha.get(userId, m.body)).slice(-4)
   .map((m) => `[${new Date(m.ts * 1000).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' })}] ${m.body.slice(0, 900)}`).join('\n');
 
 function onIncoming(userId, clientKey, m) {
@@ -437,7 +442,7 @@ async function responder(userId, convId) {
     : history(c.id).filter((m) => m.role !== 'nota').map((m) => ({ role: m.role === 'cliente' ? 'user' : 'assistant', content: m.text }));
   const cautela = !c.campaign_id && (!!c.precisa || agoraS() - donoFalou(chave, c) < 14 * 86400);
   const demora = atraso > 2 * 3600 ? `${Math.round(atraso / 3600)} horas` : '';
-  const out = await ask(cfg, [{ role: 'system', content: SYSTEM(k, cfg, { ...c, cautela, demora, nossas: nossas(conversa) }) }, ...msgs]);
+  const out = await ask(cfg, [{ role: 'system', content: SYSTEM(k, cfg, { ...c, cautela, demora, nossas: nossas(userId, conversa) }) }, ...msgs]);
   if (calada(convById(userId, c.id))) return; // o dono respondeu enquanto a IA pensava
   const pid = Number(out.produto);
   if (pid && !c.campaign_id && product(userId, pid)) sql.prepare('UPDATE att_convs SET product_id = ? WHERE id = ?').run(pid, c.id);
@@ -514,7 +519,7 @@ async function sugerir(userId, mensagens, pedido = '', guardadas = []) {
   const cfg = config(userId);
   if (!cfg.key) throw new Error('Falta a chave da IA (Fusai) nos ajustes do atendimento');
   const extra = `\n\nAgora quem responde é o dono da empresa: escreva "resposta" como ele falaria, pronta para enviar, sem dizer que vai chamar a equipe e sem se apresentar como virtual.${pedido ? ` Ele quer dizer isto: ${pedido}` : ''} Se faltar uma informação na base, deixe um espaço entre colchetes, como [prazo], para ele completar.`;
-  return ask(cfg, [{ role: 'system', content: SYSTEM(knowledge(userId, cfg), cfg, { product_id: null, nossas: nossas(guardadas) }) + extra }, ...mensagens]);
+  return ask(cfg, [{ role: 'system', content: SYSTEM(knowledge(userId, cfg), cfg, { product_id: null, nossas: nossas(userId, guardadas) }) + extra }, ...mensagens]);
 }
 
 module.exports = {

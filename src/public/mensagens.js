@@ -142,7 +142,7 @@
     document.documentElement.classList.add('msg-aberta');
     campo.addEventListener('input', crescer);
     desenhar();
-    let ultima = '', item = null, vivo = true, quieto = false;
+    let ultima = '', item = null, vivo = true, quieto = false, ultimaDela = 0;
 
     async function ler(primeira) {
       try {
@@ -157,8 +157,11 @@
         daIa.replaceChildren(...[
           t?.resumo && h('div', { class: 'msg-leitura' }, h('p', {}, TIPOS[t.tipo] && h('i', { class: `msg-tipo ${t.nivel}` }, TIPOS[t.tipo]), t.resumo), t.fazer && h('small', {}, t.fazer)),
           !d.podeEnviar && h('p', {}, d.porque),
-          item?.atendimento && h('p', {}, item.ia ? 'A IA está respondendo esta pessoa. ' : 'Com você: a IA está quieta aqui. ', h('button', { type: 'button', class: 'ghost small', onclick: async (e) => { e.target.disabled = true; try { await api(`atendimento/conversas/${item.atendimento}/situacao`, { para: item.ia ? 'equipe' : 'ia' }); await ler(); } catch (x) { nota.textContent = x.message; e.target.disabled = false; } } }, item.ia ? 'Assumir' : 'Devolver para a IA')),
+          item?.atendimento && h('p', {}, item.ia ? 'A IA está respondendo esta pessoa. ' : item.chamou ? 'A IA chamou você aqui. ' : 'Com você: a IA está quieta aqui. ', h('button', { type: 'button', class: 'ghost small', onclick: async (e) => { e.target.disabled = true; try { await api(`atendimento/conversas/${item.atendimento}/situacao`, { para: item.ia ? 'equipe' : 'ia' }); await ler(); } catch (x) { nota.textContent = x.message; e.target.disabled = false; } } }, item.ia ? 'Assumir' : 'Devolver para a IA')),
+          ...(d.depois || []).map((x) => h('p', { class: x.erro ? 'critical' : '' }, x.erro ? `Não saiu (${x.erro}): ` : `Vai às ${new Date(x.quando * 1000).toLocaleString('pt-BR', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', timeZone: 'America/Sao_Paulo' })}: `, `“${x.texto.slice(0, 90)}${x.texto.length > 90 ? '…' : ''}” `,
+            h('button', { type: 'button', class: 'ghost small', onclick: async (e) => { e.target.disabled = true; try { await api('caixa/depois', { cancelar: x.id }); if (!campo.value.trim()) { campo.value = x.texto; crescer(); } await ler(); } catch (y) { nota.textContent = y.message; e.target.disabled = false; } } }, 'Cancelar'))),
         ].filter(Boolean));
+        ultimaDela = d.mensagens.findLast((m) => !m.meu)?.ts || 0;
         const marca = JSON.stringify(d.mensagens.map((m) => m.id));
         if (marca !== ultima) {
           const noFim = primeira || msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 90;
@@ -178,8 +181,22 @@
         nota.textContent = r.texto.includes('[') ? 'Complete o que está entre colchetes, confira e envie.' : 'Confira e envie, ou mude o que quiser.';
       } catch (e) { nota.textContent = e.message; } finally { ideia.disabled = false; }
     }
-    async function enviar(e) {
-      e.preventDefault();
+    // De noite, para quem não está conversando agora, pergunta antes: a mensagem acordaria a pessoa.
+    function acordaria() {
+      if (!/^wa~[^~]+~\d+@s\.whatsapp\.net$/.test(id) || Date.now() / 1000 - ultimaDela < 1800) return false;
+      const hr = Number(new Intl.DateTimeFormat('pt-BR', { hour: 'numeric', hourCycle: 'h23', timeZone: 'America/Sao_Paulo' }).format(new Date()));
+      return hr < 8 || hr >= 21;
+    }
+    function perguntarHora(temArquivo) {
+      const depois = h('button', { type: 'button', onclick: async () => {
+        depois.disabled = true;
+        try { await api('caixa/depois', { id, texto: campo.value.trim() }); campo.value = ''; crescer(); nota.textContent = 'Guardada. Sai às 8h.'; await ler(); carregar(); } catch (x) { nota.textContent = x.message; }
+      } }, 'Enviar às 8h');
+      nota.replaceChildren(h('p', {}, `São ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })}. Esta pessoa pode estar dormindo.`),
+        h('div', { class: 'msg-botoes' }, !temArquivo && depois, h('button', { type: 'button', class: 'ghost', onclick: () => enviar(null, true) }, 'Enviar agora')));
+    }
+    async function enviar(e, agora) {
+      e?.preventDefault();
       if (quieto) return;
       manda.disabled = true;
       const falou = await calar.terminar(); // a fala ainda gravando entra na mensagem
@@ -187,6 +204,7 @@
       if (!falou || !vivo) return;
       const texto = campo.value.trim(), f = arq.files[0];
       if ((!texto && !f) || quieto) return;
+      if (agora !== true && acordaria()) return perguntarHora(!!f);
       quieto = true; manda.disabled = true; nota.textContent = 'Enviando…';
       try {
         const [canal, conta, ...resto] = id.split('~');
@@ -233,14 +251,14 @@
     // Testa a IA de verdade: a resposta pode demorar alguns segundos.
     const saude = h('p', { class: 'msg-saude' }, c.hasKey ? 'Testando a IA…' : h('span', { class: 'critical' }, 'Falta a chave da Fusai. '), !c.hasKey && h('a', { href: '/chaves#FUSAI_API_KEY' }, 'Colocar a chave'));
     if (c.hasKey) api('atendimento/saude').then((r) => saude.replaceChildren(h('span', { class: r.ok ? 'ok' : 'critical' }, r.ok ? 'A IA está funcionando.' : `${r.erro}.`), c.chavePropria ? ' Usa uma chave própria das campanhas. ' : ' Usa a chave da Fusai do painel. ',
-      c.chavePropria ? h('button', { type: 'button', class: 'ghost small', onclick: (e) => salvar(e.target, 'atendimento/config', { key: '' }, 'Agora a IA usa a chave do painel.') }, 'Usar a do painel') : !r.ok && h('a', { href: '/chaves#FUSAI_API_KEY' }, 'Ver a chave'))).catch((e) => saude.replaceChildren(h('span', { class: 'critical' }, e.message)));
+      c.chavePropria ? h('button', { type: 'button', class: 'ghost small', onclick: (e) => salvar(e.target, 'atendimento/config', { key: '' }, 'Agora a IA usa a chave do painel.') }, 'Usar a do painel') : (r.ok ? '' : h('a', { href: '/chaves#FUSAI_API_KEY' }, 'Ver a chave')))).catch((e) => saude.replaceChildren(h('span', { class: 'critical' }, e.message)));
     const regras = h('textarea', { rows: 4, 'aria-label': 'O que é prioridade para você' }, t.regras);
     const caixas = d.numeros.filter((n) => !n.protegido).map((n) => ({ n, marca: h('input', { type: 'checkbox', checked: n.escolhido }) }));
     const escolhidos = () => caixas.filter((x) => x.marca.checked).map((x) => x.n);
     const ligar = h('button', { type: 'button', onclick: (e) => {
       const l = escolhidos();
       if (!l.length) { estado.textContent = 'Escolha pelo menos um WhatsApp.'; return estado.scrollIntoView({ block: 'center' }); }
-      if (!confirm(`A IA vai responder sozinha quem escrever no ${l.map((n) => n.nome).join(', ')}.${l.some((n) => n.atendimento) ? ` O ${l.find((n) => n.atendimento).nome} deixa de mandar campanhas enquanto isso.` : ''} Confirma?`)) return;
+      if (!confirm(`A IA vai responder sozinha quem escrever no ${l.map((n) => n.nome).join(', ')}. Confirma?`)) return;
       salvar(e.target, 'atendimento/config', { on: true, slots: l.map((n) => n.slot) }, 'Pronto: a IA responde nesses números.');
     } }, c.on ? 'Salvar números' : 'Ligar respostas');
     raiz.replaceChildren(
@@ -253,8 +271,8 @@
         h('div', { class: 'msg-botoes' }, h('button', { type: 'button', onclick: (e) => salvar(e.target, 'caixa/triagem', { ligada: true, regras: regras.value }, 'Salvo. A IA está lendo as conversas de novo.') }, t.ligada ? 'Salvar' : 'Ligar'),
           t.ligada && h('button', { type: 'button', class: 'ghost', onclick: (e) => salvar(e.target, 'caixa/triagem', { ligada: false }, 'Separação por prioridade desligada.') }, 'Desligar')))),
       h('section', {}, h('div', { class: 'sec-head' }, h('h2', {}, 'Responder sozinha'), h('span', {}, c.on ? 'Ligado' : 'Desligado')), h('div', { class: 'card' },
-        h('p', { class: 'muted' }, 'A IA responde dúvidas com o que sabe dos produtos. Parcerias, propostas, reclamações e assuntos pessoais ela deixa para você. Se você já estiver conversando com a pessoa, ela não entra.'),
-        caixas.map(({ n, marca }) => h('label', { class: 'msg-numero' }, marca, h('span', {}, h('b', {}, n.nome), h('small', {}, [n.telefone && fone(n.telefone), n.ligado ? 'conectado' : 'desconectado', n.atendimento && 'enquanto a IA responde nele, não manda campanhas'].filter(Boolean).join(', ')), n.bloqueio && h('small', { class: 'warning' }, `${n.bloqueio}.`)))),
+        h('p', { class: 'muted' }, 'A IA responde na hora as dúvidas dos seus produtos, sem esperar você. Parcerias, propostas, reclamações e assuntos pessoais ela deixa para você e avisa. Quando você responde alguém, ela espera 1 hora antes de voltar. Resposta atrasada não sai entre 21h e 8h.'),
+        caixas.map(({ n, marca }) => h('label', { class: 'msg-numero' }, marca, h('span', {}, h('b', {}, n.nome), h('small', {}, [n.telefone && fone(n.telefone), n.ligado ? 'conectado' : 'desconectado'].filter(Boolean).join(', ')), n.bloqueio && h('small', { class: 'warning' }, `${n.bloqueio}.`)))),
         h('div', { class: 'msg-botoes' }, ligar, c.on && h('button', { type: 'button', class: 'ghost', onclick: (e) => salvar(e.target, 'atendimento/config', { on: false }, 'Pronto: a IA não responde mais ninguém sozinha.') }, 'Desligar respostas')))),
       h('section', {}, h('div', { class: 'sec-head' }, h('h2', {}, 'Ensaio')), h('div', { class: 'card' }, h('p', { class: 'muted' }, 'Veja o que a IA responderia. Nada é enviado a ninguém.'), h('label', {}, 'Produto', produto),
         h('div', { class: 'chips' }, h('button', { type: 'button', onclick: async (e) => { e.target.disabled = true; for (const p of PERGUNTAS) await testar(p); e.target.disabled = false; } }, 'Testar as 8 perguntas mais comuns')),

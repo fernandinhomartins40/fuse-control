@@ -85,11 +85,11 @@ test('responde nos números escolhidos, pelo mesmo número; parceria passa para 
   assert.throws(() => atend.saveConfig(1, { slots: ['4'] }), /protegido/);
   assert.throws(() => atend.saveConfig(1, { slots: [] }), /pelo menos um/);
   atend.saveConfig(1, { on: true, slots: ['1', '2'] });
-  assert.equal(atend.attendanceSlot(1), null, 'o 3 não foi escolhido: volta para as campanhas');
+  assert.ok(require('../src/numeros').active(1).some((n) => n.slot === '2'), 'quem atende continua nas campanhas');
   const chega = (slot, tel, body) => { msg(slot, tel, false, Math.floor(Date.now() / 1000), body); wa.onIncoming(slot === '1' ? '1' : `1-${slot}`, { type: 'chat', body, phone: tel, name: 'X', id: `i${++n}` }); };
   const NOVO = '5511922220001', MEU = '5511922220002', FORA = '5511922220003';
   responde = (c) => (/parceria/.test(c.messages.at(-1).content) ? { resposta: 'O responsável vai te responder.', humano: true, motivo: 'Parceria' } : { resposta: 'Custa R$ 59.', humano: false });
-  msg('2', MEU, true, agora - 3600, 'Oi, tudo certo para amanhã?');
+  msg('2', MEU, true, agora - 600, 'Oi, tudo certo para amanhã?');
   t.mock.timers.enable({ apis: ['setTimeout'] });
   chega('2', NOVO, 'Quanto custa?'); chega('2', MEU, 'Tudo certo'); chega('3', FORA, 'Oi');
   t.mock.timers.tick(8000); t.mock.timers.reset();

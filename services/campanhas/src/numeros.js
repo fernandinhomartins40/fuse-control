@@ -36,8 +36,8 @@ function blockedReason(c, { person = false, status = false } = {}) {
   return null;
 }
 
-// Ligados e mantidos abertos, inclusive o protegido. O número do atendimento (se ligado) fica de fora.
-const active = (userId) => ['1', ...EXTRAS, 'v'].filter((s) => isOn(userId, s) && (s !== 'v' || checkerSends(userId)) && s !== require('./atendimento').attendanceSlot(userId))
+// Ligados e mantidos abertos, inclusive o protegido.
+const active = (userId) => ['1', ...EXTRAS, 'v'].filter((s) => isOn(userId, s) && (s !== 'v' || checkerSends(userId)))
   .map((slot) => ({ slot, label: LABEL[slot], client: client(userId, slot) }));
 // Os que podem enviar campanhas (conectados ou não). Nos grupos, o protegido fica sempre de fora (senderFor).
 const senders = (userId) => active(userId).filter((n) => !(n.client.me && isProtected(userId, n.client)) || protectedSends(userId));

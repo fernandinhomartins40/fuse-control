@@ -717,12 +717,8 @@ app.post('/api/conversas/:slot/enviar', mediaUpload.array('files', 1), wrap(asyn
   if (!text.trim() && !files.length) throw new Error('Escreva a mensagem ou escolha um arquivo');
   const c = wa.get(key);
   const isGroup = chat.endsWith('@g.us');
-  // Mandado pelo painel no número de atendimento conta como resposta da equipe.
-  if (!isGroup) {
-    const conv = atend.listConvs(uid, { limit: 5000 }).find((x) => x.phone === chat.split('@')[0] && (x.slot || atend.config(uid).slot) === req.params.slot && (x.campaign_id || atend.atende(uid, req.params.slot)));
-    if (conv && text.trim() && !files.length) return res.json(await atend.humanReply(uid, conv.id, text));
-  }
-  const r = await c.sendMessage({ chatId: isGroup ? chat : undefined, phone: isGroup ? undefined : chat.split('@')[0], template: text, files, extras: { preview: true } });
+  if (!isGroup) return res.json(await caixa.enviarPessoa(uid, req.params.slot, chat.split('@')[0], text, files));
+  const r = await c.sendMessage({ chatId: chat, template: text, files, extras: { preview: true } });
   res.json({ ok: true, ids: r.ids });
 }));
 app.get('/api/conversas/arquivo/:id', (req, res) => {
@@ -747,6 +743,7 @@ app.post('/api/caixa/triagem', wrap(async (req, res) => {
   res.json(triagem.resumo(req.user.id));
 }));
 app.post('/api/caixa/sugerir', wrap(async (req, res) => res.json(await caixa.sugerir(req.user.id, String(req.body?.id || ''), req.body?.pedido))));
+app.post('/api/caixa/depois', wrap(async (req, res) => res.json(req.body?.cancelar ? caixa.cancelarDepois(req.user.id, req.body.cancelar) : caixa.guardarDepois(req.user.id, String(req.body?.id || ''), req.body?.texto))));
 app.post('/api/caixa/responder', wrap(async (req, res) => res.json(await caixa.responderDireto(req.user.id, String(req.body?.id || ''), req.body?.texto))));
 app.post('/api/caixa/resolver', wrap(async (req, res) => res.json(caixa.resolver(req.user.id, String(req.body?.id || ''), req.body?.desfazer !== true))));
 

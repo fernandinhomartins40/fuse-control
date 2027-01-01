@@ -142,7 +142,7 @@ function baixar(keys, msgId, clienteDe) {
     baixando.set(m.id, (async () => {
       const c = clienteDe(m.client);
       if (c.state !== 'ready') throw new Error('Este WhatsApp está desconectado');
-      const r = await c.request('media', { id: m.wid, from_me: !!m.from_me, ref: JSON.parse(m.ref) }, 180000);
+      const r = await c.request('media', { id: m.wid, from_me: !!m.from_me, ref: JSON.parse(m.ref) }, 240000);
       sql.prepare('UPDATE wa_msgs SET file = ?, mime = ? WHERE id = ?').run(r.file, r.mime, m.id);
       return true;
     })().finally(() => baixando.delete(m.id)));

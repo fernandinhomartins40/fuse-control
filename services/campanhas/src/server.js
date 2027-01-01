@@ -733,8 +733,9 @@ function soMidia(res, mime, nome = 'arquivo') {
 app.get('/api/conversas/arquivo/:id', wrap(async (req, res) => {
   const uid = req.user.id, chaves = numerosMod.SLOTS.map((s) => String(numerosMod.key(uid, s)));
   let f = conversas.fileOf(chaves, req.params.id);
-  if (!f && await conversas.baixar(chaves, req.params.id, wa.get).catch((err) => { console.log('[midia]', String(err.message).slice(0, 120)); return false; })) f = conversas.fileOf(chaves, req.params.id);
-  if (!f) return res.status(404).end();
+  let motivo = 'arquivo não guardado';
+  if (!f && await conversas.baixar(chaves, req.params.id, wa.get).catch((err) => { motivo = String(err.message).slice(0, 400); console.log('[midia]', motivo.slice(0, 120)); return false; })) f = conversas.fileOf(chaves, req.params.id);
+  if (!f) return res.status(404).json({ error: motivo });
   soMidia(res, f.mime, f.name);
   res.sendFile(path.resolve(f.path));
 }));

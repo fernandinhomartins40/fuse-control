@@ -226,6 +226,24 @@ fn media_ref(m: &wa::Message, jid: &str, who: Option<&str>) -> Option<Value> {
     Some(json!({"path": d.direct_path()?, "key": hex(d.media_key()?), "sha": hex(d.file_sha256()?), "enc": hex(d.file_enc_sha256()?), "len": d.file_length().unwrap_or(0), "mime": mime, "kind": kind, "jid": jid, "who": who}))
 }
 
+// Tenta os servidores que o WhatsApp indicou e, se não atenderem, os endereços padrão. Sem arquivo, devolve o motivo (a biblioteca já tira links e chaves do texto).
+async fn from_servers(client: &Client, d: &whatsapp_rust::download::DownloadParams, limits: impl Fn() -> whatsapp_rust::download::DownloadLimits) -> (Option<Vec<u8>>, String) {
+    use whatsapp_rust::download::{ClientDownloadError, MediaDownloader};
+    const WAIT: Duration = Duration::from_secs(40);
+    let first = match tokio::time::timeout(WAIT, client.download(d, limits())).await {
+        Ok(Ok(b)) => return (Some(b), String::new()),
+        Ok(Err(e @ ClientDownloadError::ReferenceRejected(_))) => return (None, format!("servidor: {e}")),
+        Ok(Err(e)) => e.to_string(),
+        Err(_) => "demorou demais".into(),
+    };
+    let plain = MediaDownloader::with_default_hosts(std::sync::Arc::new(whatsapp_rust::http::UreqHttpClient::new()), std::sync::Arc::new(whatsapp_rust::TokioRuntime));
+    match tokio::time::timeout(WAIT, plain.download(d, limits())).await {
+        Ok(Ok(b)) => (Some(b), String::new()),
+        Ok(Err(e)) => (None, format!("servidor: {first}; padrão: {e}")),
+        Err(_) => (None, format!("servidor: {first}; padrão: demorou demais")),
+    }
+}
+
 // Baixa pela referência guardada. Se o WhatsApp já apagou o arquivo do servidor, pede ao celular para mandar de novo.
 async fn fetch_media(client: &Client, id: &str, from_me: bool, r: &Value) -> Res<Value> {
     use whatsapp_rust::download::{DownloadLimits, DownloadParams};
@@ -244,20 +262,24 @@ async fn fetch_media(client: &Client, id: &str, from_me: bool, r: &Value) -> Res
     }
     let limits = || DownloadLimits::new(MAX + 1024 * 1024, MAX);
     let first = DownloadParams::encrypted(get("path"), &key, &sha, &enc, len, kind()).map_err(text_err)?;
-    let bytes = match client.download(&first, limits()).await {
-        Ok(b) => b,
-        Err(_) => {
+    let (bytes, why) = from_servers(client, &first, limits).await;
+    let bytes = match bytes {
+        Some(b) => b,
+        None => {
             use whatsapp_rust::features::{MediaReuploadRequest, MediaRetryResult};
             let chat = parse(get("jid")).ok_or("conversa inválida")?;
             let who = parse(get("who"));
             let target = MessageRef::new(&chat, MessageId::new(id).map_err(text_err)?, who.as_ref(), from_me).map_err(text_err)?;
             let media_key: &[u8; 32] = key.as_slice().try_into().map_err(|_| "chave inválida")?;
-            match client.media_reupload().request(&MediaReuploadRequest { target, media_key }).await.map_err(|_| "o celular não respondeu")? {
+            match client.media_reupload().request(&MediaReuploadRequest { target, media_key }).await.map_err(|e| format!("o celular não respondeu ({e}); {why}"))? {
                 MediaRetryResult::Success { direct_path, .. } => {
                     let again = DownloadParams::reupload(direct_path, &key, &sha, len, kind()).map_err(text_err)?;
-                    client.download(&again, limits()).await.map_err(text_err)?
+                    match from_servers(client, &again, limits).await {
+                        (Some(b), _) => b,
+                        (None, e) => return Err(format!("o celular reenviou, mas não baixou ({e})")),
+                    }
                 }
-                _ => return Err("não está mais no celular".into()),
+                _ => return Err(format!("não está mais no celular ({why})")),
             }
         }
     };

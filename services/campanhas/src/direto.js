@@ -59,6 +59,13 @@ function partes(m) {
   return out.length ? out : [{ tipo: 'indisponivel', texto: '', url: null }];
 }
 
+// O código da mensagem traz o da conversa: dá para abrir a conversa certa no Instagram (ideia do FewChat, licença MIT).
+function linkDaConversa(mid) {
+  const s = String(mid || '').replace(/-/g, '+').replace(/_/g, '/');
+  for (let k = 0; k < 4; k++) { const m = Buffer.from(s.slice(k), 'base64').toString('latin1').match(/\d{10,}:(\d{25,}):\d{10,}/); if (m) return `https://www.instagram.com/direct/t/${m[1]}/`; }
+  return null;
+}
+
 const links = new Map(); // endereço de cada arquivo, até o painel pedir
 function guardar(chave, url) { links.delete(chave); links.set(chave, url); if (links.size > 8000) links.delete(links.keys().next().value); }
 // Traz o arquivo da Meta para a tela. Só endereços da própria Meta, conferidos a cada redirecionamento.
@@ -71,4 +78,4 @@ async function trazer(url, faixa) {
   }
   throw new Error('Arquivo indisponível');
 }
-module.exports = { detalhar, pedir, partes, links, guardar, trazer };
+module.exports = { linkDaConversa, detalhar, pedir, partes, links, guardar, trazer };

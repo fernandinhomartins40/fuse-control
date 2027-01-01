@@ -335,7 +335,8 @@ async function sendOne(userId, c, item, person, baseUrl) {
   }
   const acc = sql.prepare('SELECT * FROM social_accounts WHERE user_id = ? AND ext_id = ?').get(userId, c.account);
   if (!acc) throw Object.assign(new Error('conta desconectada'), { final: true });
-  const send = (message) => social.graph(`/${acc.page_id}/messages`, { method: 'POST', token: acc.token, params: { recipient: JSON.stringify({ id: person.address }), messaging_type: 'RESPONSE', message: JSON.stringify(message) } });
+  // Anota o que saiu daqui, para a IA do Direct não achar que foi o dono conversando.
+  const send = async (message) => { const r = await social.graph(`/${acc.page_id}/messages`, { method: 'POST', token: acc.token, params: { recipient: JSON.stringify({ id: person.address }), messaging_type: 'RESPONSE', message: JSON.stringify(message) } }); require('./auto').registrar(userId, person.address, r.message_id, message.text || ''); return r; };
   let id = null;
   const text = renderText(c.body, person.name).trim();
   if (c.media_id) {
@@ -360,7 +361,7 @@ async function tick() {
       if (waiting(c)) continue;
       const base = baseUrlOf(c.user_id);
       const key = `${c.user_id}:${c.channel}`;
-      if (!budget.has(key)) budget.set(key, c.channel === 'email' ? emailSettings(c.user_id).per_minute : 20);
+      if (!budget.has(key)) budget.set(key, c.channel === 'email' ? emailSettings(c.user_id).per_minute : 4); // Direct e Messenger: de pouco em pouco
       let left = Math.min(budget.get(key), c.per_day - sentToday(c));
       while (left > 0) {
         const item = sql.prepare("SELECT * FROM outreach_items WHERE campaign_id = ? AND status = 'pending' ORDER BY id LIMIT 1").get(c.id);
@@ -392,6 +393,7 @@ async function tick() {
           }
         }
         left--;
+        if (c.channel !== 'email' && left > 0) await new Promise((r) => setTimeout(r, process.env.NODE_ENV === 'test' ? 0 : 3000 + Math.random() * 5000));
         budget.set(key, budget.get(key) - 1);
       }
     }

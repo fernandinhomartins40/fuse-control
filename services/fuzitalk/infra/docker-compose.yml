@@ -28,3 +28,10 @@ services:
 
 volumes:
   dados:
+
+# Faixa fixa: as automáticas do Docker acabaram nesta VPS, que tem muitos projetos.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.210.20.0/28

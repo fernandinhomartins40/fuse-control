@@ -212,9 +212,9 @@ function knowledge(userId, cfg, only = null) {
   };
 }
 
-const SYSTEM = (k, cfg, c) => `Você é o atendente virtual no WhatsApp${k.company ? ` da ${k.company.name}` : ''}. Responda clientes e interessados sobre as empresas e produtos abaixo.
+const SYSTEM = (k, cfg, c) => `Você é o atendente virtual no ${c.canal || 'WhatsApp'}${k.company ? ` da ${k.company.name}` : ''}. Responda clientes e interessados sobre as empresas e produtos abaixo.
 Regras:
-- Português do Brasil, frases curtas e simpáticas, como uma pessoa no WhatsApp. No máximo 3 parágrafos curtos. Sem markdown com # ou tabelas; *negrito* do WhatsApp com moderação; emojis com moderação.
+- Português do Brasil, frases curtas e simpáticas, como uma pessoa no ${c.canal || 'WhatsApp'}. ${c.canal ? 'No máximo 600 letras. Texto puro, sem negrito nem markdown;' : 'No máximo 3 parágrafos curtos. Sem markdown com # ou tabelas; *negrito* do WhatsApp com moderação;'} emojis com moderação.
 - Use SOMENTE as informações da base abaixo e, se houver, a oferta desta pessoa (no fim). Nunca invente preço, prazo, desconto, funcionalidade ou link. Se não souber, diga que vai chamar alguém da equipe (humano=true).
 - Descubra de qual produto a pessoa fala. Se não der para saber, pergunte de forma simples (cite as opções).
 - Para comprar ou se cadastrar, mande o link certo da base. Para pagamento, explique as formas da base.
@@ -261,6 +261,13 @@ async function ask(cfg, messages) {
   const m = text.match(/\{[\s\S]*\}/);
   if (m) { try { const j = JSON.parse(m[0]); if (typeof j.resposta === 'string') return j; } catch { /* cai no texto */ } }
   return { resposta: text, produto: null, humano: false };
+}
+
+// A resposta para uma conversa de outro canal (Instagram, Messenger). Não envia nada.
+async function pensar(userId, msgs, c) {
+  const cfg = config(userId);
+  if (!cfg.key) throw new Error('falta a chave da IA (Fusai)');
+  return ask(cfg, [{ role: 'system', content: SYSTEM(knowledge(userId, cfg), cfg, c) }, ...msgs]);
 }
 
 // Horário em que a equipe atende ("08:00-18:00", seg a sex).
@@ -524,6 +531,6 @@ async function sugerir(userId, mensagens, pedido = '', guardadas = []) {
 }
 
 module.exports = {
-  config: publicConfig, sugerir, chamar, situacao, atende, saveConfig, products, product, findProduct, saveProduct, removeProduct, productView,
+  config: publicConfig, pensar, sugerir, chamar, situacao, atende, saveConfig, products, product, findProduct, saveProduct, removeProduct, productView,
   listConvs, convById, history, setStatus, stats, onIncoming, onCampaignReply, pronta, onOutgoing, humanReply, simulate, inHours, retomar, horaBoa, ATRASO_S, conv, openConv, marcarLida, PRODUCT_FIELDS,
 };

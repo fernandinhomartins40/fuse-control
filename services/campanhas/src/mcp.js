@@ -121,6 +121,7 @@ const TOOLS = [
   { name: 'etiquetas_whatsapp', description: 'Etiquetas do WhatsApp Business do número: listar, criar, marcar ou desmarcar uma conversa (grupo ou pessoa).', inputSchema: obj({ acao: { type: 'string', enum: ['listar', 'criar', 'marcar', 'desmarcar'] }, nome: str('Nome da etiqueta (criar)'), etiqueta: str('Nome ou id (marcar/desmarcar)'), grupo: str(), para: str() }, ['acao']) },
   // atendimento automático pelo WhatsApp
   { name: 'atendimento_ajustes', description: 'Vê ou muda o atendimento por IA: ligado, em quais WhatsApps ela responde sozinha (whatsapps; o protegido nunca; eles continuam nas campanhas), telefone para avisar quando precisar de humano, horário da equipe ("08:00-18:00", seg a sex), empresa que atende (marca), chave da IA (Fusai) e modelo. Sem campos = só mostra.', inputSchema: obj({ ligado: bool(), whatsapps: arr({ type: 'string', enum: SLOTS }), whatsapp: { type: 'string', enum: ['2', '3'] }, avisar: str('Telefone do dono'), horario: str('"08:00-18:00"'), empresa: str('Marca (nome ou id)'), saudacao: str(), chave_ia: str('Chave fai_live_ da Fusai'), modelo: str('Padrão fuse/auto') }) },
+  { name: 'direct_automatico', description: 'Instagram Direct e Messenger no automático. Sem campos = mostra as contas, em quais a IA responde e as respostas prontas. contas_ia: lista completa de ids de conta em que a IA responde quem escreve (até 24 h, regra da Meta). regra: cria ou muda uma resposta pronta; tipo comentario (comentou a palavra, recebe no Direct), story (respondeu um story) ou palavra (mandou a palavra no Direct). Nasce desligada: só use ativa=true se o usuário aprovou o texto.', inputSchema: obj({ contas_ia: arr(str()), regra: obj({ id: int(), conta: str('id da conta'), tipo: { type: 'string', enum: ['comentario', 'story', 'palavra'] }, nome: str(), palavras: str('Separadas por vírgula; vazio = qualquer comentário ou resposta'), post: str('id de uma publicação; vazio = todas'), texto: str('Mensagem que vai no Direct, com {nome}'), publica: str('Resposta embaixo do comentário (opcional)'), produto: int(), ativa: bool(), apagar: bool() }) }) },
   { name: 'listar_produtos', description: 'Base de conhecimento do atendimento: produtos de cada empresa (marca) com preço, pagamento, links e dúvidas.', inputSchema: obj({ marca: str(), todos: bool('Inclui desativados') }) },
   { name: 'salvar_produto', description: 'Cria ou altera um produto da base do atendimento (passe id para alterar; campos ausentes ficam como estão). A IA só responde o que estiver aqui.', inputSchema: obj({ id: int(), marca: str('Empresa (nome ou id da marca)'), nome: str(), resumo: str('O que é e para quem'), planos: str('Planos e preços, um por linha'), pagamento: str('Formas de pagamento'), links: str('Um por linha: "Rótulo: https://..."'), duvidas: str('P: pergunta / R: resposta, uma por linha'), nunca_dizer: str(), quando_chamar_humano: str(), palavras_chave: str(), ativo: bool() }) },
   { name: 'apagar_produto', description: 'Apaga um produto da base do atendimento.', inputSchema: obj({ id: int() }, ['id']) },
@@ -566,6 +567,11 @@ async function callTool(user, name, a = {}) {
       const p = atend.saveProduct(uid, a, (ref) => findBrand(uid, ref).id);
       store.event(uid, 'info', `Atendimento: produto "${p.name}" salvo pela IA.`);
       return atend.productView(p);
+    }
+    case 'direct_automatico': {
+      const auto = require('./auto');
+      if (a.contas_ia) auto.escolherContas(uid, a.contas_ia);
+      return a.regra ? auto.salvarRegra(uid, a.regra) : auto.ver(uid);
     }
     case 'apagar_produto': return { apagado: atend.removeProduct(uid, Number(a.id)) };
     case 'testar_atendimento': return atend.simulate(uid, a.mensagem, { productId: a.produto, campanha: a.campanha, nome: a.nome, vars: a.variaveis, historico: (a.historico || []).map((h) => ({ role: h.quem === 'ia' ? 'assistant' : 'user', content: h.texto })) });

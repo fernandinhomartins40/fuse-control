@@ -10,6 +10,7 @@ const atend = require('./atendimento');
 const avisos = require('./avisos');
 const triagem = require('./triagem');
 const direto = require('./direto');
+const auto = require('./auto');
 
 const sql = db.raw;
 sql.exec(`
@@ -58,10 +59,14 @@ function lista(uid) {
         espera: conv ? !!chamou || (pendente && (conv.human || (t - c.ts > 600 && conv.lida_ts < c.ts))) : pendente, ia: !!conv && !conv.human && !chamou, chamou: !!chamou, motivo: conv?.human || chamou ? conv.reason || null : null, atendimento: conv?.id || null, produto: conv?.product || null });
     }
   }
+  const autos = auto.situacao(uid);
   for (const d of sql.prepare('SELECT d.*, a.name AS conta, a.username FROM dm_threads d JOIN social_accounts a ON a.user_id = d.user_id AND a.ext_id = d.account WHERE d.user_id = ?').all(uid)) {
     const id = `${REDE[d.network]}~${d.account}~${d.thread}`;
+    const ia = auto.iaLigada(uid, d.account), cv = autos.get(d.thread), chamou = ia && cv?.precisa && t - cv.precisa < VALE && (ja.get(id) || 0) < cv.precisa;
+    const pendente = !d.last_me && t - d.ts < VALE && (ja.get(id) || 0) < d.ts;
     out.push({ id, canal: REDE[d.network], conta: d.username ? `@${d.username}` : d.conta, nome: d.name, telefone: null, texto: d.last_text, tipo: d.last_type, meu: !!d.last_me, ts: d.ts, novas: 0, grupo: false,
-      espera: !d.last_me && t - d.ts < VALE && (ja.get(id) || 0) < d.ts, ia: false, motivo: null });
+      // Com a IA ligada, só espera o dono quem ela passou para ele ou ficou 10 minutos sem resposta.
+      espera: ia ? !!chamou || (pendente && t - d.ts > 600 && (cv?.visto || 0) < d.ts) : pendente, ia: ia && !chamou && !(cv?.humano_ate > t), chamou: !!chamou, motivo: chamou ? cv.motivo : null });
   }
   for (const c of out) {
     const x = c.espera && tri.get(c.id);
@@ -127,7 +132,7 @@ async function abrir(uid, id, { vendo = false, antes = null } = {}) {
   });
   const ultima = msgs.findLast((m) => !m.meu)?.ts || 0;
   const pode = agora() - ultima < DIA;
-  return { item, mensagens: msgs, podeEnviar: pode, porque: pode ? null : 'A Meta só deixa responder até 24 horas depois da última mensagem da pessoa. Responda pelo aplicativo.' };
+  return { item, mensagens: msgs, linkApp: acc.network === 'instagram' ? direto.linkDaConversa(todas.at(-1)?.id) : null, podeEnviar: pode, porque: pode ? null : 'A Meta só deixa responder até 24 horas depois da última mensagem da pessoa. Responda pelo aplicativo.' };
 }
 
 async function midiaMeta(uid, id, msg, faixa) {
@@ -355,7 +360,7 @@ async function lerConta(a) {
     const novo = { last_type: parte.tipo, user_id: a.user_id, account: a.ext_id, network: a.network, thread: c.id, person: outra.id, name: outra.name || outra.username || null, last_text: String(m.message || '').slice(0, 500), last_me: m.from?.id === outra.id ? 0 : 1, ts: Math.floor(Date.parse(m.created_time) / 1000) };
     const antes = sql.prepare('SELECT ts FROM dm_threads WHERE user_id = ? AND thread = ?').get(a.user_id, c.id);
     guardar.run(novo);
-    if (!novo.last_me && novo.ts > (antes?.ts || 0) && agora() - novo.ts < 3600) {
+    if (!novo.last_me && novo.ts > (antes?.ts || 0) && agora() - novo.ts < 3600 && !auto.iaLigada(a.user_id, a.ext_id)) { // com a IA ligada, ela responde e chama quando precisa
       const id = `${REDE[a.network]}~${a.ext_id}~${c.id}`;
       avisos.avisar({ tipo: 'cliente', titulo: `${novo.name || 'Alguém'} escreveu no ${a.network === 'instagram' ? 'Instagram' : 'Messenger'}`, texto: novo.last_text || `Mandou ${NOME_TIPO[novo.last_type] || 'um arquivo'}`, url: `/mensagens#${encodeURIComponent(id)}`, chave: `msg:${id}`, janela: 20 * 60_000 });
     }
@@ -407,4 +412,4 @@ function iniciar() {
 // Os WhatsApps da conta para a tela da IA (bloqueio: motivo para não poder responder pessoas por ele).
 const numerosTela = (uid) => numerosDe(uid).map(({ chave, ...n }) => ({ ...n, escolhido: atend.config(uid).slots.includes(n.slot), bloqueio: numeros.blockedReason(numeros.client(uid, n.slot), { person: true }) }));
 
-module.exports = { midiaMeta, pedirAntigas, numeros: numerosTela, falas, lista, esperando, abrir, responderDireto, resolver, sugerir, minuto, amanhecer, guardarDepois, cancelarDepois, enviarPessoa, citacao, agir, ficha, salvarFicha, prontas, salvarPronta, procurar, nova, sincronizar, saude, iniciar };
+module.exports = { midiaMeta, pedirAntigas, numeros: numerosTela, falas, lista, esperando, abrir, responderDireto, resolver, sugerir, minuto, amanhecer, guardarDepois, cancelarDepois, enviarPessoa, citacao, agir, ficha, salvarFicha, prontas, salvarPronta, procurar, nova, lerConta, sincronizar, saude, iniciar };

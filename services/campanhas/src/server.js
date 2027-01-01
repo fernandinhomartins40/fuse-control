@@ -774,6 +774,13 @@ app.post('/api/caixa/triagem', wrap(async (req, res) => {
   res.json(triagem.resumo(req.user.id));
 }));
 app.post('/api/caixa/sugerir', wrap(async (req, res) => res.json(await caixa.sugerir(req.user.id, String(req.body?.id || ''), req.body?.pedido))));
+// Instagram e Messenger no automático: contas em que a IA responde e respostas prontas (comentário, story, palavra).
+const auto = require('./auto');
+app.get('/api/caixa/auto', wrap(async (req, res) => res.json(auto.ver(req.user.id))));
+app.get('/api/caixa/auto/publicacoes', wrap(async (req, res) => res.json(await auto.publicacoes(req.user.id, req.query.conta))));
+app.get('/api/caixa/auto/permissoes', wrap(async (req, res) => res.json(await auto.permissoes(req.user.id, req.query.conta))));
+app.post('/api/caixa/auto/contas', wrap(async (req, res) => res.json(auto.escolherContas(req.user.id, req.body?.contas))));
+app.post('/api/caixa/auto/regra', wrap(async (req, res) => res.json(auto.salvarRegra(req.user.id, req.body || {}))));
 app.post('/api/caixa/depois', wrap(async (req, res) => res.json(req.body?.cancelar ? caixa.cancelarDepois(req.user.id, req.body.cancelar) : caixa.guardarDepois(req.user.id, String(req.body?.id || ''), req.body?.texto))));
 app.post('/api/caixa/responder', wrap(async (req, res) => res.json(await caixa.responderDireto(req.user.id, String(req.body?.id || ''), req.body?.texto))));
 app.post('/api/caixa/resolver', wrap(async (req, res) => res.json(caixa.resolver(req.user.id, String(req.body?.id || ''), req.body?.desfazer !== true))));
@@ -971,6 +978,7 @@ app.get('/api/history', (req, res) => res.json({ history: db.history(req.user.id
 if (require.main === module) {
   outreach.start();
   caixa.iniciar();
+  auto.iniciar();
   require('./chave').iniciar();
   triagem.iniciar();
   engine.start();

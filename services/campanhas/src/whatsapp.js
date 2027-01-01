@@ -197,6 +197,9 @@ class WhatsAppClient {
         return void safe(() => require('./conversas').onMessage(this.key, m));
       case 'msgs':
         return void safe(() => require('./conversas').onHistory(this.key, m));
+      case 'historico': // o celular respondeu a um pedido de mensagens antigas
+        for (const f of this.esperaHistorico?.splice(0) || []) f(m);
+        return;
       case 'recibo':
         return void safe(() => require('./conversas').onReceipt(this.key, m));
       case 'reacao':

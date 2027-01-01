@@ -19,6 +19,20 @@ async function pedir(rede, caminho, token, montar, mais = {}) {
   }
 }
 
+// Mensagem que veio vazia na lista: pergunta à Meta só por ela (uma vez; a Meta detalha as 20 mais novas).
+const detalhes = new Map();
+async function detalhar(rede, token, msgs) {
+  const vazia = (m) => !m.message && !m.is_unsupported && !m.attachments?.data?.length && !m.shares?.data?.length && !m.story;
+  await Promise.all(msgs.slice(-20).filter(vazia).slice(-10).map(async (m) => {
+    if (!detalhes.has(m.id)) {
+      const d = await pedir(rede, `/${m.id}`, token, (c) => c).catch((err) => (err.code ? { falhou: String(err.message).slice(0, 160) } : null));
+      if (!d) return; // sem internet: tenta na próxima
+      detalhes.set(m.id, d); if (detalhes.size > 3000) detalhes.delete(detalhes.keys().next().value);
+    }
+    Object.assign(m, detalhes.get(m.id));
+  }));
+}
+
 const DA_META = /(^|\.)(fbcdn\.net|cdninstagram\.com|fbsbx\.com|facebook\.com|instagram\.com)$/;
 const daMeta = (u) => { try { const x = new URL(u); return x.protocol === 'https:' && DA_META.test(x.hostname); } catch { return false; } };
 const arquivoDaMeta = (u) => daMeta(u) && !/(^|\.)(www\.)?(facebook|instagram)\.com$/.test(new URL(u).hostname);
@@ -57,4 +71,4 @@ async function trazer(url, faixa) {
   }
   throw new Error('Arquivo indisponível');
 }
-module.exports = { pedir, partes, links, guardar, trazer };
+module.exports = { detalhar, pedir, partes, links, guardar, trazer };

@@ -17,7 +17,7 @@
   const ic = (n) => document.querySelector(`[data-i="${n}"] svg`).cloneNode(true);
   const redondo = (icone, rotulo, onclick, classe = '') => h('button', { type: 'button', class: `m-red ${classe}`, 'aria-label': rotulo, title: rotulo, onclick }, ic(icone));
   const CANAL = { wa: 'WhatsApp', ig: 'Instagram', fb: 'Messenger' };
-  const TIPO = { image: 'Foto', video: 'Vídeo', audio: 'Áudio', ptt: 'Mensagem de voz', document: 'Documento', sticker: 'Figurinha', location: 'Localização', vcard: 'Contato', poll: 'Enquete', event: 'Evento', product: 'Produto', order: 'Pedido', story: 'Story', post: 'Publicação', indisponivel: 'Mensagem que só aparece no aplicativo', apagada: 'Mensagem apagada' };
+  const TIPO = { image: 'Foto', video: 'Vídeo', audio: 'Áudio', ptt: 'Mensagem de voz', document: 'Documento', sticker: 'Figurinha', location: 'Localização', vcard: 'Contato', poll: 'Enquete', event: 'Evento', product: 'Produto', order: 'Pedido', story: 'Story', post: 'Publicação', indisponivel: 'A rede não mostra esta mensagem fora do aplicativo', apagada: 'Mensagem apagada' };
   const ICONE = { image: 'image', video: 'image', audio: 'mic', ptt: 'mic', document: 'file', sticker: 'smile', location: 'map-pin', vcard: 'user-round', poll: 'vote', event: 'calendar', product: 'zap', order: 'zap', story: 'image', post: 'image', indisponivel: 'triangle-alert' };
   const marca = (canal, classe = '') => h('img', { class: `m-marca ${classe}`, src: `/static/marcas/${canal}.svg`, alt: CANAL[canal], title: CANAL[canal] });
   const TIPOS = { parceria: 'Parceria', venda: 'Quer comprar', cliente: 'Cliente', problema: 'Problema', pagamento: 'Pagamento', fornecedor: 'Fornecedor', imprensa: 'Imprensa', pessoal: 'Pessoal', propaganda: 'Propaganda', automatica: 'Automática' };
@@ -318,7 +318,7 @@
       if (m.tipo === 'apagada') return [h('span', { class: 'm-apagada' }, ic('x'), m.meu ? 'Você apagou esta mensagem' : 'Mensagem apagada')];
       const figura = ['image', 'sticker', 'story', 'post'].includes(m.tipo), foto = (e) => verMidia(url, !e.currentTarget.querySelector('img'));
       const grande = m.tamanho > 1e6 ? `${(m.tamanho / 1048576).toFixed(m.tamanho > 1e7 ? 0 : 1).replace('.', ',')} MB` : '';
-      const midia = !url ? m.tipo !== 'chat' && h('span', { class: 'm-sem' }, ic(ICONE[m.tipo] || 'file'), TIPO[m.tipo] || 'Arquivo', ['image', 'video', 'audio', 'ptt', 'document', 'sticker'].includes(m.tipo) && h('small', {}, 'não está guardado aqui'))
+      const midia = !url ? !['chat', 'story'].includes(m.tipo) && h('span', { class: 'm-sem' }, ic(ICONE[m.tipo] || 'file'), TIPO[m.tipo] || 'Arquivo', ['image', 'video', 'audio', 'ptt', 'document', 'sticker'].includes(m.tipo) && h('small', {}, 'não está guardado aqui'))
         : m.falta && m.tipo === 'video' ? h('button', { type: 'button', class: 'm-baixa', onclick: (e) => e.currentTarget.replaceWith(h('video', { src: url, controls: true, autoplay: true, playsinline: true })) }, h('span', {}, ic('play')), h('b', {}, 'Ver vídeo'), grande && h('small', {}, grande))
         : figura ? h('button', { type: 'button', class: `m-foto ${m.tipo}`, 'aria-label': 'Ver a foto', onclick: foto }, h('img', { src: url, alt: TIPO[m.tipo], loading: 'lazy', onload: () => { if (colado) irAoFim(); }, onerror: (e) => semFoto(e.target, m, url) }))
           : m.tipo === 'video' ? h('video', { src: url, controls: true, preload: 'metadata', playsinline: true })
@@ -327,7 +327,7 @@
       const q = m.cita;
       return [item.grupo && !m.meu && h('b', { class: 'm-autor', style: `color:${cor({ id: m.quem })}` }, /^\d{10,}$/.test(m.quem) ? fone(m.quem) : m.quem || ''),
         q && h('button', { type: 'button', class: 'm-cita', onclick: () => q.id && irPara(q.id) }, h('b', {}, q.meu ? 'Você' : q.quem || nome(item)), h('span', {}, q.texto || TIPO[q.tipo] || 'Mensagem')),
-        midia, m.tipo === 'story' && h('span', { class: 'm-sem' }, ic('image'), m.texto), m.link && h('a', { class: 'm-doc', href: m.link, target: '_blank', rel: 'noopener noreferrer' }, h('span', {}, ic('external-link')), h('b', {}, 'Ver a publicação')), m.tipo === 'vcard' && contatoDe(m),
+        midia, m.tipo === 'story' && h('span', { class: 'm-sem' }, ic('image'), url ? m.texto : `${m.texto} (já saiu do ar)`), m.tipo === 'indisponivel' && item.canal !== 'wa' && h('a', { class: 'm-doc', href: item.canal === 'ig' ? 'https://www.instagram.com/direct/inbox/' : 'https://business.facebook.com/latest/inbox', target: '_blank', rel: 'noopener noreferrer' }, h('span', {}, marca(item.canal)), h('b', {}, `Abrir no ${CANAL[item.canal]}`), ic('external-link')), m.link && h('a', { class: 'm-doc', href: m.link, target: '_blank', rel: 'noopener noreferrer' }, h('span', {}, ic('external-link')), h('b', {}, 'Ver a publicação')), m.tipo === 'vcard' && contatoDe(m),
         m.texto && !['story', 'vcard'].includes(m.tipo) && !(m.tipo === 'document' && /^\S+\.\w{2,5}$/.test(m.texto)) && h('span', { class: `m-texto${!midia && !q && soEmoji(m.texto) ? ' grande' : ''}` }, formatar(m.texto))];
     }
     function bolha(m, cola) {
@@ -406,8 +406,9 @@
       buscando = true; pintar();
       const n = todas.size;
       try {
-        await api('caixa/antigas', { id });
-        for (let i = 0; i < 8 && vivo && todas.size === n; i++) { await new Promise((r) => setTimeout(r, 2500)); mais = true; await anteriores(); }
+        const r = await api('caixa/antigas', { id });
+        if (r.respondeu && !r.mensagens) return avisar('O celular também não tem mensagens mais antigas desta conversa.');
+        for (let i = 0; i < (r.respondeu ? 3 : 1) && vivo && todas.size === n; i++) { await new Promise((ok) => setTimeout(ok, 1500)); mais = true; await anteriores(); }
         if (vivo && todas.size === n) avisar('O celular não mandou mais nada. Confira se ele está ligado e com internet.');
       } catch (e) { avisar(e.message); } finally { buscando = false; if (vivo) pintar(); }
     }

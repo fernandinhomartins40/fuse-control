@@ -114,12 +114,14 @@ async function abrir(uid, id, { vendo = false, antes = null } = {}) {
   }
   const { d, acc } = threadDe(uid, p);
   const r = await direto.pedir(acc.network, `/${d.thread}`, acc.token, (c) => `messages.limit(50){${c}}`);
-  const msgs = (r.messages?.data || []).reverse().flatMap((m) => {
+  const todas = (r.messages?.data || []).reverse();
+  await direto.detalhar(acc.network, acc.token, todas);
+  const msgs = todas.flatMap((m) => {
     const l = direto.partes(m);
     return l.map((x, i) => {
       const mid = i ? `${m.id}#${i}` : m.id;
       if (x.url) direto.guardar(`${uid}|${id}|${mid}`, x.url);
-      return { id: mid, meu: m.from?.id !== d.person, quem: null, tipo: x.tipo, texto: x.texto, link: x.link || null, ts: Math.floor(Date.parse(m.created_time) / 1000), arquivo: x.url ? `api/caixa/meta?id=${encodeURIComponent(id)}&msg=${encodeURIComponent(mid)}` : null,
+      return { id: mid, meu: m.from?.id !== d.person, quem: null, tipo: x.tipo, texto: x.texto, link: x.link || null, ...(x.tipo === 'indisponivel' && { porque: m.is_unsupported ? 'rede' : m.falhou || 'vazia' }), ts: Math.floor(Date.parse(m.created_time) / 1000), arquivo: x.url ? `api/caixa/meta?id=${encodeURIComponent(id)}&msg=${encodeURIComponent(mid)}` : null,
         reacoes: i === l.length - 1 ? (m.reactions?.data || []).flatMap((e) => (e.users?.length ? e.users : [{}]).map((u) => ({ emoji: e.emoji || e.reaction, meu: !!u.id && u.id !== d.person, quem: u.id === d.person ? d.name || 'A pessoa' : 'Você' }))) : [] };
     });
   });
@@ -158,8 +160,11 @@ async function pedirAntigas(uid, id) {
   if (p.canal !== 'wa' || !Object.hasOwn(numeros.LABEL, p.conta)) throw new Error('Isso só funciona no WhatsApp');
   const m = sql.prepare('SELECT * FROM wa_msgs WHERE client = ? AND chat = ? ORDER BY ts, id LIMIT 1').get(String(numeros.key(uid, p.conta)), p.alvo);
   if (!m) throw new Error('Esta conversa ainda não tem mensagem');
+  const c = numeros.client(uid, p.conta);
+  const chegou = new Promise((r) => { (c.esperaHistorico ||= []).push(r); setTimeout(() => r(null), 25000).unref(); });
   await pedirAntes(uid, p, m);
-  return { ok: true };
+  const h = await chegou;
+  return { ok: true, respondeu: !!h, mensagens: h?.mensagens || 0 };
 }
 
 // Últimas falas para a triagem. Do Instagram e do Messenger só a última fica guardada.

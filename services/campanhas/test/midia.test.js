@@ -42,6 +42,13 @@ test('mensagem antiga sem arquivo é pedida ao celular e completada, sem repetir
   assert.equal(l.length, 3); assert.equal(l[1].falta, true);
 });
 
+test('buscar mais antigas diz se o celular respondeu', async () => {
+  const r = caixa.pedirAntigas(1, ID);
+  await new Promise((ok) => setTimeout(ok, 60));
+  c.message({ ev: 'historico', conversas: 1, mensagens: 7 });
+  assert.deepEqual(await r, { ok: true, respondeu: true, mensagens: 7 });
+});
+
 test('o que o painel mandou continua aparecendo depois que o original é apagado', async () => {
   const original = path.join(process.env.DATA_DIR, 'campanha.jpg'); fs.writeFileSync(original, 'foto da campanha');
   conversas.onSent('1-2', CHAT, { path: original, kind: 'image', mime: 'image/jpeg' }, 'E1');
@@ -59,6 +66,15 @@ test('Instagram: foto, figurinha, áudio, story e publicação aparecem; o que a
   assert.equal(direto.partes({ story: { mention: { link: cdn } } })[0].url, cdn);
   assert.equal(direto.partes({ shares: { data: [{ link: 'https://www.instagram.com/p/1/', name: 'Post' }] } })[0].link, 'https://www.instagram.com/p/1/');
   assert.deepEqual(tipos({ is_unsupported: true }), ['indisponivel']);
+});
+
+test('mensagem vazia do Direct é perguntada à parte, uma vez', async () => {
+  const graph = social.graph; let n = 0;
+  social.graph = async () => { n++; return { attachments: { data: [{ video_data: { url: 'https://video.cdninstagram.com/a' } }] } }; };
+  const l = () => [{ id: 'z1' }, { id: 'z2', message: 'oi' }, { id: 'z3', is_unsupported: true }];
+  const a = l(); await direto.detalhar('instagram', 't', a); await direto.detalhar('instagram', 't', l());
+  social.graph = graph;
+  assert.equal(n, 1); assert.equal(direto.partes(a[0])[0].tipo, 'video');
 });
 
 test('se a Meta recusa um campo, tenta com menos; arquivo de fora da Meta não é buscado', async () => {

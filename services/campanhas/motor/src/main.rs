@@ -456,6 +456,7 @@ async fn live_msg(client: &Client, info: &MessageInfo, message: &wa::Message) {
 async fn on_history(client: &Client, lazy: &whatsapp_rust::types::events::LazyHistorySync) {
     let mut stream = lazy.stream();
     let mut chats = Vec::new();
+    let (mut seen, mut found) = (0, 0);
     while let Ok(Some(c)) = stream.next_conversation() {
         let name = c.name.clone().or(c.display_name.clone());
         chats.push((c.id.clone(), c.pn_jid.clone(), name.clone()));
@@ -463,6 +464,13 @@ async fn on_history(client: &Client, lazy: &whatsapp_rust::types::events::LazyHi
         if let Some(cj) = parse(&c.id) {
             let group = c.id.ends_with("@g.us");
             let chat: Option<String> = if group { Some(c.id.to_string()) } else { c.pn_jid.as_deref().and_then(parse).filter(|p| p.is_pn()).map(|p| format!("{}@s.whatsapp.net", user(&p))).or_else(|| cj.is_pn().then(|| format!("{}@s.whatsapp.net", user(&cj)))) };
+            // O histórico pedido ao celular traz só o código interno (LID) da pessoa.
+            let chat = match chat {
+                None if !group => phone_of(client, &cj).await.map(|p| format!("{p}@s.whatsapp.net")),
+                c => c,
+            };
+            seen += 1;
+            found += if chat.is_some() { c.messages.len() } else { 0 };
             if let Some(chat) = chat {
                 let mut rows = Vec::new();
                 for h in c.messages.iter().rev().take(60) {
@@ -484,6 +492,7 @@ async fn on_history(client: &Client, lazy: &whatsapp_rust::types::events::LazyHi
             }
         }
     }
+    out(json!({"ev": "historico", "conversas": seen, "mensagens": found}));
     let Ok(rest) = stream.remainder() else { return };
     let pairs: HashMap<String, String> = rest
         .phone_number_to_lid_mappings

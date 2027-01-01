@@ -273,9 +273,3 @@ jobs:
           else
             echo "::warning title=HTTPS pendente::Painel rodando na VPS, mas $PUBLIC_URL ainda não responde (DNS/certificado). Rode o workflow de novo depois que o DNS propagar."
           fi
-      - name: Testar o site do Fuzitalk
-        run: |
-          set -euo pipefail
-          for caminho in / /termos /privacidade; do
-            curl -fsS --max-time 15 "https://fuzitalk.fuseagencia.com.br$caminho" | grep -q Fuzitalk || { echo "::error::Fuzitalk $caminho não respondeu"; exit 1; }
-          done

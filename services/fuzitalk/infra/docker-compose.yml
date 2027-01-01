@@ -1,0 +1,30 @@
+# Fuzitalk na VPS B (projeto compose "fuzitalk"), separado do painel.
+# Escuta só em 127.0.0.1:3720; o nginx do host faz o HTTPS.
+name: fuzitalk
+
+services:
+  app:
+    image: ${FUZITALK_IMAGE:?defina FUZITALK_IMAGE em images.env}
+    container_name: fuzitalk
+    restart: unless-stopped
+    env_file: app.env
+    ports:
+      - "127.0.0.1:3720:3000"
+    volumes:
+      - dados:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    init: true
+    mem_limit: 384m
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+volumes:
+  dados:

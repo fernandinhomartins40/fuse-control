@@ -1,0 +1,97 @@
+name: Deploy Fuzitalk
+
+# Separado do painel: mudança no Fuzitalk não reinicia o painel nem o WhatsApp, e vice-versa.
+on:
+  push:
+    branches: [main]
+    paths:
+      - services/fuzitalk/**
+      - .github/workflows/fuzitalk.yml
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-fuzitalk
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: services/fuzitalk
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: services/fuzitalk/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: bash -n infra/deploy.sh
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: services/fuzitalk
+          push: true
+          provenance: false
+          cache-from: type=gha,scope=fuzitalk
+          cache-to: type=gha,mode=max,scope=fuzitalk
+          tags: ghcr.io/fernandinhomartins40/fuzitalk:sha-${{ github.sha }}
+
+      - name: Chave SSH
+        env:
+          DEPLOY_KEY: ${{ secrets.FUSE_CONTROL_DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          install -m 600 .github/vps_known_hosts ~/.ssh/known_hosts
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          printf 'Host vps-b\n  HostName 72.60.10.108\n  User root\n  IdentityFile ~/.ssh/deploy\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n  BatchMode yes\n  ConnectTimeout 30\n  ServerAliveInterval 30\n' > ~/.ssh/config
+          chmod 600 ~/.ssh/config
+
+      - name: Publicar na VPS B
+        env:
+          IMAGE: ghcr.io/fernandinhomartins40/fuzitalk@${{ steps.build.outputs.digest }}
+          GHCR_USERNAME: ${{ github.actor }}
+          GHCR_TOKEN: ${{ github.token }}
+          TIKTOK_CLIENT_KEY: ${{ secrets.FUZITALK_TIKTOK_CLIENT_KEY }}
+          TIKTOK_CLIENT_SECRET: ${{ secrets.FUZITALK_TIKTOK_CLIENT_SECRET }}
+          VELOMAIL_API_KEY: ${{ secrets.FUZITALK_VELOMAIL_KEY }}
+        run: |
+          set -euo pipefail
+          ssh vps-b 'mkdir -p /root/fuzitalk'
+          scp -q services/fuzitalk/infra/* vps-b:/root/fuzitalk/
+          printf '%s' "$GHCR_TOKEN" | ssh vps-b "docker login ghcr.io --username '$GHCR_USERNAME' --password-stdin" >/dev/null
+          trap 'ssh vps-b "docker logout ghcr.io" >/dev/null 2>&1 || true' EXIT
+          # Os segredos vão pela entrada padrão, nunca na linha de comando.
+          for v in TIKTOK_CLIENT_KEY TIKTOK_CLIENT_SECRET VELOMAIL_API_KEY; do printf '%s=%s\n' "$v" "$(printf '%s' "${!v}" | tr -d '[:space:]')"; done \
+            | ssh vps-b "FUZITALK_IMAGE='$IMAGE' bash /root/fuzitalk/deploy.sh"
+
+      - name: Testar o site público
+        run: |
+          set -euo pipefail
+          for caminho in /healthz / /termos /privacidade /criar-conta; do
+            curl -fsS --retry 5 --retry-all-errors --max-time 15 -o /dev/null "https://fuzitalk.fuseagencia.com.br$caminho" || { echo "::error::$caminho não respondeu"; exit 1; }
+          done

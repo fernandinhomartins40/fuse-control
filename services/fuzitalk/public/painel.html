@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel: Fuzitalk</title>
+<meta name="description" content="Sua agenda de vídeos.">
+<meta name="theme-color" content="#160828">
+<meta name="robots" content="noindex">
+<link rel="icon" href="/balao.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/estilo.css">
+<script src="/comum.js" defer></script>
+<script src="/painel.js" defer></script>
+</head>
+<body>
+<header class="topo"><div class="largura">
+<a class="marca" href="/"><img src="/balao.svg" alt="" width="46" height="40">Fuzitalk</a>
+<nav aria-label="Principal"><button type="button" class="sair" id="sair">Sair</button></nav>
+</div></header>
+<main class="largura painel">
+<p class="recado" role="status" hidden></p>
+<section id="confirme" class="faixa" hidden><p>Confirme seu e-mail para conectar o TikTok. Enviamos um link para <strong id="meu-email"></strong>.</p><button type="button" class="leve" id="reenviar">Enviar de novo</button></section>
+<section aria-labelledby="t-contas"><div class="linha"><h1 id="t-contas">Contas do TikTok</h1><a class="botao" id="conectar" href="/conectar/tiktok">Conectar conta do TikTok</a></div>
+<p id="sem-contas" hidden>Nenhuma conta conectada. Conecte a sua para publicar o primeiro vídeo.</p><p id="desligado" hidden>A conexão com o TikTok ainda não está ligada no Fuzitalk.</p><ul class="lista" id="contas"></ul></section>
+
+<section id="confirmar" aria-labelledby="t-confirmar" hidden><h2 id="t-confirmar">Esperando sua confirmação</h2><p>Estes vídeos chegaram prontos de outro programa. Revise cada um antes de publicar.</p><ul class="lista" id="preparados"></ul></section>
+
+<section id="publicar" aria-labelledby="t-publicar" hidden><h2 id="t-publicar">Publicar no TikTok</h2>
+<form id="novo" novalidate>
+<div class="colunas"><div class="previa"><video id="previa" controls playsinline muted hidden></video><ol class="fotos" id="fotos" hidden></ol><label class="soltar" id="soltar"><input type="file" name="arquivo" accept="video/mp4,video/quicktime,image/*" multiple><strong>Escolher vídeo ou fotos</strong><span>Um vídeo MP4 ou MOV, até <span id="max-video"></span>, ou até 35 fotos</span></label>
+<progress id="progresso" max="100" value="0" aria-label="Envio do arquivo" hidden></progress><button type="button" class="leve" id="trocar" hidden>Trocar arquivo</button></div>
+<div class="campos">
+<label id="rotulo-conta">Conta<select name="conta"></select></label>
+<div class="criador" id="criador" aria-live="polite"></div>
+<fieldset id="detalhes" disabled>
+<fieldset class="grupo" id="campo-modo"><legend>Como enviar</legend>
+<label class="marcar"><input type="radio" name="modo" value="direto" checked><span>Publicar no perfil</span></label>
+<label class="marcar"><input type="radio" name="modo" value="rascunho"><span>Enviar como rascunho<small>Você recebe um aviso no aplicativo do TikTok e termina a publicação por lá, com músicas e efeitos.</small></span></label></fieldset>
+<label id="campo-titulo" hidden>Título<input name="titulo" maxlength="90" autocomplete="off"></label>
+<p id="nota-rascunho" hidden>Você escreve a legenda no aplicativo do TikTok, ao terminar o rascunho.</p>
+<label id="campo-legenda">Legenda<textarea name="legenda" rows="4" maxlength="2200"></textarea><small><span id="contador">0</span> de <span id="maximo">2.200</span></small></label>
+<div id="so-direto"><label>Quem pode ver<select name="privacidade" required><option value="" disabled selected>Escolha uma opção</option></select><small id="nota-privacidade" hidden></small></label>
+<fieldset class="grupo"><legend>Permitir que outras pessoas</legend>
+<label class="marcar"><input type="checkbox" name="comentarios"><span>Comentem</span></label>
+<label class="marcar so-video"><input type="checkbox" name="dueto"><span>Façam Dueto</span></label>
+<label class="marcar so-video"><input type="checkbox" name="stitch"><span>Façam Stitch (Costurar)</span></label>
+<small id="nota-interacao" hidden>As opções apagadas estão desligadas nas configurações da conta no TikTok.</small></fieldset>
+<fieldset class="grupo"><legend>Sobre o conteúdo</legend>
+<label class="marcar"><input type="checkbox" name="divulga" role="switch"><span>A publicação divulga uma marca, um produto ou um serviço</span></label>
+<div id="divulgacao" hidden>
+<label class="marcar"><input type="checkbox" name="marcaPropria"><span>Sua marca<small>Você está divulgando você ou o seu negócio.</small></span></label>
+<label class="marcar"><input type="checkbox" name="marcaTerceiro"><span>Conteúdo de marca<small>Você está divulgando outra empresa.</small></span></label>
+<p id="nota-divulgacao"></p></div>
+<label class="marcar"><input type="checkbox" name="feitoComIa"><span>Feito com inteligência artificial</span></label>
+<label class="marcar" id="campo-musica" hidden><input type="checkbox" name="musica"><span>Adicionar uma música sugerida pelo TikTok</span></label></fieldset></div>
+<fieldset class="grupo"><legend>Quando</legend>
+<label class="marcar"><input type="radio" name="hora" value="agendar" checked><span>Agendar</span></label>
+<label class="marcar"><input type="radio" name="hora" value="agora"><span>Agora</span></label>
+<label id="campo-quando">Dia e hora<input type="datetime-local" name="quando"><small>Horário deste aparelho: <span id="fuso"></span></small></label></fieldset>
+<p class="aceite" id="aceite">Ao publicar, você concorda com <span id="politica" hidden>a <a href="https://www.tiktok.com/legal/page/global/bc-policy/en" target="_blank" rel="noopener">Política de Conteúdo de Marca</a> e </span>a <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noopener">Confirmação de Uso de Música</a> do TikTok.</p>
+<p class="impede" id="impede"></p>
+<button class="botao" type="submit" disabled>Agendar</button>
+<small id="demora">Depois de publicado, o TikTok pode levar alguns minutos para processar e mostrar o conteúdo no perfil.</small>
+</fieldset></div></div></form></section>
+
+<section aria-labelledby="t-agenda"><h2 id="t-agenda">Suas publicações</h2><p id="sem-posts" hidden>Nada na agenda ainda.</p><ul class="lista" id="posts"></ul></section>
+
+<section id="resultados" aria-labelledby="t-resultados" hidden><div class="linha"><h2 id="t-resultados">Resultados</h2><label id="rotulo-resultados">Conta<select id="conta-resultados"></select></label></div>
+<div id="perfil"></div><ul class="lista" id="numeros"></ul><button type="button" class="leve" id="mais" hidden>Ver mais publicações</button></section>
+
+<section aria-labelledby="t-conta" class="minha-conta"><h2 id="t-conta">Sua conta no Fuzitalk</h2>
+<details><summary>Trocar senha</summary><form id="senha" novalidate><label>Senha atual<input type="password" name="atual" autocomplete="current-password" minlength="8" required></label><label>Nova senha<input type="password" name="nova" autocomplete="new-password" minlength="8" required><small>Pelo menos 8 caracteres</small></label><button class="botao" type="submit">Salvar nova senha</button></form></details>
+<details><summary>Receber vídeos de outro programa</summary><p>Com uma chave, outro programa pode deixar vídeos prontos aqui, com legenda e horário sugeridos. Nada é publicado sem a sua confirmação. Quem tiver a chave pode enviar vídeos para o seu painel, então não a compartilhe.</p><p><output id="chave"></output></p><div class="acoes"><button type="button" class="leve" id="criar-chave">Criar chave</button><button type="button" class="leve" id="apagar-chave" hidden>Apagar chave</button></div></details>
+<details><summary>Excluir conta</summary><p>Apaga sua conta, seus arquivos e a conexão com o TikTok. As publicações agendadas são canceladas. O que já está no TikTok continua lá.</p><form id="excluir" novalidate><label>Sua senha<input type="password" name="senha" autocomplete="current-password" minlength="8" required></label><button class="botao perigo" type="submit">Excluir conta</button></form></details></section>
+</main>
+<footer class="rodape"><div class="largura">
+<p>Fuzitalk é um produto da FUSE AGENCIA LTDA<br>CNPJ 42.761.086/0001-15, Guarapuava/PR</p>
+<nav aria-label="Rodapé"><a href="/termos">Termos de Uso</a><a href="/privacidade">Política de Privacidade</a><a href="mailto:contato@fuseagencia.com.br">contato@fuseagencia.com.br</a></nav>
+</div></footer>
+</body>
+</html>

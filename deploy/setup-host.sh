@@ -6,12 +6,8 @@ set -euo pipefail
 APP_DIR="${APP_DIR:-/root/fuse-control/deploy}"
 VPS_IP=72.60.10.108
 
-# Site estático do Fuzitalk: os arquivos são atualizados a cada deploy.
-mkdir -p /var/www/fuzitalk
-rsync -rt --delete --chmod=D755,F644 "$APP_DIR/fuzitalk/" /var/www/fuzitalk/
-
-# Sites novos (Fuseco e Fuzitalk): instala, testa e pede o certificado só na primeira vez.
-for HOST in fuseco.fuseagencia.com.br fuzitalk.fuseagencia.com.br; do
+# Sites novos (hoje o do Fuseco): instala, testa e pede o certificado só na primeira vez.
+for HOST in fuseco.fuseagencia.com.br; do
   CONF=$HOST.conf AVAIL=/etc/nginx/sites-available/$HOST.conf
   [ -f "$AVAIL" ] && continue
   ip=$(getent ahostsv4 "$HOST" | awk '{print $1}' | head -1 || true)

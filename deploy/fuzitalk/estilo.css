@@ -1,0 +1,70 @@
+@font-face{font-family:Bricolage;src:url(/fontes/bricolage.woff2) format("woff2");font-weight:200 800;font-display:swap}
+@font-face{font-family:Figtree;src:url(/fontes/figtree.woff2) format("woff2");font-weight:300 900;font-display:swap}
+:root{--noite:#160828;--laranja:#fd6401;--limao:#b9fa05;--papel:#f6f2fb;--texto:#3b2b52}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--papel);color:var(--texto);font:400 1.0625rem/1.6 Figtree,system-ui,sans-serif}
+h1,h2,h3{font-family:Bricolage,Figtree,sans-serif;color:var(--noite);line-height:1.08;letter-spacing:-.025em;text-wrap:balance;margin:0}
+p{margin:0}
+a{color:inherit;text-underline-offset:.2em}
+:focus-visible{outline:3px solid var(--laranja);outline-offset:3px;border-radius:4px}
+.largura{width:min(1080px,100% - 40px);margin-inline:auto}
+
+.topo{background:var(--noite);color:#fff}
+.topo .largura{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 24px;padding-block:18px}
+.marca{display:flex;align-items:center;gap:8px;font:800 1.625rem/1 Bricolage,sans-serif;letter-spacing:-.03em;text-decoration:none}
+.marca img{width:46px;height:40px}
+.topo nav{display:flex;gap:20px;font-weight:600}
+.topo nav a{padding-block:8px}
+
+.abertura{background:var(--noite);padding:20px 0 64px}
+.fala{position:relative;background:var(--laranja);color:var(--noite);border-radius:44px 64px 56px 40px;padding:clamp(32px,6vw,72px);display:grid;grid-template-columns:1fr auto;align-items:center;gap:32px}
+.fala::after{content:"";position:absolute;left:64px;bottom:-43px;width:76px;height:44px;background:var(--laranja);clip-path:polygon(0 0,100% 0,8% 100%)}
+.fala h1{font-size:clamp(2.5rem,7vw,5rem);font-weight:800;line-height:.98}
+.fala p{margin-top:20px;max-width:34ch;font-size:1.1875rem;font-weight:500;line-height:1.45}
+.rosto{width:clamp(120px,22vw,230px);height:auto}
+.agenda{margin:72px auto 0;color:#fff}
+.agenda p{font:700 clamp(1.5rem,3.6vw,2.25rem)/1.2 Bricolage,sans-serif;letter-spacing:-.02em}
+.agenda output{color:var(--limao)}
+.agenda small{display:block;margin-top:14px;color:#c9bedb;font-size:.9375rem}
+.dias{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 20px;padding:0;border:0}
+.dias legend{padding:0;margin-bottom:12px;color:#c9bedb}
+.dias button{font:700 1rem Figtree,sans-serif;min-height:46px;padding:0 18px;border:2px solid #513c70;border-radius:14px;background:none;color:#fff;cursor:pointer}
+.dias button[aria-pressed=true]{background:var(--limao);border-color:var(--limao);color:var(--noite)}
+
+.parte{padding-block:72px}
+.parte h2{font-size:clamp(1.875rem,4.4vw,2.875rem);font-weight:800;max-width:20ch}
+.passos{list-style:none;counter-reset:p;margin:40px 0 0;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:36px}
+.passos li{counter-increment:p}
+.passos li::before{content:counter(p);font:800 3.25rem/1 Bricolage,sans-serif;color:var(--laranja)}
+.passos h3{font-size:1.375rem;margin:10px 0 8px}
+.redes{background:#fff}
+.redes dl{margin:32px 0 0}
+.redes dl div{display:grid;grid-template-columns:220px 1fr;gap:4px 32px;padding-block:20px;border-top:2px solid #e6ddf1}
+.redes dt{font:700 1.375rem/1.3 Bricolage,sans-serif;color:var(--noite)}
+.redes dd{margin:0;max-width:62ch}
+.contato p{margin-top:16px;max-width:58ch}
+.botao{display:inline-block;margin-top:28px;padding:15px 24px;border-radius:16px;background:var(--noite);color:#fff;font-weight:700;text-decoration:none}
+
+.rodape{background:var(--noite);color:#c9bedb;padding-block:40px;font-size:.9375rem}
+.rodape .largura{display:flex;flex-wrap:wrap;justify-content:space-between;gap:20px 40px}
+.rodape nav{display:flex;flex-wrap:wrap;gap:8px 22px}
+.rodape a{color:#fff;padding-block:6px}
+
+.legal{padding-block:56px 80px;max-width:760px}
+.legal h1{font-size:clamp(2.25rem,6vw,3.5rem);font-weight:800}
+.legal h2{font-size:1.5rem;margin:40px 0 10px}
+.legal p+p,.legal ul+p,.legal ul{margin-top:12px}
+.legal ul{padding-left:22px;margin-bottom:0}
+.legal li{margin-top:6px}
+.legal .data{margin:12px 0 28px}
+
+@media (max-width:760px){
+ .fala{grid-template-columns:1fr;gap:20px;border-radius:36px 48px 44px 32px}
+ .rosto{order:-1;width:112px;background:var(--noite);border-radius:28px;padding:12px}
+ .passos{grid-template-columns:1fr;gap:28px}
+ .redes dl div{grid-template-columns:1fr}
+ .parte{padding-block:56px}
+}
+@media (min-width:761px){.rosto{background:var(--noite);border-radius:48px;padding:24px}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}

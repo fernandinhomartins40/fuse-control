@@ -86,3 +86,12 @@ test('se a Meta recusa um campo, tenta com menos; arquivo de fora da Meta não �
   await assert.rejects(direto.trazer('http://127.0.0.1/segredo'), /inválido/);
   await assert.rejects(direto.trazer('https://fbcdn.net.evil.com/a'), /inválido/);
 });
+
+test('a resposta do motor encontra o pedido mesmo quando ele leva o id de uma mensagem', async () => {
+  const k = new WhatsAppClient('9-1'), escrito = [];
+  k.proc = { stdin: { write: (l) => escrito.push(JSON.parse(l)) } };
+  const r = WhatsAppClient.prototype.request.call(k, 'media', { id: 'WID1' }, 1000), [e] = escrito;
+  assert.equal(e.id, 'WID1'); assert.equal(e.op, 'media');
+  k.pending.get(e.pedido).resolve({ file: 'x' });
+  assert.deepEqual(await r, { file: 'x' });
+});

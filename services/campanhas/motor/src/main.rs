@@ -950,9 +950,12 @@ async fn start(db: &str) -> Res<()> {
                 let Ok(req) = serde_json::from_str::<Value>(&line) else { continue };
                 let (client, acks) = (client.clone(), acks.clone());
                 tokio::spawn(async move {
-                    out(match run(&client, &acks, &req).await {
-                        Ok(ok) => json!({"id": req["id"], "ok": ok}),
-                        Err(err) => json!({"id": req["id"], "err": err}),
+                    let id = req["pedido"].clone();
+                    // Uma falha interna no pedido também precisa de resposta; sem isto o painel espera até o tempo acabar.
+                    out(match tokio::spawn(async move { run(&client, &acks, &req).await }).await {
+                        Ok(Ok(ok)) => json!({"id": id, "ok": ok}),
+                        Ok(Err(err)) => json!({"id": id, "err": err}),
+                        Err(e) => json!({"id": id, "err": format!("falha interna: {e}")}),
                     });
                 });
             }

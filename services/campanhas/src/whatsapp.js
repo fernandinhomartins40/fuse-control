@@ -226,7 +226,8 @@ class WhatsAppClient {
       const timer = setTimeout(() => { this.pending.delete(id); reject(new Error('Tempo esgotado aguardando o WhatsApp responder')); }, timeoutMs);
       const end = (fn) => (v) => { clearTimeout(timer); fn(v); };
       this.pending.set(id, { resolve: end(resolve), reject: end(reject) });
-      this.proc.stdin.write(JSON.stringify({ id, op, ...args }) + '\n');
+      // "pedido" é só do motor: "id" pode vir em args (é o da mensagem) e não pode trocar o número do pedido.
+      this.proc.stdin.write(JSON.stringify({ ...args, op, pedido: id }) + '\n');
     });
   }
 
